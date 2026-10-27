@@ -31,6 +31,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from typing import Any
 
 from pysweepme.EmptyDeviceClass import EmptyDevice
@@ -53,7 +55,8 @@ class Device(EmptyDevice):
         self.port_manager = True
         self.port_types = ["USB"]
         self.port_properties = {
-            "timeout": 1,
+            # The DC2200 can take several seconds to answer, e.g. right after the USB connection was opened
+            "timeout": 10,
         }
 
         # GUI selections to device parameters
@@ -72,10 +75,14 @@ class Device(EmptyDevice):
             "Triangle": "TRI",
         }
 
+        # "Current limit in A" takes a number or this keyword to use the maximum current stored in the LED head
+        self.head_maximum_keyword = "Head maximum"
+
         # Measurement Parameter
         self.sweep_mode: str = "Current in A"
         self.terminal: int = 1
         self.operating_mode: str = "Constant current"
+        self.use_head_maximum: bool = False
         self.current_limit: float = 0.1
         self.modulation_frequency: float = 1000.0
         self.brightness_high: float = 100.0
@@ -103,7 +110,7 @@ class Device(EmptyDevice):
             "SweepMode": sweep_modes,
             "Terminal": list(self.terminals),
             "Operating mode": list(self.operating_modes),
-            "Current limit in A": "0.1",
+            "Current limit in A": self.head_maximum_keyword,
         }
 
         if operating_mode == "Internal modulation":
@@ -122,7 +129,16 @@ class Device(EmptyDevice):
         self.operating_mode = parameters.get("Operating mode", "Constant current")
         self.sweep_mode = parameters.get("SweepMode", "Current in A")
         self.terminal = self.terminals.get(parameters.get("Terminal", "LED1 (10 A)"), 1)
-        self.current_limit = float(parameters.get("Current limit in A", "0.1"))
+
+        # The limit of a head with info memory is only known after connecting, so it is resolved in initialize()
+        current_limit = str(parameters.get("Current limit in A", self.head_maximum_keyword)).strip()
+        self.use_head_maximum = current_limit.lower() == self.head_maximum_keyword.lower()
+        if not self.use_head_maximum:
+            try:
+                self.current_limit = float(current_limit)
+            except ValueError:
+                # Fields can arrive empty while SweepMe! builds the GUI; an invalid value is reported in initialize()
+                self.current_limit = float("nan")
 
         if self.operating_mode == "Internal modulation":
             if self.sweep_mode != "Frequency in Hz":
@@ -149,7 +165,12 @@ class Device(EmptyDevice):
             raise RuntimeError(msg)
 
     def initialize(self) -> None:
-        """Clear the status, check the protection circuits and the connected LED head."""
+        """Switch off an LED left on, clear the status, check the protection circuits and the connected LED head."""
+        # The DC2200 rejects most settings while the LED output is on (error 20), e.g. if it was switched on at the
+        # front panel or a previous run was aborted.
+        if self.get_output_state():
+            self.switch_output_off()
+
         self.clear_status()
 
         if self.is_interlock_tripped():
@@ -160,15 +181,7 @@ class Device(EmptyDevice):
         if head_version <= -2:  # noqa: PLR2004 - a major version of -2 or lower means no head is connected
             self.message_Box(f"Warning: No LED head detected at terminal LED{self.terminal} of the DC2200.")
 
-        # Only heads with onboard info memory (major version >= 0) report their maximum current and sensors
-        if head_version >= 0:
-            max_head_current = self.get_head_max_current(self.terminal)
-            if self.current_limit > max_head_current:
-                msg = (
-                    f"Current limit {self.current_limit} A exceeds the maximum current {max_head_current} A of the "
-                    f"LED head at terminal LED{self.terminal}."
-                )
-                raise ValueError(msg)
+        self.resolve_current_limit(head_version)
 
         if self.measure_temperature:
             has_sensor = head_version >= 0 and self.get_head_temperature_sensor_count(self.terminal) > 0
@@ -179,10 +192,35 @@ class Device(EmptyDevice):
                 )
                 self.measure_temperature = False
 
+    def resolve_current_limit(self, head_version: int) -> None:
+        """Take the current limit from the LED head or check the entered value against the head's maximum current."""
+        # Only heads with onboard info memory (major version >= 0) report their maximum current
+        if head_version >= 0:
+            max_head_current = self.get_head_max_current(self.terminal)
+            if self.use_head_maximum:
+                self.current_limit = max_head_current
+            elif self.current_limit > max_head_current:
+                msg = (
+                    f"Current limit {self.current_limit} A exceeds the maximum current {max_head_current} A of the "
+                    f"LED head at terminal LED{self.terminal}. Enter a lower value or "
+                    f"'{self.head_maximum_keyword}' to use the maximum of the head."
+                )
+                raise ValueError(msg)
+        elif self.use_head_maximum:
+            msg = (
+                f"The LED head at terminal LED{self.terminal} has no onboard info memory, so its maximum current is "
+                f"unknown. Enter the current limit in A instead of '{self.head_maximum_keyword}'."
+            )
+            raise ValueError(msg)
+
+        if math.isnan(self.current_limit):
+            msg = f"Invalid current limit. Enter a number in A or '{self.head_maximum_keyword}'."
+            raise ValueError(msg)
+
     def configure(self) -> None:
         """Configure the LED output."""
         # Terminal and operating mode can only be changed while the LED output is off
-        self.set_output_state(False)
+        self.switch_output_off()
         self.set_terminal(self.terminal)
         self.set_operating_mode(self.operating_modes[self.operating_mode])
 
@@ -271,8 +309,9 @@ class Device(EmptyDevice):
 
     def get_head_version(self, terminal: int) -> int:
         """Return the major version of the LED head memory: -1 = custom head without memory, -2 = no head."""
-        identification = self.get_head_identification(terminal).replace('"', "")
-        version = identification.split(",")[-1]
+        # The manual gives the version both as separate fields 'major,minor,subminor' and as 'major.minor.subminor'
+        fields = self.get_head_identification(terminal).replace('"', "").split(",")
+        version = ".".join(fields[3:])
         return int(version.split(".")[0])
 
     def get_head_max_current(self, terminal: int) -> float:
@@ -286,6 +325,20 @@ class Device(EmptyDevice):
     def set_output_state(self, state: bool) -> None:
         """Switch the LED output on or off."""
         self.port.write(f"OUTP {'ON' if state else 'OFF'}")
+
+    def get_output_state(self) -> bool:
+        """Return True if the LED output is on."""
+        return bool(self.port.query("OUTP?").strip() in ("1", "ON"))
+
+    def switch_output_off(self, timeout: float = 5.0) -> None:
+        """Switch the LED output off and wait until the DC2200 reports it as off."""
+        self.set_output_state(False)
+        deadline = time.monotonic() + timeout
+        while self.get_output_state():
+            if time.monotonic() > deadline:
+                msg = f"The LED output of the DC2200 did not switch off within {timeout} s."
+                raise TimeoutError(msg)
+            time.sleep(0.1)
 
     def set_terminal(self, terminal: int) -> None:
         """Select the output terminal: 1 = LED1 (10 A, 12 pin), 2 = LED2 (2 A, 4 pin)."""

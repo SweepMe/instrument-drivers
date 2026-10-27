@@ -19,9 +19,10 @@ temperature are measured.
 ### Usage:
 
 - Add one driver instance. Only one of the two LED terminals can be active at the same time.
-- At run start, the driver checks the interlock and the LED head at the selected terminal. If no head is detected, a
-  warning is shown and the run continues. If the head has an onboard info memory, the **Current limit in A** is checked
-  against the maximum current of the head.
+- At run start, the driver switches off the LED output if it is on, e.g. because it was switched on at the front panel,
+  since the DC2200 does not accept most settings while the output is on. Then it checks the interlock and the LED head
+  at the selected terminal. If no head is detected, a warning is shown and the run continues. If the head has an onboard
+  info memory, its maximum current is used as **Current limit in A** or the entered value is checked against it.
 - When the sequencer enters the driver, the LED output is switched off, then the terminal, operating mode, current
   limit and mode settings are set. In constant current mode, the current setpoint is reset to 0 A before the output
   is switched on.
@@ -38,8 +39,10 @@ temperature are measured.
   - `External modulation`: `None`. The LED current is set by the signal at the modulation input.
 - **Terminal**: `LED1 (10 A)` is the 12-pin connector, `LED2 (2 A)` the 4-pin connector.
 - **Operating mode**: `Constant current`, `Internal modulation`, or `External modulation`.
-- **Current limit in A**: upper limit of the LED current, default `0.1`. In internal and external modulation mode, it
-  is the current that corresponds to 100 % brightness.
+- **Current limit in A**: upper limit of the LED current. The default `Head maximum` uses the maximum current stored in
+  the onboard info memory of the LED head. Enter a number to set a lower limit; it must not exceed the maximum of the
+  head. Heads without info memory (custom heads) need a number. In internal and external modulation mode, the limit is
+  the current that corresponds to 100 % brightness.
 - **Modulation frequency in Hz**: fixed modulation frequency, default `1000`. Only shown in internal modulation mode if
   **SweepMode** is `None`.
 - **Brightness high in %**: maximum brightness of the internal modulation in % of the current limit, default `100`.
@@ -67,7 +70,7 @@ temperature are measured.
   not supported by this driver. They would need the `SOUR:CBR`, `SOUR:PWM`, `SOUR:PULS`, and `SOUR:TTL` commands.
 - In modulation mode, the manual does not specify whether `MEAS:CURR?` and `MEAS:VOLT?` return an instantaneous or an
   averaged value of the modulated signal.
-- Heads without onboard info memory (custom heads) do not report their maximum current. The **Current limit in A** is
-  then only checked against the maximum of the DC2200.
+- Heads without onboard info memory (custom heads) do not report their maximum current. The entered **Current limit in
+  A** is then only checked against the maximum of the DC2200.
 - Errors reported by the instrument, e.g. an out-of-range modulation frequency or brightness, stop the run with the
   error messages from `SYST:ERR?`.
