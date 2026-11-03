@@ -169,7 +169,7 @@ class Device(EmptyDevice):
         # The DC2200 rejects most settings while the LED output is on (error 20), e.g. if it was switched on at the
         # front panel or a previous run was aborted.
         if self.get_output_state():
-            self.switch_output_off()
+            self.switch_output(False)
 
         self.clear_status()
 
@@ -220,7 +220,7 @@ class Device(EmptyDevice):
     def configure(self) -> None:
         """Configure the LED output."""
         # Terminal and operating mode can only be changed while the LED output is off
-        self.switch_output_off()
+        self.switch_output(False)
         self.set_terminal(self.terminal)
         self.set_operating_mode(self.operating_modes[self.operating_mode])
 
@@ -248,11 +248,11 @@ class Device(EmptyDevice):
 
     def poweron(self) -> None:
         """Switch on the LED output."""
-        self.set_output_state(True)
+        self.switch_output(True)
 
     def poweroff(self) -> None:
         """Switch off the LED output."""
-        self.set_output_state(False)
+        self.switch_output(False)
 
     def apply(self) -> None:
         """Set the LED current or the internal modulation frequency."""
@@ -260,7 +260,7 @@ class Device(EmptyDevice):
             self.set_cc_current(float(self.value))
         elif self.sweep_mode == "Frequency in Hz":
             self.set_imod_frequency(float(self.value))
-            self.check_errors()
+        self.check_errors()
 
     def read_result(self) -> None:
         """Measure LED current, voltage and optionally the LED head temperature."""
@@ -330,13 +330,18 @@ class Device(EmptyDevice):
         """Return True if the LED output is on."""
         return bool(self.port.query("OUTP?").strip() in ("1", "ON"))
 
-    def switch_output_off(self, timeout: float = 5.0) -> None:
-        """Switch the LED output off and wait until the DC2200 reports it as off."""
-        self.set_output_state(False)
+    def switch_output(self, state: bool, timeout: float = 5.0) -> None:
+        """Switch the LED output on or off and wait until the DC2200 reports the new state.
+
+        Waiting ensures that the DC2200 has finished switching before the next command is sent or the port is closed.
+        """
+        self.set_output_state(state)
         deadline = time.monotonic() + timeout
-        while self.get_output_state():
+        while self.get_output_state() != state:
             if time.monotonic() > deadline:
-                msg = f"The LED output of the DC2200 did not switch off within {timeout} s."
+                # The error queue tells why the output did not switch, e.g. an open interlock or a missing LED head
+                self.check_errors()
+                msg = f"The LED output of the DC2200 did not switch {'on' if state else 'off'} within {timeout} s."
                 raise TimeoutError(msg)
             time.sleep(0.1)
 
