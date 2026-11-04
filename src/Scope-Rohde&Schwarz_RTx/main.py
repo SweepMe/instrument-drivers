@@ -37,6 +37,10 @@ import numpy as np
 from pysweepme.EmptyDeviceClass import EmptyDevice
 from pysweepme.ErrorMessage import debug
 
+# device_communication key, shared with SpectrumAnalyzer-Rohde&Schwarz_RTx: while it is set for a port, this driver
+# starts the acquisitions there, so that the FFT driver does not start a second one.
+ACQUISITION_KEY = "Rohde&Schwarz_RTx acquisition started by Scope"
+
 # Quantities of the communication commands. They become Annotated[float, Unit(...)] once the driver requires a
 # pysweepme with the driver API (pysweepme.commands); until then they are plain types, so that older SweepMe! versions
 # can still load the driver.
@@ -88,6 +92,7 @@ class Device(EmptyDevice):
         super().__init__()
 
         self.shortname = "RTx"
+        self.port_string: str = ""
 
         # Communication Parameters
         self.port_manager = True
@@ -195,7 +200,6 @@ class Device(EmptyDevice):
                 "Samples per time range:",
             ],
             "TimeRange": ["As is", "Time range in s:", "Time scale in s/div:"],
-            "TimeOffsetValue": 0.0,
         }
 
         if parameters.get("SamplingRateType", "As is sampling rate") not in (
@@ -206,6 +210,7 @@ class Device(EmptyDevice):
 
         if parameters.get("TimeRange", "As is") != "As is":
             new_parameters["TimeRangeValue"] = 1e-3
+            new_parameters["TimeOffsetValue"] = 0.0
 
         for i in range(1, self.number_of_channels + 1):
             new_parameters[f"Channel{i}"] = False
@@ -221,6 +226,7 @@ class Device(EmptyDevice):
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Store the GUI parameters and update the output variables."""
+        self.port_string = parameters.get("Port", "")
         self.sweepmode = parameters.get("SweepMode", "None")
 
         self.trigger_source = parameters.get("TriggerSource", "As is")
@@ -229,8 +235,9 @@ class Device(EmptyDevice):
         self.trigger_level = str(parameters.get("TriggerLevel", "As is")).strip()
 
         self.time_range = parameters.get("TimeRange", "As is")
-        self.time_range_value = str(parameters.get("TimeRangeValue", "1e-3")).strip()
-        self.time_offset_value = str(parameters.get("TimeOffsetValue", "0.0")).strip()
+        if self.time_range != "As is":
+            self.time_range_value = str(parameters.get("TimeRangeValue", "1e-3")).strip()
+            self.time_offset_value = str(parameters.get("TimeOffsetValue", "0.0")).strip()
 
         self.acquisition_mode = parameters.get("Acquisition", "As is")
         self.average = parameters.get("Average", "As is")
@@ -316,6 +323,7 @@ class Device(EmptyDevice):
             self.run_continuous()
         elif self.acquisition_mode == "Single":
             self.stop_acquisition()  # we stop any acquisition to perform a single run during measure
+            self.device_communication[f"{ACQUISITION_KEY} {self.port_string}"] = True
 
         if self.average != "As is":
             self.set_acquisition_count(int(self.average))
@@ -376,6 +384,10 @@ class Device(EmptyDevice):
     def call(self) -> list[Any]:
         """Return the measurement result."""
         return [self.time_values, *self.channel_data]
+
+    def unconfigure(self) -> None:
+        """Hand the start of acquisitions back to an FFT driver in another branch."""
+        self.device_communication.pop(f"{ACQUISITION_KEY} {self.port_string}", None)
 
     """ here, communication commands are wrapped into python convenience functions """
 
