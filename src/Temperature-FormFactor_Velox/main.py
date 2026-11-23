@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -27,36 +27,55 @@
 
 # SweepMe! driver
 # * Module: Temperature
-# * Instrument: Velox
+# * Instrument: FormFactor Velox
+
+"""SweepMe! driver for the temperature control of FormFactor Velox wafer probers."""
 
 from __future__ import annotations
 
+import contextlib
 import time
 from enum import Enum
+from typing import Annotated, Any, Literal
 
-from pysweepme.EmptyDeviceClass import EmptyDevice
-from pysweepme.FolderManager import addFolderToPATH
-
-addFolderToPATH()
 import velox
+from pysweepme.commands import CommandError, Selector, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
 
+# Temperature units as Velox spells them
+VeloxUnit = Literal["C", "F", "K"]
 
-class Sensor(Enum):
-    """Enum class to define available temperature sensors."""
-    MAIN = 0
-    PT100A = 1
-    PT100B = 2
+# Temperature sensors of the thermal chuck; Velox addresses them as ExternalHeaterID
+SensorName = Annotated[Literal["Main", "PT100A", "PT100B"], Selector()]
+SENSORS: dict[str, int] = {"Main": 0, "PT100A": 1, "PT100B": 2}
+
+# Units offered in the GUI -> Velox unit; the label is also the unit of the returned temperature
+TEMPERATURE_UNITS: dict[str, str] = {"C": "C", "F": "F", "K": "K"}
+# Offered units plus hidden aliases of labels that sequences saved with an earlier version may hold -> Velox unit
+TEMPERATURE_UNIT_LABELS: dict[str, str] = {**TEMPERATURE_UNITS, "°C": "C", "°F": "F"}
+
+# Status code of GetAutomationTemperatureStatus and GetReAlignTemperatureStatus when ramping failed
+RAMPING_ERROR = 2
 
 
 class TemperatureMode(Enum):
-    """Enum class to define the temperature mode."""
+    """Temperature modes, with their SweepMode labels as values."""
+
     SET_TEMPERATURE = "Temperature"
     AUTOMATION_TEMPERATURE = "Ramping using Autonomous Assistant"
     REALIGN_TEMPERATURE = "Ramping using ReAlign"
 
 
+# SweepMode label -> temperature mode; "None" is used by the Get T and Set T buttons of the module
+SWEEP_MODES: dict[str, TemperatureMode] = {
+    "None": TemperatureMode.SET_TEMPERATURE,
+    **{mode.value: mode for mode in TemperatureMode},
+}
+
+
 class Status(Enum):
-    """Enum class to define the status of the thermal chuck."""
+    """Status byte of the thermal chuck, as returned by ReadTemperatureChuckStatus."""
+
     UNKNOWN = 0
     HEATING = 1
     COOLING = 2
@@ -69,59 +88,37 @@ class Status(Enum):
 
 
 class Device(EmptyDevice):
-    """Driver class for Velox Temperature Control."""
-
-    description = """
-    <h3>Velox Temperature</h3>
-    <p>This driver controls the temperature control functions of FormFactor Velox wafer probers.</p>
-    <h4>Setup</h4>
-    <ul>
-        <li>Requires Velox Installation</li>
-    </ul>
-    <h4>Parameters</h4>
-    <ul>
-        <li>Port: Use 'localhost' when running SweepMe! on the same PC as Velox. For TCP/IP remote control, enter
-         the Velox PCs IP address either as blank string "192.168.XXX.XXX" or containing a specific port 
-         "IP:xxx.xxx.xxx.xxx; Port:xxxx" </li>
-         <li>Reach Temperature: This driver can only be used with the "Reach Temperature" mode turned on, meaning the 
-         device communication is blocked during heating or cooling.</li>
-    </ul>
-    """
+    """Driver for the temperature control of FormFactor Velox wafer probers."""
 
     def __init__(self) -> None:
-        """Initialize measurement and analysis parameter."""
-        EmptyDevice.__init__(self)
+        """Define the returned variables and the default connection."""
+        super().__init__()
 
         self.shortname = "Velox"
         self.variables = ["Temperature"]
-        self.units = [""]
+        self.units = ["C"]
         self.plottype = [True]
         self.savetype = [True]
 
-        # Device Communication
+        # Device communication
         self.ip_address: str = "localhost"
         self.target_socket: int = 1412
         self.msg_server: velox.MessageServerInterface | None = None
 
-        # Measurement Parameter
-        self.sweep_mode: TemperatureMode = TemperatureMode.SET_TEMPERATURE
+        # GUI parameters as given by the user
+        self.sweep_mode_label: str = TemperatureMode.SET_TEMPERATURE.value
+        self.temperature_unit_label: str = "C"
+        self.sensor_label: str = "Main"
         self.use_reach: bool = True
-        self.temperature_units = {
-            "C": "C",
-            "F": "F",
-            "K": "K",
-        }
+        self.measure_t: bool = True
+
+        # Measurement parameters, converted in configure()
+        self.sweep_mode: TemperatureMode = TemperatureMode.SET_TEMPERATURE
         self.temperature_unit: str = "C"
-        self.measure_temperature: bool = True
-        self.sensors = {
-            "Main": Sensor.MAIN,
-            "PT100A": Sensor.PT100A,
-            "PT100B": Sensor.PT100B,
-        }
-        self.sensor: Sensor = Sensor.MAIN
+        self.sensor: str = "Main"
 
     def __del__(self) -> None:
-        """Exit Velox Communication before instance is deleted."""
+        """Close the connection to Velox before the instance is deleted."""
         self.disconnect_from_velox()
 
     @staticmethod
@@ -129,34 +126,29 @@ class Device(EmptyDevice):
         """Return a placeholder to enter an IP address and socket."""
         return ["localhost", "IP:xxx.xxx.xxx.xxx; Port:xxxx"]
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Define standard GUI parameter values."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
         return {
-            "SweepMode": [mode.value for mode in TemperatureMode], #[TemperatureMode.SET_TEMPERATURE.value],
-            "TemperatureUnit": list(self.temperature_units.keys()),
+            "SweepMode": [mode.value for mode in TemperatureMode],
+            "TemperatureUnit": list(TEMPERATURE_UNITS),
             "MeasureT": True,
             "ReachT": True,
-            "Sensor": list(self.sensors.keys()),
+            "Sensor": list(SENSORS),
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Handle GUI parameter values."""
-        mode = parameter["SweepMode"]
-        # Handle None value for Get/Set T in C actions
-        self.sweep_mode = TemperatureMode.SET_TEMPERATURE if mode == "None" else TemperatureMode(mode)
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the user's selections."""
+        self.handle_port_string(parameters.get("Port", "localhost"))
+        self.sweep_mode_label = str(parameters.get("SweepMode", TemperatureMode.SET_TEMPERATURE.value))
+        self.temperature_unit_label = str(parameters.get("TemperatureUnit", "C"))
+        self.sensor_label = str(parameters.get("Sensor", "Main"))
+        self.measure_t = bool(parameters.get("MeasureT", True))
+        self.use_reach = bool(parameters.get("ReachT", True))
 
-        self.handle_port_string(parameter["Port"])
-
-        self.measure_temperature = bool(parameter["MeasureT"])
-
-        self.sensor = self.sensors[parameter.get("Sensor", "Main")]
-        self.temperature_unit = self.temperature_units[parameter["TemperatureUnit"]]
-        self.units = [parameter["TemperatureUnit"]]
-
-        self.use_reach = bool(parameter["ReachT"])
+        self.units = [TEMPERATURE_UNIT_LABELS.get(self.temperature_unit_label, self.temperature_unit_label)]
 
     def handle_port_string(self, port_string: str) -> None:
-        """Extract IP address and socket from port string."""
+        """Extract IP address and socket from the port string."""
         port_string = port_string.strip().lower()
         self.target_socket = 1412
 
@@ -172,141 +164,201 @@ class Device(EmptyDevice):
             self.ip_address = port_string.strip()
 
     def connect(self) -> None:
-        """Establish connection to Velox Software."""
+        """Connect to the Velox message server."""
         self.connect_to_velox()
 
     def disconnect(self) -> None:
-        """Disconnect from Velox Software."""
+        """Disconnect from the Velox message server."""
         self.disconnect_from_velox()
 
     def configure(self) -> None:
-        """Configure the device."""
-        # Deactivate Standby mode
-        try:
-            velox.EnableHeaterStandby(0)
-        except velox.SciException as e:
-            # ignore, station does not support standby mode
-            pass
+        """Check and convert the GUI selections and switch off the standby mode."""
+        if self.sweep_mode_label not in SWEEP_MODES:
+            modes = ", ".join(mode.value for mode in TemperatureMode)
+            msg = f"SweepMode '{self.sweep_mode_label}' is not supported. Choose one of: {modes}."
+            raise ValueError(msg)
+        self.sweep_mode = SWEEP_MODES[self.sweep_mode_label]
 
-        # Reach temperature must be enabled to use self.reach. Otherwise, velox will immediately go to the next set
-        # temperature before reaching the current one.
+        if self.temperature_unit_label not in TEMPERATURE_UNIT_LABELS:
+            units = ", ".join(TEMPERATURE_UNITS)
+            msg = f"Temperature unit '{self.temperature_unit_label}' is not supported. Choose one of: {units}."
+            raise ValueError(msg)
+        self.temperature_unit = TEMPERATURE_UNIT_LABELS[self.temperature_unit_label]
+
+        if self.sensor_label not in SENSORS:
+            msg = f"Sensor '{self.sensor_label}' is not supported. Choose one of: {', '.join(SENSORS)}."
+            raise ValueError(msg)
+        self.sensor = self.sensor_label
+
+        # Without 'Reach temperature', Velox would go to the next setpoint before the current one is reached.
         if not self.use_reach:
-            msg = "Driver cannot be used without 'Reach Temperature'. Please enable 'Reach Temperature' in GUI."
-            raise Exception(msg)
+            msg = "This driver works only with 'Reach temperature' switched on. Switch it on in the Temperature module."
+            raise ValueError(msg)
+
+        # Stations without a standby mode refuse the command, which is fine
+        with contextlib.suppress(velox.SciException):
+            self.set_heater_standby(heater_standby=False)
 
     def unconfigure(self) -> None:
-        """Unconfigure the device."""
-        # Stop pending heating or cooling process and set current temperature as target temperature
+        """Stop a pending heating or cooling process; the current temperature becomes the setpoint."""
         self.stop_heating()
 
     def apply(self) -> None:
-        """Set the target temperature."""
-        # ensure IDLE or COLD state
-        # Stop previous heating process
-        velox.StopHeatChuck()
+        """Set the new setpoint and start heating or cooling."""
+        # Stop the previous heating process
+        self.stop_heat_chuck()
 
+        temperature = float(self.value)
         if self.sweep_mode == TemperatureMode.SET_TEMPERATURE:
-            # Use SetHeaterTemp, because HeatChuck will block any response until the temperature is reached
-            velox.SetHeaterTemp(self.value, self.temperature_unit)
+            # SetHeaterTemp returns at once, while HeatChuck would block all communication until the setpoint is reached
+            self.set_temperature_setpoint(temperature, self.temperature_unit)
 
-        # Currently untested additional modes:
         elif self.sweep_mode == TemperatureMode.AUTOMATION_TEMPERATURE:
-            velox.StartAutomationTemperature(self.value)
-            # Polling time for Automation mode should be >= 5s
+            self.start_automation_temperature(temperature)
+            # Velox asks for a polling interval of at least 5 s in this mode
             time.sleep(5.0)
 
         elif self.sweep_mode == TemperatureMode.REALIGN_TEMPERATURE:
-            velox.StartReAlignTemperature(self.value)
-            # Polling time for ReAlign mode should be >= 5s
+            self.start_realign_temperature(temperature)
+            # Velox asks for a polling interval of at least 5 s in this mode
             time.sleep(5.0)
 
-        else:
-            msg = f"Temperature mode {self.sweep_mode} is not supported."
-            raise Exception(msg)
-
     def reach(self) -> None:
-        """Wait until set temperature is reached."""
+        """Wait until the setpoint is reached."""
+        # Velox updates its status every 0.5 s; the ramping modes ask for a polling interval of at least 5 s
+        polling_interval = 0.5 if self.sweep_mode == TemperatureMode.SET_TEMPERATURE else 5.0
         while not self.is_temperature_reached() and not self.is_run_stopped():
-            if self.sweep_mode == TemperatureMode.SET_TEMPERATURE:
-                time.sleep(0.5)  # A longer waiting time between requests could be used, internal communication is 0.5s
-            elif self.sweep_mode in [TemperatureMode.AUTOMATION_TEMPERATURE, TemperatureMode.REALIGN_TEMPERATURE]:
-                # Polling time for Automation and ReAlign mode should be >= 5s
-                time.sleep(5.0)
-            else:
-                msg = f"Temperature mode {self.sweep_mode} is not supported."
-                raise Exception(msg)
+            time.sleep(polling_interval)
 
     def call(self) -> float:
         """Return the current temperature."""
-        return self.get_temperature()
+        return float(self.get_temperature(self.sensor, self.temperature_unit))
 
-    "--- Wrapper Functions ---"
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the version of the Velox software."""
+        return str(velox.ReportSoftwareVersion())
+
+    @command
+    def set_heater_standby(self, heater_standby: bool) -> None:
+        """Switch the power save (standby) mode of the thermal chuck on or off."""
+        velox.EnableHeaterStandby(int(heater_standby))
+
+    @command
+    def set_temperature_setpoint(self, temperature: float, unit: VeloxUnit) -> None:
+        """Set the target temperature of the chuck and start heating or cooling, without waiting."""
+        velox.SetHeaterTemp(temperature, unit)
+
+    @command(returns=("temperature",), reads="setpoint")
+    def get_target_temperature(self, unit: VeloxUnit) -> float:
+        """Read the target temperature of the chuck."""
+        return float(velox.GetTargetTemp(unit)[0])
+
+    @command(returns=("temperature",))
+    def get_temperature(self, sensor: SensorName, unit: VeloxUnit) -> float:
+        """Measure the temperature of the chuck with a sensor."""
+        return float(velox.GetHeaterTemp(unit, SENSORS[sensor])[0])
+
+    @command
+    def stop_heat_chuck(self) -> None:
+        """Stop heating or cooling; if the chuck is not at temperature, its current temperature becomes the setpoint."""
+        velox.StopHeatChuck()
+
+    @command(returns=("chuck_status",), reads="state")
+    def get_chuck_status(self) -> int:
+        """Read the status byte of the thermal chuck: 1 heating, 2 cooling, 4 at temperature, 8 hold ready, ..."""
+        return int(velox.ReadTemperatureChuckStatus()[0])
+
+    @command(kind="run")
+    def start_automation_temperature(self, target_temperature: float) -> None:
+        """Start ramping to a temperature with the Autonomous Assistant, which re-adjusts probes and wafer."""
+        velox.StartAutomationTemperature(target_temperature)
+
+    @command
+    def stop_automation_temperature(self) -> None:
+        """Stop ramping with the Autonomous Assistant."""
+        velox.StopAutomationTemperature()
+
+    @command(returns=("automation_status", "automation_message"), reads="state")
+    def get_automation_temperature_status(self) -> tuple[int, str]:
+        """Read the status of ramping with the Autonomous Assistant: 0 done, 1 running, 2 error, and its message."""
+        status = velox.GetAutomationTemperatureStatus()
+        return int(status[0]), str(status[1])
+
+    @command(kind="run")
+    def start_realign_temperature(self, target_temperature: float) -> None:
+        """Start ramping to a temperature with ReAlign, which re-adjusts probes and wafer."""
+        velox.StartReAlignTemperature(target_temperature)
+
+    @command
+    def stop_realign_temperature(self) -> None:
+        """Stop ramping with ReAlign."""
+        velox.StopReAlignTemperature()
+
+    @command(returns=("realign_status", "realign_message"), reads="state")
+    def get_realign_temperature_status(self) -> tuple[int, str]:
+        """Read the status of ramping with ReAlign: 0 done, 1 running, 2 error, and its message."""
+        status = velox.GetReAlignTemperatureStatus()
+        return int(status[0]), str(status[1])
+
+    @command(returns=("temperature_reached",), reads="state", composite=True)
+    def is_temperature_reached(self) -> bool:
+        """Return whether the setpoint of the selected temperature mode is reached."""
+        if self.sweep_mode == TemperatureMode.AUTOMATION_TEMPERATURE:
+            status, message = self.get_automation_temperature_status()
+            if status == RAMPING_ERROR:
+                msg = f"Ramping with the Autonomous Assistant failed: {message}"
+                raise CommandError(msg, code=status)
+            return bool(status == 0)
+
+        if self.sweep_mode == TemperatureMode.REALIGN_TEMPERATURE:
+            status, message = self.get_realign_temperature_status()
+            if status == RAMPING_ERROR:
+                msg = f"Ramping with ReAlign failed: {message}"
+                raise CommandError(msg, code=status)
+            return bool(status == 0)
+
+        return self.get_chuck_status() in (Status.AT_TEMPERATURE.value, Status.HOLD_READY.value)
+
+    @command(composite=True)
+    def stop_heating(self) -> None:
+        """Stop heating or cooling in the selected temperature mode."""
+        if self.sweep_mode == TemperatureMode.SET_TEMPERATURE:
+            self.stop_heat_chuck()
+        elif self.sweep_mode == TemperatureMode.AUTOMATION_TEMPERATURE:
+            self.stop_automation_temperature()
+        elif self.sweep_mode == TemperatureMode.REALIGN_TEMPERATURE:
+            self.stop_realign_temperature()
+
+    # --- Helpers ---
 
     def connect_to_velox(self) -> None:
-        """Connect to the Velox SDK."""
-        if self.msg_server is None:
-            try:
-                self.msg_server = velox.MessageServerInterface(self.ip_address, self.target_socket).__enter__()
-            except Exception as e:
-                # Check if Velox software is running
-                if "The connection to the Velox Message Server was refused." in str(e):
-                    msg = "Unable to connect to Velox software. Please start Velox and try again."
-                    raise Exception(msg) from e
+        """Open the connection to the Velox message server, if it is not open yet."""
+        if self.msg_server is not None:
+            return
 
-                raise e
+        try:
+            self.msg_server = velox.MessageServerInterface(self.ip_address, self.target_socket).__enter__()
+        except Exception as e:
+            if "The connection to the Velox Message Server was refused." in str(e):
+                msg = "Unable to connect to the Velox software. Start Velox and try again."
+                raise ConnectionError(msg) from e
+
+            if isinstance(e, OSError):
+                # Any other socket error, e.g. WinError 10049 for an address that does not exist on this computer.
+                msg = (
+                    f"Unable to reach the Velox message server at '{self.ip_address}:{self.target_socket}'. "
+                    "Check the Port field: use 'localhost' if Velox runs on this computer, or "
+                    "'IP:xxx.xxx.xxx.xxx; Port:xxxx' for a remote Velox PC."
+                )
+                raise ConnectionError(msg) from e
+
+            raise
 
     def disconnect_from_velox(self) -> None:
-        """Disconnect from Velox Software."""
+        """Close the connection to the Velox message server."""
         if self.msg_server is not None:
             self.msg_server.__exit__(None, None, None)
             self.msg_server = None
-
-    def get_temperature(self) -> float:
-        """Reads the current temperature from given sensor."""
-        response = velox.GetHeaterTemp(self.temperature_unit, self.sensor.value)
-        return float(response[0])
-
-    def get_target_temperature(self) -> float:
-        """Reads the target temperature for given sensor."""
-        response = velox.GetTargetTemp(self.temperature_unit)
-        return float(response[0])
-
-    def is_temperature_reached(self) -> bool:
-        """Reads the thermal Chuck status."""
-        temperature_reached = True
-
-        if self.sweep_mode == TemperatureMode.SET_TEMPERATURE:
-            status = velox.ReadTemperatureChuckStatus()
-            status_bit = int(status[0])
-            temperature_reached = Status(status_bit) == Status.HOLD_READY or Status(status_bit) == Status.AT_TEMPERATURE
-
-        elif self.sweep_mode == TemperatureMode.AUTOMATION_TEMPERATURE:
-            status = velox.GetAutomationTemperatureStatus()
-            status_bit = int(status[0])
-
-            if status_bit == 2:
-                msg = f"Automation Temperature Error: {status[1]}"
-                raise Exception(msg)
-
-            temperature_reached = status_bit == 0
-
-        elif self.sweep_mode == TemperatureMode.REALIGN_TEMPERATURE:
-            status = velox.GetReAlignTemperatureStatus()
-            status_bit = int(status[0])
-
-            if status_bit == 2:
-                msg = f"ReAlign Temperature Error: {status[1]}"
-                raise Exception(msg)
-
-            temperature_reached = status_bit == 0
-
-        return temperature_reached
-
-    def stop_heating(self) -> None:
-        """Stop heating process."""
-        if self.sweep_mode == TemperatureMode.SET_TEMPERATURE:
-            velox.StopHeatChuck()
-        elif self.sweep_mode == TemperatureMode.AUTOMATION_TEMPERATURE:
-            velox.StopAutomationTemperature()
-        elif self.sweep_mode == TemperatureMode.REALIGN_TEMPERATURE:
-            velox.StopReAlignTemperature()
