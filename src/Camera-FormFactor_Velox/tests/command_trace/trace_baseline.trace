@@ -1,0 +1,47 @@
+# driver: Camera-FormFactor_Velox
+# parameter: FileFormat = 'bmp'
+# parameter: KeepLast = False
+# parameter: Camera = 'Scope'
+# parameter: Mode = 'Raw image'
+# parameter: Custom save name = ''
+# parameter: Custom save folder = ''
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: AcquisitionShowHide = False
+# parameter: ImageShowHide = False
+# parameter: RoiShowHide = False
+# parameter: Trigger = ''
+# parameter: GainAuto = ''
+# parameter: ExposureAuto = ''
+# parameter: PixelFormat = ''
+# parameter: Preset = ''
+# parameter: Gain = ''
+# parameter: ExposureTime = ''
+# parameter: Aperture = ''
+# parameter: ISO = ''
+# parameter: Gamma = ''
+# parameter: Compensation = ''
+# parameter: BalanceRatioRed = ''
+# parameter: BalanceRatioGreen = ''
+# parameter: BalanceRatioBlue = ''
+# parameter: ImageWidth = ''
+# parameter: ImageHeight = ''
+# parameter: ImageOffsetX = ''
+# parameter: ImageOffsetY = ''
+# parameter: Port = 'localhost'
+# parameter: Device = 'Camera-FormFactor_Velox'
+parameters	O	variables=['path']
+parameters	O	units=['']
+connect	P	socket().connect(('localhost', 1412))
+connect	WB	b'FCN=1:RegisterProberApp:tracer.py tracer.py 0\\n'
+connect	RB	b'0:0:\\n'
+p1.measure	WB	b'Cmd=2:SetCameraLight:Scope 1      \\n'
+p1.measure	RB	b'Rsp=2:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.measure	WB	b'Cmd=3:SnapImage:Scope <TEMP>\\\\Velox_Scope_0001.bmp 0 \\n'
+p1.measure	RB	b'Rsp=3:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.measure	WB	b'Cmd=4:SetCameraLight:Scope 0      \\n'
+p1.measure	RB	b'Rsp=4:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.call	V	['<TEMP>\\\\Velox_Scope_0001.bmp']
+disconnect	C	socket.close()

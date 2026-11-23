@@ -8,7 +8,8 @@ every measurement point, it saves an image of the selected camera and returns th
 ### Requirements:
 
 - The Velox software must be installed and running on the prober PC. Velox has to be started before the measurement.
-- No additional Python packages have to be installed. The `velox` package ships with the driver in its `libs` folder.
+- No additional Python packages have to be installed. The `velox` package ships with the driver in its `libraries`
+  folder.
 
 ---
 
@@ -31,8 +32,27 @@ every measurement point, it saves an image of the selected camera and returns th
 
 ---
 
+### Measurement Output:
+
+- **path**: path of the saved image file.
+
+---
+
 ### Camera light:
 
 The light of the selected camera is switched on right before each image is taken and switched off afterwards, also
 if taking the image fails. Shutter, gain, brightness and the other light settings of the camera are not changed; set
 them in Velox.
+
+---
+
+### Communication commands:
+
+The driver offers these commands to pysweepme scripts and to the Instrument Control bench:
+
+- `get_identification()`: the version of the Velox software (`ReportSoftwareVersion`).
+- `snap_image(camera, path, image_type)`: saves the current image of a camera to a file (`SnapImage`). The file
+  format follows the extension of the path; `image_type` is `Raw image` or `Screenshot`.
+- `set_camera_light(camera, light)`: switches the light of a camera on or off (`SetCameraLight`).
+- `save_image(camera)`: switches the light on, saves an image with the file name, folder and format of the GUI
+  settings, switches the light off and returns the file path.
