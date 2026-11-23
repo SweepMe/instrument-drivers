@@ -293,16 +293,22 @@ class Device(EmptyDevice):
 
     def read_result(self) -> None:
         """Read the spectrum of the last acquisition."""
-        start_frequency, stop_frequency, number_of_points, values_per_point = self.fetch_math_header(
-            self.math_channel,
-        )
-        self.power_values = self.fetch_math_waveform(self.math_channel)
+        # The header of a math waveform describes its time base, not the frequency axis of the FFT, so the frequencies
+        # are read together with the power values. The Scope driver of the same instrument reads y-values only, so the
+        # x-values are switched off again right away.
+        self.set_include_x_values(True)
+        try:
+            values = self.fetch_math_waveform(self.math_channel)
+        finally:
+            self.set_include_x_values(False)
 
-        if values_per_point > 1:
-            # Envelope waveforms return an upper and a lower value per point, keep the upper one
-            self.power_values = self.power_values.reshape(-1, values_per_point).max(axis=1)
+        if values.size % 2:
+            msg = f"The FFT data must contain pairs of frequency and power, but {values.size} values were returned."
+            raise ValueError(msg)
 
-        self.frequency_values = np.linspace(start_frequency, stop_frequency, number_of_points)
+        # The trace modes offered here return one value per frequency, so frequency and power alternate
+        self.frequency_values = values[0::2]
+        self.power_values = values[1::2]
 
         if self.is_first_result:
             self.message_log(f"RTx FFT: {self.get_frame_coverage(self.math_channel):g} % of the waveform analyzed.")
@@ -443,14 +449,9 @@ class Device(EmptyDevice):
         return float(self.port.query(f"CALC:MATH{math_channel}:FFT:FRAM:COV?"))
 
     def fetch_math_waveform(self, math_channel: MathChannel) -> np.ndarray:
-        """Return the values of the last math waveform."""
+        """Return the values of the last math waveform, alternating x and y if x-values are included."""
         answer = str(self.port.query(f"CALC:MATH{math_channel}:DATA?"))
         return np.array(answer.split(","), dtype=float)
-
-    def fetch_math_header(self, math_channel: MathChannel) -> tuple[Hertz, Hertz, int, int]:
-        """Return start, stop, number of points, and values per point of the last math waveform."""
-        header = str(self.port.query(f"CALC:MATH{math_channel}:DATA:HEAD?")).split(",")
-        return float(header[0]), float(header[1]), int(header[2]), int(header[3])
 
     """ here, helper functions translate the GUI selection into communication commands """
 
