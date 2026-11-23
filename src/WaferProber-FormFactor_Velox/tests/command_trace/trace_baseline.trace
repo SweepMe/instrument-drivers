@@ -1,0 +1,47 @@
+# driver: WaferProber-FormFactor_Velox
+# parameter: Load angle = 0.0
+# parameter: SweepValueWafer = 'Wafer table'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValueDie = 'Die table'
+# parameter: SweepValueSubsite = 'Subsite table'
+# parameter: ProbePlanDie = None
+# parameter: ProbePlanSubsite = None
+# parameter: ProbePlanWafer = None
+# parameter: ProbePlanFile = ''
+# parameter: WaferMapShow = False
+# parameter: WaferMapNotch = 'Down'
+# parameter: WaferMapDiameter = 'Unknown'
+# parameter: WaferMapPitchX = 0.0
+# parameter: WaferMapPitchY = 0.0
+# parameter: WaferMapFlipX = False
+# parameter: WaferMapFlipY = False
+# parameter: WaferMapDieConvention = 'SEMI M20 (col,row, origin center)'
+# parameter: Port = 'localhost'
+# parameter: Device = 'WaferProber-FormFactor_Velox'
+parameters	O	variables=['Wafer', 'Die', 'Subsite']
+parameters	O	units=['', '', '']
+connect	P	socket().connect(('localhost', 1412))
+connect	WB	b'FCN=1:RegisterProberApp:tracer.py tracer.py 0\\n'
+connect	RB	b'0:0:\\n'
+connect	WB	b'Cmd=2:GetProbingStatus:\\n'
+connect	RB	b'Rsp=2:0:0 0 0 0 0 0 0 0 0 0\\n'
+configure	WB	b'Cmd=3:SetExternalMode:R\\n'
+configure	RB	b'Rsp=3:0:0 0 0 0 0 0 0 0 0 0\\n'
+configure	WB	b'Cmd=4:GetWaferID:\\n'
+configure	RB	b'Rsp=4:0:0 0 0 0 0 0 0 0 0 0\\n'
+configure	WB	b'Cmd=5:ReadMapPosition2: \\n'
+configure	RB	b'Rsp=5:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.call	WB	b'Cmd=6:GetWaferID:\\n'
+p1.call	RB	b'Rsp=6:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.call	WB	b'Cmd=7:ReadMapPosition2: \\n'
+p1.call	RB	b'Rsp=7:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.call	V	['0 0 0 0 0 0 0 0 0 0', '0,0', '0']
+unconfigure	WB	b'Cmd=8:GetWaferID:\\n'
+unconfigure	RB	b'Rsp=8:0:0 0 0 0 0 0 0 0 0 0\\n'
+unconfigure	WB	b'Cmd=9:UnloadWafer:\\n'
+unconfigure	RB	b'Rsp=9:0:0 0 0 0 0 0 0 0 0 0\\n'
+unconfigure	WB	b'Cmd=10:SetExternalMode:L\\n'
+unconfigure	RB	b'Rsp=10:0:0 0 0 0 0 0 0 0 0 0\\n'
+disconnect	C	socket.close()
