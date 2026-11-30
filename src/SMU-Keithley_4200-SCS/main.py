@@ -1055,15 +1055,26 @@ class Device(EmptyDevice):
         if not self.list_master:
             return [voltage, current]
 
-        timestamp_name = self.get_kxci_measured_name() + "T"
-        try:
-            time_stamps = self.get_kxci_readings(timestamp_name)
-        except ValueError:
-            # The timestamps are an addition to the measured lists, so a missing one must not stop the run
-            debug(f"Warning: KXCI returned no timestamps for '{timestamp_name}'. Returning NaN instead.")
-            time_stamps = [float("nan")] * len(voltage)
+        time_stamps = self.get_kxci_time_stamps(len(voltage))
         time_stamps_zeroed = [stamp - time_stamps[0] for stamp in time_stamps] if time_stamps else []
         return [voltage, current, time_stamps, time_stamps_zeroed]
+
+    def get_kxci_time_stamps(self, list_length: int) -> list[float]:
+        """Return the timestamps of the list sweep, or NaN if KXCI returns none.
+
+        On a 4200A-SCS via TCPIP, a name with the suffix T ('V1T') was answered with ACK. The manual's real-time example
+        uses the channel name instead ('CH1T'), so that is tried first. The timestamps are an addition to the measured
+        lists, so a missing one must not stop the run.
+        """
+        channel = self.card_name[-1]
+        for timestamp_name in (f"CH{channel}T", self.get_kxci_measured_name() + "T"):
+            try:
+                return self.get_kxci_readings(timestamp_name)
+            except ValueError:
+                continue
+
+        debug("Warning: KXCI returned no timestamps for the list sweep. Returning NaN instead.")
+        return [float("nan")] * list_length
 
     def get_kxci_measured_name(self) -> str:
         """Return the KXCI name of the quantity this channel measures: the current of a voltage source and v.v."""
