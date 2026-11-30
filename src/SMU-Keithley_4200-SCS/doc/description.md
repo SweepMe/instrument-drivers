@@ -36,3 +36,4 @@ List sweeps also work via KXCI (GPIB or TCPIP). The driver then runs them in the
 - All installed SMUs take part in a KXCI test: SMUs that are not used in the branch of the list sweep are switched off.
 - At most 6 quantities are measured. With up to 3 channels, voltage and current of every channel are measured. With 4 channels, the measured quantity of every channel (the current of a voltage source, the voltage of a current source) is measured, and the sourced quantity of some channels is returned as its set value.
 - A current source with a Fixed range sources on that range, otherwise with auto range.
+- If KXCI returns no timestamps for the list sweep, the time stamp variables are NaN and a warning is shown in the Debug widget.
