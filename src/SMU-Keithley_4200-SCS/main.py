@@ -344,7 +344,8 @@ class Device(EmptyDevice):
             step_points_value = float(parameter["ListSweepStepPointsValue"])
 
             if step_points_type.startswith("Step width"):
-                list_sweep_values = np.arange(start, end, step_points_value)
+                # Round away the float error that arange accumulates, e.g. 8.7e-19 instead of 0
+                list_sweep_values = np.round(np.arange(start, end, step_points_value), 15)
                 # include end value
                 list_sweep_values = np.append(list_sweep_values, end)
 
@@ -1008,16 +1009,21 @@ class Device(EmptyDevice):
         self.start_kxci_test()
 
     def wait_for_kxci_list_sweep(self) -> None:
-        """Wait until the last point of the list sweep has a timestamp, as KXCI offers no service request via TCPIP."""
+        """Wait until the last point of the list sweep is measured, as KXCI offers no service request via TCPIP.
+
+        DO returns 0 for a point that is not measured yet. RD, which returns a single reading, was answered with ACK
+        instead of a reading on a 4200A-SCS via TCPIP, so the whole list of the measured quantity is polled with DO.
+        """
         list_length = len(self.list_sweep_values)
-        timestamp_name = self.get_kxci_measured_name() + "T"
+        measured_name = self.get_kxci_measured_name()
 
         # Generous upper limit: delay plus up to 1 s for integration and ranging per point
         timeout = 30.0 + list_length * (self.list_delay_single + 1.0)
         start_time = time.time()
 
         while not self.is_run_stopped():
-            if self.get_kxci_realtime_reading(timestamp_name, list_length) != 0.0:
+            readings = self.get_kxci_readings(measured_name)
+            if len(readings) >= list_length and readings[list_length - 1] != 0.0:
                 return
 
             if time.time() - start_time > timeout:
@@ -1049,7 +1055,13 @@ class Device(EmptyDevice):
         if not self.list_master:
             return [voltage, current]
 
-        time_stamps = self.get_kxci_readings(self.get_kxci_measured_name() + "T")
+        timestamp_name = self.get_kxci_measured_name() + "T"
+        try:
+            time_stamps = self.get_kxci_readings(timestamp_name)
+        except ValueError:
+            # The timestamps are an addition to the measured lists, so a missing one must not stop the run
+            debug(f"Warning: KXCI returned no timestamps for '{timestamp_name}'. Returning NaN instead.")
+            time_stamps = [float("nan")] * len(voltage)
         time_stamps_zeroed = [stamp - time_stamps[0] for stamp in time_stamps] if time_stamps else []
         return [voltage, current, time_stamps, time_stamps_zeroed]
 
@@ -1448,14 +1460,15 @@ class Device(EmptyDevice):
         self.port.write("ME4")
         self.read_tcpip_port()
 
-    def get_kxci_realtime_reading(self, name: str, index: int) -> float:
-        """Return reading 'index' (from 1) of the named function while a test runs (RD); 0 if not measured yet."""
-        answer = self.port.query(f"RD '{name}', {int(index)}")
-        return parse_kxci_number(answer)
-
     def get_kxci_readings(self, name: str) -> list[float]:
-        """Return all readings of the named function after a test (DO). Append 'T' to the name for the timestamps."""
+        """Return all readings of the named function (DO); 0 for a point not measured yet. Append 'T' for timestamps.
+
+        Via TCPIP, KXCI answers a command that it does not accept as a data query with ACK instead of the data.
+        """
         answer = self.port.query(f"DO '{name}'")
+        if answer.strip() == "ACK":
+            msg = f"KXCI answered DO '{name}' with ACK instead of readings. See the KXCI console on the 4200-SCS."
+            raise ValueError(msg)
         return [parse_kxci_number(reading) for reading in answer.split(",") if reading.strip()]
 
     def set_pulse_impedance(self, channel: str, impedance: str) -> str:
