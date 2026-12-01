@@ -267,6 +267,13 @@ under `Sensor`).
   every label an earlier version used* to the instrument's spelling (`{"Voltage DC": "VOLT:DC", "DC voltage":
   "VOLT:DC"}`), so a sequence saved with the old label still loads after a reword. A `startswith()` match is no
   substitute: it breaks as soon as the label's first word changes.
+- **Never rename a GUI key or an output variable of an existing driver.** SweepMe! drops a key it does not know when
+  it loads a sequence, so a renamed key silently falls back to its default; no lookup can catch that, because the
+  driver never sees the old key. A renamed output variable breaks Calc and Condition references and the columns of
+  saved data. The format of section 10.3 applies to new keys and variables only. The one exception is an obvious
+  misspelling of an option label ("Periode" for "Period"): correct it, map the old spelling in the lookup dict, and
+  name the rename in the changelog. A misspelled output variable keeps its name, since no lookup repairs references
+  to it.
 - **If the returned variables depend on the GUI**, set `self.variables`, `units`, `plottype` and `savetype` in
   `apply_gui_parameters()`: SweepMe! reads them right after a GUI change and before `connect()`; `configure()` is
   too late.
@@ -466,8 +473,10 @@ the module's Port field, opens the port before `connect()`, hands it over as `se
   terminator. On COM, `self.port.read(digits)` reads a fixed number of characters. PXI resources and GPIB through a
   Prologix controller have no raw I/O and raise `NotImplementedError`.
 - The raw pyserial, pyvisa or socket object sits at `self.port.port`. Calls through it bypass pysweepme: no EOL
-  handling, no debug log, invisible to the Port Terminal trace. Use it only where no wrapper exists (`read_stb()`);
-  binary blocks are read with `read_bytes()` (section 6.3).
+  handling, no debug log, invisible to the Port Terminal trace, so the traffic cannot be recorded or replayed by a
+  simulator. Never read or write through it (`tools/check_driver.py` DC029); binary blocks are read with
+  `read_bytes()` (section 6.3). Setting its properties (timeout, termination) and operations without a data
+  equivalent (`read_stb()`, `control_ren()`) stay allowed.
 - An empty Port field stops the run before `connect()` with a message naming the module; most simulation drivers
   run with an empty port.
 - Port types: `"COM"`, `"GPIB"`, `"USBTMC"` (alias `"USB"`), `"TCPIP"` (VISA), `"SOCKET"` (raw socket), `"ASRL"`
@@ -1136,7 +1145,8 @@ Traps worth checking in every new driver:
 - Driver folder: `<Module>-<Manufacturer>_<Model>`, `x` wildcard for a family (`Switch-Keithley_622x`). Favour
   findability over reuse: a combined instrument gets a driver named after its model, with a note on the shared command
   set in the header and in `doc/description.md`.
-- GUI keys: Title Case, no underscores, space between number and unit ("200 mA"), `<Quantity> in <unit>`.
+- New GUI keys: Title Case, no underscores, space between number and unit ("200 mA"), `<Quantity> in <unit>`. Keys of
+  an existing driver are never renamed (section 4.3).
 - Commands: `set_<quantity>`, `get_<quantity>`, `get_<quantity>_setpoint`, `fetch_<quantity>`, `is_<state>`; value
   parameters named after their quantity (section 7.5).
 - Keep GUI options that the manual does not list when modernising an existing driver (the original author may have
