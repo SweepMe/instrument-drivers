@@ -31,6 +31,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Literal
 
 import numpy as np
@@ -40,6 +41,9 @@ from pysweepme.ErrorMessage import debug
 # device_communication key, shared with SpectrumAnalyzer-Rohde&Schwarz_RTx: while it is set for a port, this driver
 # starts the acquisitions there, so that the FFT driver does not start a second one.
 ACQUISITION_KEY = "Rohde&Schwarz_RTx acquisition started by Scope"
+
+# Time after which the user is told that the driver is still waiting for the acquisition
+WAITING_NOTICE_TIME = 10.0
 
 # Quantities of the communication commands. They become Annotated[float, Unit(...)] once the driver requires a
 # pysweepme with the driver API (pysweepme.commands); until then they are plain types, so that older SweepMe! versions
@@ -321,9 +325,13 @@ class Device(EmptyDevice):
         # STOP -> Stops the running acquisition.
         if self.acquisition_mode == "Continuous":
             self.run_continuous()
-        elif self.acquisition_mode == "Single":
+        if self.acquisition_mode == "Single":
             self.stop_acquisition()  # we stop any acquisition to perform a single run during measure
             self.device_communication[f"{ACQUISITION_KEY} {self.port_string}"] = True
+        else:
+            # reconfigure() can switch from Single to another mode without unconfigure(), so the FFT driver must start
+            # its acquisitions again
+            self.device_communication.pop(f"{ACQUISITION_KEY} {self.port_string}", None)
 
         if self.average != "As is":
             self.set_acquisition_count(int(self.average))
@@ -363,13 +371,19 @@ class Device(EmptyDevice):
         # resets the averaging immediately, done to collect fresh data
         self.reset_averaging()
 
-        if self.acquisition_mode == "Single":
-            self.run_single()
+        if self.acquisition_mode != "Single":
+            if self.trigger_source == "Software":
+                self.force_trigger()
+            self.wait_for_operation_complete()
+            return
 
+        # A single acquisition can take longer than the port timeout, so its end is polled instead of awaited with *OPC?
+        self.get_event_status()  # reading the register clears it
+        self.run_single()
         if self.trigger_source == "Software":
             self.force_trigger()
-
-        self.wait_for_operation_complete()
+        self.set_operation_complete()
+        self._wait_for_operation_complete_event()
 
     def read_result(self) -> None:
         """Read the measurement result."""
@@ -402,6 +416,14 @@ class Device(EmptyDevice):
     def wait_for_operation_complete(self) -> None:
         """Wait until all previous commands are processed."""
         self.port.query("*OPC?")
+
+    def set_operation_complete(self) -> None:
+        """Set the operation complete bit of the event status register once all pending operations are finished."""
+        self.port.write("*OPC")
+
+    def get_event_status(self) -> int:
+        """Return and clear the standard event status register."""
+        return int(self.port.query("*ESR?"))
 
     def get_error_count(self) -> int:
         """Return the number of entries in the error queue."""
@@ -675,3 +697,20 @@ class Device(EmptyDevice):
         if self.channel_impedances[channel] == "50 Ohm":
             # Use the DC coupling for 50 Ohm impedance. Other modes (DCLimit, ACLimit, GND) are untested.
             self.set_channel_coupling(channel, "DC")
+
+    def _wait_for_operation_complete_event(self) -> None:
+        """Poll the event status register until the single acquisition is complete.
+
+        There is no timeout, because waiting long for a rare trigger is valid. Instead, the run stays abortable and the
+        user is told once when the acquisition takes long. A stopped run also stops the armed acquisition.
+        """
+        start = time.time()
+        is_notice_shown = False
+        while not self.get_event_status() & 1:
+            if self.is_run_stopped():
+                self.stop_acquisition()
+                return
+            if not is_notice_shown and time.time() - start > WAITING_NOTICE_TIME:
+                self.message_info("RTx Scope: Waiting for the acquisition to finish, check the trigger.")
+                is_notice_shown = True
+            time.sleep(0.05)

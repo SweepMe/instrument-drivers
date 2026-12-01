@@ -480,12 +480,13 @@ class Device(EmptyDevice):
         """Poll the event status register until the acquisition is complete.
 
         There is no timeout, because waiting long for a rare trigger is valid. Instead, the run stays abortable and the
-        user is told once when the acquisition takes long.
+        user is told once when the acquisition takes long. A stopped run also stops the armed acquisition.
         """
         start = time.time()
         is_notice_shown = False
         while not self.get_event_status() & 1:
             if self.is_run_stopped():
+                self.stop_acquisition()
                 return
             if not is_notice_shown and time.time() - start > WAITING_NOTICE_TIME:
                 self.message_info("RTx FFT: Waiting for the oscilloscope to finish the acquisition, check the trigger.")
