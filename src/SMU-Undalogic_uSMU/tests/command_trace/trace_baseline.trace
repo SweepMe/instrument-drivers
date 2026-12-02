@@ -1,0 +1,61 @@
+# driver: SMU-Undalogic_uSMU
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Compliance = 0.02
+# parameter: Average = 25
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RouteOut = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'SMU-Undalogic_uSMU'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	timeout=8
+connect	W	*IDN?
+connect	R	uSMU v1.0
+configure	W	CH1:OSR 25
+configure	W	CH1:CUR 20.0
+poweron	W	CH1:VOL 0.0
+poweron	W	CH1:ENA
+p1.measure	W	CH1:MEA:VOL 1.0
+p1.measure	R	1.0,0.001
+p1.call	V	[1, 0.001]
+p2.measure	W	CH1:MEA:VOL 2.0
+p2.measure	R	1.0,0.001
+p2.call	V	[1, 0.001]
+poweroff	W	CH1:DIS
