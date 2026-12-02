@@ -1,0 +1,54 @@
+# driver: Temperature-OxfordInstruments_MercuryiTC
+# parameter: SweepMode = 'Temperature'
+# parameter: TemperatureUnit = 'K'
+# parameter: ZeroPowerAfterSweep = True
+# parameter: MeasureT = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Sensor = ''
+# parameter: HeaterRange = ''
+# parameter: Rate = ''
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: IdleTemperature = ''
+# parameter: ReachT = True
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: Port = 'COM3'
+# parameter: Device = 'Temperature-OxfordInstruments_MercuryiTC'
+parameters	O	variables=['Temperature', 'Power']
+parameters	O	units=['K', 'W']
+port	P	delay=0.05
+port	P	timeout=1
+connect	W	*IDN?
+connect	R	SweepMe!,Command Trace,0,1.0
+connect	W	READ:SYS:CAT
+connect	R	STAT:SYS:CAT:DEV:MB1.T1:TEMP:DEV:MB0.H1:HTR
+initialize	W	SET:SYS:LOCK:SOFT
+initialize	R	STAT:SET:DEV:MB1.T1:TEMP:VALID
+configure	W	SET:DEV:MB1.T1:TEMP:LOOP:ENAB:ON
+configure	R	STAT:SET:DEV:MB1.T1:TEMP:VALID
+p1.apply	W	SET:DEV:MB1.T1:TEMP:LOOP:TSET:25.0000
+p1.apply	R	STAT:SET:DEV:MB1.T1:TEMP:VALID
+p1.read_result	W	READ:DEV:MB1.T1:TEMP:SIG:TEMP
+p1.read_result	R	STAT:DEV:MB1.T1:TEMP:SIG:TEMP:300.0000K
+p1.read_result	W	READ:DEV:MB0.H1:HTR:SIG:POWR
+p1.read_result	R	STAT:DEV:MB0.H1:HTR:SIG:POWR:0.0000W
+p1.call	V	[300, 0]
+p2.apply	W	SET:DEV:MB1.T1:TEMP:LOOP:TSET:30.0000
+p2.apply	R	STAT:SET:DEV:MB1.T1:TEMP:VALID
+p2.read_result	W	READ:DEV:MB1.T1:TEMP:SIG:TEMP
+p2.read_result	R	STAT:DEV:MB1.T1:TEMP:SIG:TEMP:300.0000K
+p2.read_result	W	READ:DEV:MB0.H1:HTR:SIG:POWR
+p2.read_result	R	STAT:DEV:MB0.H1:HTR:SIG:POWR:0.0000W
+p2.call	V	[300, 0]
+unconfigure	W	SET:DEV:MB1.T1:TEMP:LOOP:ENAB:OFF
+unconfigure	R	STAT:SET:DEV:MB1.T1:TEMP:VALID
+unconfigure	W	SET:DEV:MB1.T1:TEMP:LOOP:HSET:0.0000
+unconfigure	R	STAT:SET:DEV:MB1.T1:TEMP:VALID
+deinitialize	W	SET:SYS:LOCK:OFF
+deinitialize	R	STAT:SET:DEV:MB1.T1:TEMP:VALID
