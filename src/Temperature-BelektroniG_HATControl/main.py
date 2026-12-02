@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2018, 2020 - 2021 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,393 +25,262 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Temperature
+# * Instrument: BelektroniG HAT Control
 
-# SweepMe! device class
-# Type: Temperature
-# Device: BelektroniG HAT control
+"""SweepMe! driver of the BelektroniG HAT Control temperature controller."""
 
+from __future__ import annotations
 
-from EmptyDeviceClass import EmptyDevice
-import time
 import struct
-import sys
+import time
+from typing import Annotated, Any, Literal
+
+from pysweepme.commands import Range, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+Celsius = Annotated[float, Unit("°C")]
+Percent = Annotated[float, Unit("%")]
+VoltsPerCelsius = Annotated[float, Unit("V/°C")]
+Seconds = Annotated[int, Unit("s")]
+OperationMode = Literal[0, 1, 2, 3]
+"""0 read only, 1 heat only, 2 cool only, 3 heat and cool."""
+
+TEMPERATURE_UNITS: list[str] = ["K", "°C", "°F"]
+"""The units offered for the temperature; the controller itself works in °C."""
+
+ROOM_TEMPERATURE = 20.0
+"""Temperature in °C the controller returns to after the sweep when 'ZeroPowerAfterSweep' is checked."""
+
+EOL = b"\r"
+"""Terminator of the binary write commands, which are sent with write_raw()."""
+
 
 class Device(EmptyDevice):
+    """Driver for the BelektroniG HAT Control temperature controller."""
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
+        super().__init__()
+
         self.shortname = "HAT Control"
-       
-                
+
+        self.variables = ["Temperature"]
+        self.units = ["K"]
+        self.plottype = [True]
+        self.savetype = [True]
+
         self.port_manager = True
         self.port_types = ["COM"]
-        
-        self.port_properties = { "timeout": 1,
-                                 "EOL": "\r",
-                                 "baudrate": 9600,
-                                 "delay": 0.05,
-                               }
-              
-    def set_GUIparameter(self):
-    
-        GUIparameter = {
-                        "SweepMode": ["None", "Temperature", "Output in %"],
-                        "TemperatureUnit": ["K", "°C", "°F"],
-                        "ZeroPowerAfterSweep": True,
-                        "MeasureT": False,
-                        }
-                       
-        return GUIparameter
-                   
-    def get_GUIparameter(self, parameter = {}):
-        # print(parameter)
-                
-        self.measureT = parameter["MeasureT"]
-        self.reachT = parameter["ReachT"]
-        #self.setT = parameter["SetT"]
-        
-        self.sweep_mode = parameter["SweepMode"]
-        self.temperature_unit = parameter["TemperatureUnit"]
-        
-        self.zero_power_afterwards = parameter["ZeroPowerAfterSweep"]
-        
-        if self.measureT or not self.sweep_mode == "Temperature":
-            self.variables = ["Temperature"]
-        else:
-            self.variables = ["Temperature, set"]
-        self.units =     [self.temperature_unit]
-        self.plottype =  [True] # True to plot data
-        self.savetype =  [True] # True to save data
-        
-    
-    """ semantic standard functions start here """    
-        
-    def initialize(self):
-   
-        pass
-        # self.get_mode()
-        
-        
-        """
-        Copy this device class to CustomDevices
-        Then modify this section to read and write PID parameters
-        """
-        
-        ## setting PID parameters
-        # self.set_P(0.6)  # in V/°C
-        # self.set_I(10)   # in s
-        # self.set_D(10)   # in s
-        
-        ## readting PID parameters
-        # print("P:", self.get_P())
-        # print("I:", self.get_I())
-        # print("D:", self.get_D())
-        
-        
-    def deinitialize(self):
-        pass
-        
+        self.port_properties = {
+            "timeout": 1,
+            "EOL": "\r",
+            "baudrate": 9600,
+            "delay": 0.05,
+        }
 
-    def configure(self):
-        
+        self.sweep_mode: str = "None"
+        self.temperature_unit: str = "K"
+        self.zero_power_afterwards: bool = True
+        self.measure_t: bool = False
+        self.reach_temperature: bool = False
+
+        self.setpoint_celsius: float = float("nan")
+        self.temperature: float = float("nan")
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
+            "SweepMode": ["None", "Temperature", "Output in %"],
+            "TemperatureUnit": list(TEMPERATURE_UNITS),
+            "ZeroPowerAfterSweep": True,
+            "MeasureT": False,
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections; without measurement in a temperature sweep, the setpoint is returned."""
+        self.sweep_mode = parameters.get("SweepMode", "None")
+        self.temperature_unit = parameters.get("TemperatureUnit", "K")
+        self.zero_power_afterwards = bool(parameters.get("ZeroPowerAfterSweep", True))
+        self.measure_t = bool(parameters.get("MeasureT", False))
+        # A field of the Temperature module, which waits for the setpoint itself through measure_temperature().
+        self.reach_temperature = bool(parameters.get("ReachT", False))
+
+        self.variables = ["Temperature"] if self._measurement_needed else ["Temperature, set"]
+        self.units = [self.temperature_unit]
+        self.plottype = [True]
+        self.savetype = [True]
+
+    @property
+    def _measurement_needed(self) -> bool:
+        """Whether the temperature is measured at each point; otherwise the setpoint is returned."""
+        return self.measure_t or self.sweep_mode != "Temperature"
+
+    def configure(self) -> None:
+        """Check the GUI values and set the heating/cooling mode for the selected sweep mode."""
+        if self.temperature_unit not in TEMPERATURE_UNITS:
+            msg = f"Temperature unit '{self.temperature_unit}' is not supported. Choose one of {TEMPERATURE_UNITS}."
+            raise ValueError(msg)
+
         if self.sweep_mode == "Temperature":
-            self.set_mode(3)  # 3 = heat and cool
+            self.set_mode(3)  # heat and cool
         elif self.sweep_mode == "Output in %":
-            self.set_mode(0)  # 0 = read only, also needed to control output directly
-        else:
-            pass # This is needed for the "Get T" button as this function will set the sweep mode to None to indicate that mode should stay as is.
-            
-    def unconfigure(self):
-            
-        if self.zero_power_afterwards:
-        
-            self.set_temperature_C(20) # let's go back to room temperature
+            self.set_mode(0)  # read only, also needed to control the output directly
+        # SweepMode None keeps the mode as it is, which the 'Get T' button relies on.
 
-            self.set_mode(0)  # 0 = read only, must be sent before output is changed to 0
-            self.set_output(0)
-            # self.get_mode()
-    
-        
-    def apply(self):
-                
+    def unconfigure(self) -> None:
+        """Go back to room temperature, then switch to read only and the output to 0 %, if checked."""
+        if self.zero_power_afterwards:
+            self.set_temperature_C(ROOM_TEMPERATURE)
+            self.set_mode(0)  # read only; must be sent before the output is changed to 0
+            self.set_output(0.0)
+
+    def apply(self) -> None:
+        """Set the new temperature, converted from the selected unit to °C, or the output in %."""
         if self.sweep_mode == "Temperature":
-        
-            # conversion to °C         
-            if self.temperature_unit == "K":         
-                self.value = float(self.value) - 273.15
-            elif self.temperature_unit == "°C":
-                self.value = float(self.value)
-            elif self.temperature_unit == "°F":
-                self.value = 5/9*(float(self.value) - 32.0)
-         
-            self.set_temperature_C(self.value)
-            
+            self.setpoint_celsius = self.to_celsius(float(self.value))
+            self.set_temperature_C(self.setpoint_celsius)
         elif self.sweep_mode == "Output in %":
             self.set_output(float(self.value))
-                                  
-    def request_result(self):   
 
-        if self.measureT:
-            self.port.write('T1') # insert command to request the current temperature to be sent
-        
-    def read_result(self):
-    
-        if self.measureT or not self.sweep_mode == "Temperature":
-            answer = self.port.read().replace(" ", "")
-            answer = answer.rstrip('\x00') # removing those \x00 that can occasionally appear
-            answer = answer.replace(' ', '') # removing whitespaces
-        
-                    
-        else:
-            answer = self.value # if no measurement is needed 
-        
-        # conversion to selected temperature unit         
-        if self.temperature_unit == "K":   
-            try:
-                self.answer = float(answer) + 273.15 # convert to float in units of K
-            except:
-                self.answer = float('nan') # if something fails, return a nan
-        
-        elif self.temperature_unit == "°C":  
-            try:
-                self.answer = float(answer) # convert to float in units of °C 
-            except:
-                self.answer = float('nan') # if something fails, return a nan
-            
-            
-        elif self.temperature_unit == "°F":
-            try:
-                self.answer = (9.0/5*float(answer)) + 32.0  # convert to float in units of °F 
-            except:
-                self.answer = float('nan') # if something fails, return a nan
-        
-        
-    def call(self):
-        return [self.answer]
-    
+    def read_result(self) -> None:
+        """Measure the temperature, or take the setpoint if no measurement is needed."""
+        celsius = self._measured_celsius() if self._measurement_needed else self.setpoint_celsius
+        self.temperature = self.from_celsius(celsius)
 
-    
-    """ button related functions start here """
-    def measure_temperature(self):
-    
-        self.port.write('T1') # insert command to request the current temperature to be sent
-        
+    def call(self) -> list[float]:
+        """Return the temperature in the selected unit."""
+        return [self.temperature]
+
+    # A hook of the Temperature module, which polls it until the setpoint is reached ('Get T' button, ReachT).
+    # check_driver: ignore DC004 - a hook of the Temperature module
+    def measure_temperature(self) -> float:
+        """Return the temperature in the selected unit, NaN if the answer cannot be read."""
+        return self.from_celsius(self._measured_celsius())
+
+    # Communication commands
+
+    @command(returns=("model",), reads="state")
+    def get_model(self) -> str:
+        """Return the model name of the controller."""
+        return self.port.query("N1")
+
+    @command(returns=("serial_number",), reads="state")
+    def get_serialnumber(self) -> str:
+        """Return the serial number of the controller."""
+        return self.port.query("N2")
+
+    @command(returns=("identification",), reads="state", composite=True)
+    def get_identification(self) -> str:
+        """Return the model name and the serial number of the controller."""
+        return f"{self.get_model()}, {self.get_serialnumber()}"
+
+    @command(returns=("operation_mode",), reads="setpoint")
+    def get_mode(self) -> int:
+        """Return the mode: 0 read only, 1 heat only, 2 cool only, 3 heat and cool."""
+        self.port.write("B1")
+        answer = self.port.read_bytes(1)
+        # the mode comes as one byte; an ASCII digit and a binary value are both accepted
+        return int(answer.decode("latin-1")) if answer.isdigit() else answer[0]
+
+    @command
+    def set_mode(self, operation_mode: OperationMode) -> None:
+        """Set the mode: 0 read only, 1 heat only, 2 cool only, 3 heat and cool."""
+        self.port.write(f"b1{operation_mode}")
+
+    @command(returns=("temperature",))
+    def get_temperature_C(self) -> Celsius:  # noqa: N802 - released name
+        """Measure the temperature."""
+        self.port.write("T1")
         answer = self.port.read().replace(" ", "")
-        answer = answer.rstrip('\x00') # removing those \x00 that can occasionally appear
-        answer = answer.replace(' ', '') # removing whitespaces
-    
-        # conversion to selected temperature unit         
-        if self.temperature_unit == "K":   
-            try:
-                self.answer = float(answer) + 273.15 # convert to float in units of K
-            except:
-                self.answer = float('nan') # if something fails, return a nan
-        
-        elif self.temperature_unit == "°C":  
-            try:
-                self.answer = float(answer) # convert to float in units of °C 
-            except:
-                self.answer = float('nan') # if something fails, return a nan
-            
-            
-        elif self.temperature_unit == "°F":
-            try:
-                self.answer = (9.0/5*float(answer)) + 32.0  # convert to float in units of °F 
-            except:
-                self.answer = float('nan') # if something fails, return a nan
-
-        return self.answer
-
-
-    """ setter/getter functions start here """
-    
-    def get_model(self):
-        """ get the model name of the instrument """
-        
-        self.port.write('N1')
-        return self.port.read()
-        
-    def get_serialnumber(self):
-        """ get the serial number of the instrument """
-        
-        self.port.write('N2')
-        return self.port.read()
-
-    def get_mode(self):
-        """ returns the cooling/heating mode as integer """
-        
-        # 0 = read only, 1 = heat only, 2 = cool only, 3 = heat and cool
-        
-        self.port.write('B1') 
-        return self.port.read(1)
-        
-    def set_mode(self, mode):
-        """ set the cooling/heating mode for a given integer """
-        
-        # 0 = read only, 1 = heat only, 2 = cool only, 3 = heat and cool
-        
-        self.port.write('b1%i' % int(mode))
-        
-        
-    def get_temperature_C(self):
-        """ get the temperature in °C """
-        
-        self.port.write('T1') # insert command to request the current temperature to be sent
-        
-        answer = self.port.read().replace(" ", "")
-        answer = answer.rstrip('\x00') # removing those \x00 that can occasionally appear
-        answer = answer.replace(' ', '') # removing whitespaces
-    
+        answer = answer.rstrip("\x00")  # NUL characters that occasionally appear
         return float(answer)
-        
-    def set_temperature_C(self, value):
 
-        command = "s9"  # set temperature without writing to EEPROM
-    
-        msg = ''.join( [ chr(ord(x)) for x in command ] )
+    @command
+    def set_temperature_C(self, temperature: Celsius) -> None:  # noqa: N802 - released name
+        """Set the temperature setpoint without writing it to the EEPROM; waits 0.5 s for the controller."""
+        # s9, the setpoint in m°C as signed 32-bit big-endian integer, CR
+        self.port.write_raw(b"s9" + struct.pack(">i", int(temperature * 1000)) + EOL)
+        time.sleep(0.5)  # the instrument needs some time to set the new value
 
-        if value < 0:
-            self.port.write( msg.encode("utf-8") + struct.pack('I', 2**32 + int(value*1000))[::-1] )
-        else:
-            self.port.write( msg.encode("utf-8") + struct.pack('I', int(value*1000))[::-1] )
+    @command(returns=("output",), reads="setpoint")
+    def get_output(self) -> Percent:
+        """Return the output, rounded to 0.1 %."""
+        self.port.write("A1")
+        answer = self.port.read_raw()  # binary bytes up to the CR, not stripped
+        first, second, third = answer[0], answer[1], answer[2]
+        result = third / 256 * 100.0 if first == 0 and second == 0 else (third - 256) / 256 * 100.0
+        return round(result, 1)
 
-        # the instrument needs some time to set the new value   
-        time.sleep(0.5)
+    @command
+    def set_output(self, output: Annotated[Percent, Range(-100.0, 100.0)]) -> None:
+        """Set the output in % while the mode is read only (0)."""
+        # a1, the output in 1/655.36 % as signed 32-bit big-endian integer, CR
+        self.port.write_raw(b"a1" + struct.pack(">i", int(output * 2**16 / 100)) + EOL)
 
-    def get_output(self):
-    
-        self.port.write('A1') 
-        answer = self.port.read()
-        # print(len(answer))
-        
-        first = ord(answer[0])
-        second  = ord(answer[1])
-        third  = ord(answer[2])
-        
-        if first == 0 and second == 0:
-            result = third/256* 100.0
-        else:
-            result = (third - 256) / 256 * 100.0
-    
-        return round(result,1)
-    
-    def set_output(self, value):
-        """ set output in range -100 ... +100 % """
-        
-        if value > 100:
-            value = 100
-            
-        elif value < -100:
-            value = -100
-            
-        value = int(value* 2**16/100)
- 
-        command = "a1"
-        
-        msg = ''.join( [ chr(ord(x)) for x in command ] )
- 
-        if value < 0:
-            self.port.write( msg.encode("utf-8") + struct.pack('I', 2**32 + value)[::-1] )
-        else:
-            self.port.write( msg.encode("utf-8") + struct.pack('I', value)[::-1] )
-                   
-        
-    def get_P(self):
-        """ get a value in V / °C """
-        
-        self.port.write('P1')
-        P = self.port.read(3)
-        # print(ord(P[0]), ord(P[1]))
-        return round((ord(P[0])*256 + ord(P[1])) * 0.1, 1) # conversion into V/°C
+    @command(returns=("p_gain",), reads="setpoint")
+    def get_P(self) -> VoltsPerCelsius:  # noqa: N802 - released name
+        """Return the P parameter of the PID control."""
+        self.port.write("P1")
+        answer = self.port.read_bytes(3)  # two bytes and the CR
+        return round((answer[0] * 256 + answer[1]) * 0.1, 1)
 
-    def set_P(self, value):
-        """ set a value in V/°C """
-        
-        
-        ## example: setting "p1" with "0.6 V/°C is "\x70\x31\x00\x06"
-        
-        if value > 10 or value < 0:
-            raise Exception("P parameter must be within 0 .... 10 V/°C")
+    @command
+    def set_P(self, p_gain: Annotated[VoltsPerCelsius, Range(0.0, 10.0)]) -> None:  # noqa: N802 - released name
+        """Set the P parameter of the PID control, with a resolution of 0.1 V/°C."""
+        # example: 0.6 V/°C is sent as b"p1\x00\x06\r"
+        self.port.write_raw(b"p1" + int(10 * p_gain).to_bytes(2, "big") + EOL)
 
-        value = int(10 * value) # conversion to the number that must be sent to the instrument      
-        
-        command = "p1" # command to set the P parameter
-        
-        msg = ""
-        
-        msg = ''.join( [ chr(ord(x)) for x in command ] )
-            
-        last_byte = value%256
-        first_byte = int((value - last_byte) / 256)
-        
-        msg += chr(first_byte)
-        msg += chr(last_byte)
-       
-        # print("p1", msg.encode("utf-8"))
-        self.port.write(msg.encode("utf-8")) # as it is a number in 0...100, only the last byte is used
-        
-        
-    def get_I(self):
-        """ returns a time in seconds """
-    
-        self.port.write('I1')
-        I = self.port.read(3)
-        # print(ord(I[0]), ord(I[1]))
-        return ord(I[0])*256 + ord(I[1])
-            
-            
-    def set_I(self, value):
-    
-        ## example: setting "i1" with "10s" is "\x69\x31\x00\x0a"
-        
-        if value > 65535 or value < 0:
-            raise Exception("P parameter must be within 0…65535s")
-        
-        command = "i1" # command to set the P parameter
-        
-        msg = ""
-        
-        msg = ''.join( [ chr(ord(x)) for x in command ] )
-       
-        last_byte = value%256
-        first_byte = int((value - last_byte) / 256)
-        
-        msg += chr(first_byte)
-        msg += chr(last_byte)
-       
+    @command(returns=("integral_time",), reads="setpoint")
+    def get_I(self) -> Seconds:  # noqa: N802 - released name
+        """Return the I parameter of the PID control."""
+        self.port.write("I1")
+        answer = self.port.read_bytes(3)  # two bytes and the CR
+        return answer[0] * 256 + answer[1]
 
-        # print("i1", msg)
-        self.port.write(msg.encode("utf-8")) # as it is a number in 0...100, only the last byte is used
-         
-    def get_D(self):
-        """ returns a time in seconds """
-        
-        self.port.write('D1')
-        D = self.port.read(3)
-        # print(ord(D[0]), ord(D[1]))
-        return ord(D[0])*256 + ord(D[1])
-        
-        
-    def set_D(self, value):
-    
-        ## example: setting "d1" with "10s" is "\x64\x31\x00\x0a"
-        
-        if value > 65535 or value < 0:
-            raise Exception("P parameter must be within 0…65535s")
-        
-        command = "d1" # command to set the P parameter
-        
-        msg = ""
-        
-        msg = ''.join( [ chr(ord(x)) for x in command ] )
-            
-        last_byte = value%256
-        first_byte = int((value - last_byte) / 256)
-        
-        msg += chr(first_byte)
-        msg += chr(last_byte)
-       
-        # print("d1", msg)
-        self.port.write(msg.encode("utf-8")) # as it is a number in 0...100, only the last byte is used
+    @command
+    def set_I(self, integral_time: Annotated[Seconds, Range(0, 65535)]) -> None:  # noqa: N802 - released name
+        """Set the I parameter of the PID control."""
+        # example: 10 s is sent as b"i1\x00\x0a\r"
+        self.port.write_raw(b"i1" + integral_time.to_bytes(2, "big") + EOL)
+
+    @command(returns=("derivative_time",), reads="setpoint")
+    def get_D(self) -> Seconds:  # noqa: N802 - released name
+        """Return the D parameter of the PID control."""
+        self.port.write("D1")
+        answer = self.port.read_bytes(3)  # two bytes and the CR
+        return answer[0] * 256 + answer[1]
+
+    @command
+    def set_D(self, derivative_time: Annotated[Seconds, Range(0, 65535)]) -> None:  # noqa: N802 - released name
+        """Set the D parameter of the PID control."""
+        # example: 10 s is sent as b"d1\x00\x0a\r"
+        self.port.write_raw(b"d1" + derivative_time.to_bytes(2, "big") + EOL)
+
+    # Helpers
+
+    def _measured_celsius(self) -> float:
+        """Measure the temperature in °C, NaN if the answer is not a number."""
+        try:
+            return self.get_temperature_C()
+        except ValueError as error:
+            debug(f"HAT Control: the temperature could not be read, NaN is returned: {error}")
+            return float("nan")
+
+    def to_celsius(self, temperature: float) -> float:
+        """Convert a temperature from the selected unit to °C."""
+        if self.temperature_unit == "K":
+            return temperature - 273.15
+        if self.temperature_unit == "°F":
+            return 5.0 / 9.0 * (temperature - 32.0)
+        return temperature
+
+    def from_celsius(self, temperature: float) -> float:
+        """Convert a temperature in °C to the selected unit."""
+        if self.temperature_unit == "K":
+            return temperature + 273.15
+        if self.temperature_unit == "°F":
+            return 9.0 / 5.0 * temperature + 32.0
+        return temperature
