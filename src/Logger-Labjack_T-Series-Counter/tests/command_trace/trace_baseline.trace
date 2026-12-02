@@ -1,0 +1,26 @@
+# driver: Logger-Labjack_T-Series-Counter
+# parameter: Counter read pins = 'CIO1, CIO2'
+# parameter: Count time s = 1.0
+# parameter:  = None
+# parameter: Bus time correction in s = 3e-05
+# parameter: Override clock = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'T7:SN470012345'
+# parameter: Device = 'Logger-Labjack_T-Series-Counter'
+parameters	O	variables=['CIO1', 'CIO2']
+parameters	O	units=['', '']
+connect	C	openS(deviceType='ANY', connectionType='ANY', identifier=470012345)
+connect	C	getHandleInfo(1)
+connect	C	eReadNames(handle=1, numFrames=3, aNames=['HARDWARE_VERSION', 'FIRMWARE_VERSION', 'BOOTLOADER_VERSION'])
+configure	C	eWriteName(handle=1, name='DIO_INHIBIT', value=70368743784447)
+configure	C	eWriteName(handle=1, name='DIO_DIRECTION', value=131071)
+configure	C	eReadNames(handle=1, numFrames=2, aNames=['DIO_EF_CLOCK0_ENABLE', 'DIO_EF_CLOCK2_ENABLE'])
+configure	C	eWriteNames(handle=1, numFrames=8, aNames=['DIO_EF_CLOCK0_ENABLE', 'DIO_EF_CLOCK2_ENABLE', 'DIO17_EF_ENABLE', 'DIO17_EF_INDEX', 'DIO17_EF_ENABLE', 'DIO18_EF_ENABLE', 'DIO18_EF_INDEX', 'DIO18_EF_ENABLE'], aValues=[0, 0, 0, 7, 1, 0, 7, 1])
+configure	C	eReadNames(handle=1, numFrames=2, aNames=['DIO17_EF_READ_A_AND_RESET', 'DIO18_EF_READ_A_AND_RESET'])
+p1.measure	C	eReadNames(handle=1, numFrames=2, aNames=['DIO17_EF_READ_A', 'DIO18_EF_READ_A'])
+p1.measure	C	eReadNames(handle=1, numFrames=2, aNames=['DIO17_EF_READ_A', 'DIO18_EF_READ_A'])
+p1.call	V	[np.int64(0), np.int64(0)]
+disconnect	C	close(1)
