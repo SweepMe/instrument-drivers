@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -40,6 +40,7 @@
 ### all other have to be shipped with the device class
 import pathlib
 import random
+from typing import Any
 
 ### If you like to see the source code of EmptyDevice, take a look at the pysweepme package that contains this file
 from pysweepme.EmptyDeviceClass import EmptyDevice
@@ -47,25 +48,10 @@ from pysweepme.ErrorMessage import debug, error
 
 
 class Device(EmptyDevice):
-    ### here you can add html formatted description to your device class
-    ### that is shown by modules like 'Logger' or 'Switch' that have a description field.
-    description = """
-                    <h3>Template for a Logger Device Class</h3>
-                    <p>---Modify this description text later to guide your users---</p>
-                    <p>This example shows:</p>
-                    <ul>
-                    <li>how to define variable and units</li>
-                    <li>how to define plottype and savetype</li>
-                    <li>all functions that can be used are called</li>
-                    <li>how to create your own GUI</li>
-                    <li>how to interact with the GUI by using using set_GUIparameter and get_GUIparameter</li>
-                    <li>how to use the port manager or to create your own port objects</li>
-                    <li>how to use html text to create this description, e.g. by using a free online html editor</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    """
+    ### The documentation for your users goes into doc/description.md next to this file (Markdown).
+    ### SweepMe! shows it behind the help icon of the module.
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
         self.shortname = "Template"  # short name will be shown in the sequencer
@@ -89,13 +75,17 @@ class Device(EmptyDevice):
         #       "EOL": '\n',
         #     }
 
-    def set_GUIparameter(self) -> dict:
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return a dictionary with keys and default values to generate GUI elements in the SweepMe! GUI.
+
+        'parameters' holds the current selections of the user, so the returned fields can depend on them, e.g. a field
+        that is only shown for one choice of a ComboBox. It may be empty or incomplete.
+        """
         # add keys and values to generate GUI elements in the Parameters-Box
         # If you use this template to create a driver for modules other than Logger or Switch,
         # you need to use fixed keys that are defined for each module.
 
-        GUIparameter = {
+        gui_parameters = {
             "String": "test",
             # Boolean creates a CheckBox
             "Check": True,
@@ -117,25 +107,29 @@ class Device(EmptyDevice):
         ### Make sure that you do not use special strings
         ### such as 'Port', 'Comment', 'Device', 'Data', 'Description', or 'Parameters'
         ### These strings have special meaning and should not be overwritten.
+        ### Never rename a key once the driver is published: sequences saved by your users store the keys.
 
-        return GUIparameter
+        return gui_parameters
 
-    def get_GUIparameter(self, parameter: dict) -> None:
-        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI.
+
+        It is called repeatedly, also with incomplete dictionaries, so read every key with a default.
+        """
         ### see all available keys you get from the GUI
-        # debug(parameter)
+        # debug(parameters)
 
-        ### get a value of a GUI item that was created by set_GUIparameter()
-        # debug(parameter["String"])
-        # debug(parameter["Check"])
-        # debug(parameter["Combo"])
-        # debug(parameter["Int"])
-        # debug(parameter["Float"])
-        # debug(parameter["Data path"])
+        ### get a value of a GUI item that was created by update_gui_parameters()
+        # debug(parameters.get("String", "test"))
+        # debug(parameters.get("Check", True))
+        # debug(parameters.get("Combo", "Choice0"))
+        # debug(parameters.get("Int", 0))
+        # debug(parameters.get("Float", 1.1))
+        # debug(parameters.get("Data path", ""))
 
         ### the port selected by the user is readout here and saved in a variable
         ### that can be later used to open the correct port
-        self.port_string = parameter["Port"]  # use this string to open the right port object later during 'connect'
+        self.port_string = parameters.get("Port", "")  # use this string to open the right port later in 'connect'
         # debug("Selected port", self.port_string)
 
     def find_ports(self):
@@ -169,7 +163,7 @@ class Device(EmptyDevice):
 
             return resources
 
-        except:
+        except Exception:  # noqa: BLE001 - any failure of the VISA runtime falls back to example ports
             error("Cannot load visa runtime")
 
             return ["Port1", "Port2"]
@@ -183,7 +177,7 @@ class Device(EmptyDevice):
     def connect(self) -> None:
         """Connect to the device. This function is called only once at the start of the measurement."""
         ### this function 'connect' is typically not needed if the port manager is activated
-        
+
         print()
         debug("->connect")
 
@@ -194,7 +188,7 @@ class Device(EmptyDevice):
 
         ### of course you can use any other library to open your ports, e.g. pyserial
         ### just use 'find_Ports' to find all possible ports and then open them here
-        ### based on the string 'self.port_string' that is created during 'get_GUIparameter'
+        ### based on the string 'self.port_string' that is created during 'apply_gui_parameters'
 
     def disconnect(self) -> None:
         """Disconnect from the device. This function is called only once at the end of the measurement."""
@@ -231,14 +225,6 @@ class Device(EmptyDevice):
         device is not used in the next branch."""
         debug("->  unconfigure")
 
-    def signin(self) -> None:
-        """This function is called when this devices' module starts a sweep."""
-        debug("->  signin")
-
-    def signout(self) -> None:
-        """This function is called after this devices' module finishes a sweep."""
-        debug("->  signout")
-        
     def reconfigure(self, parameters: dict, keys: list) -> None:
         """'reconfigure' is called whenever parameters of the GUI change by using the {...}-parameter system."""
         debug("->  reconfigure")
@@ -247,9 +233,9 @@ class Device(EmptyDevice):
 
         ### The following two lines are the default behavior that is used by EmptyDevice
         ### if you do not override 'reconfigure'
-        # self.get_GUIparameter(parameters)
+        # self.apply_gui_parameters(parameters)
         # self.configure()
-        
+
     def poweron(self) -> None:
         """Turn on the device when entering a sequencer branch if it was not already used in the previous branch."""
         debug("->  poweron")
@@ -257,6 +243,14 @@ class Device(EmptyDevice):
     def poweroff(self) -> None:
         """Turn off the device when leaving a sequencer branch."""
         debug("->  poweroff")
+
+    def signin(self) -> None:
+        """This function is called when this devices' module starts a sweep."""
+        debug("->  signin")
+
+    def signout(self) -> None:
+        """This function is called after this devices' module finishes a sweep."""
+        debug("->  signout")
 
     ###------------------------------------------------------------------
     """ the following functions are called for each measurement point """

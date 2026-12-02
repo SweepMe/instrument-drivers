@@ -1,0 +1,18 @@
+# driver: Logger-DeviceClass_template
+# parameter: String = 'test'
+# parameter: Check = True
+# parameter: Combo = 'Choice0'
+# parameter:  = None
+# parameter: Section = None
+# parameter: Int = 0
+# parameter: Float = 1.1
+# parameter: Data path = '.'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = ''
+# parameter: Device = 'Logger-DeviceClass_template'
+parameters	O	variables=['Variable1', 'Variable2', 'Variable3', 'Variable4']
+parameters	O	units=['Unit1', 'Unit2', 'Unit3', 'Unit4']
+p1.call	V	[0.844422, 0.574495, 0.0743909, 0.00449408]
