@@ -1,0 +1,132 @@
+# driver: Switch-OWIS_PS10-32
+# parameter: SweepMode = 'Position'
+# parameter: Mode = 'Translation'
+# parameter: Motor type = '1 - Step motor'
+# parameter: Controller = 'Master'
+# parameter: Home @ start = True
+# parameter: Limit, min = 0
+# parameter: Limit, max = 1950000
+# parameter: offset = 0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-OWIS_PS10-32'
+parameters	O	variables=['Position']
+parameters	O	units=['steps']
+port	P	EOL='\\r'
+port	P	delay=0.04
+port	P	timeout=3
+connect	W	TERM=1
+connect	W	COMEND=0
+connect	W	?SLAVEID
+connect	R	01
+initialize	W	01?VERSION
+initialize	R	PS10-32 V1.0
+initialize	W	01MOTYPE1=1
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+initialize	W	01RMK1=0001
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+initialize	W	01RPL1=1111
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+initialize	W	01SMK1=1111
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+initialize	W	01SPL1=1111
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+initialize	W	01ABSOL1
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+initialize	W	01INIT1
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+initialize	W	01EFREE1
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+initialize	W	01MOFF1
+initialize	W	01?MSG
+initialize	R	00 NO ERROR
+configure	W	01LMK1=11
+configure	W	01?MSG
+configure	R	00 NO ERROR
+configure	W	01SLMIN1=0
+configure	W	01?MSG
+configure	R	00 NO ERROR
+configure	W	01SLMAX1=1950000
+configure	W	01?MSG
+configure	R	00 NO ERROR
+configure	W	01MON1
+configure	W	01?MSG
+configure	R	00 NO ERROR
+configure	W	01REF1=2
+configure	W	01?MSG
+configure	R	00 NO ERROR
+poweron	W	01?ASTAT1
+poweron	R	T
+poweron	W	01?ASTAT1
+poweron	R	T
+poweron	W	01?ASTAT1
+poweron	R	R
+poweron	W	01MOFF1
+poweron	W	01?MSG
+poweron	R	00 NO ERROR
+poweron	W	01MOFF1
+poweron	W	01?MSG
+poweron	R	00 NO ERROR
+poweron	W	01CNT1=0
+poweron	W	01?MSG
+poweron	R	00 NO ERROR
+p1.apply	W	01MON1
+p1.apply	W	01?MSG
+p1.apply	R	00 NO ERROR
+p1.apply	W	01PSET1=1000
+p1.apply	W	01?MSG
+p1.apply	R	00 NO ERROR
+p1.apply	W	01PGO1
+p1.apply	W	01?MSG
+p1.apply	R	00 NO ERROR
+p1.reach	W	01?ASTAT1
+p1.reach	R	T
+p1.reach	W	01?ASTAT1
+p1.reach	R	T
+p1.reach	W	01?ASTAT1
+p1.reach	R	R
+p1.reach	W	01MOFF1
+p1.reach	W	01?MSG
+p1.reach	R	00 NO ERROR
+p1.measure	W	01?CNT1
+p1.measure	R	1000
+p1.call	V	[1000]
+p2.apply	W	01MON1
+p2.apply	W	01?MSG
+p2.apply	R	00 NO ERROR
+p2.apply	W	01PSET1=2000
+p2.apply	W	01?MSG
+p2.apply	R	00 NO ERROR
+p2.apply	W	01PGO1
+p2.apply	W	01?MSG
+p2.apply	R	00 NO ERROR
+p2.reach	W	01?ASTAT1
+p2.reach	R	T
+p2.reach	W	01?ASTAT1
+p2.reach	R	T
+p2.reach	W	01?ASTAT1
+p2.reach	R	R
+p2.reach	W	01MOFF1
+p2.reach	W	01?MSG
+p2.reach	R	00 NO ERROR
+p2.measure	W	01?CNT1
+p2.measure	R	1000
+p2.call	V	[1000]
+deinitialize	W	01MOFF1
+deinitialize	W	01?MSG
+deinitialize	R	00 NO ERROR
