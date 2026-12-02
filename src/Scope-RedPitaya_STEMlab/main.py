@@ -34,20 +34,51 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import numpy as np
+from pysweepme.commands import Label, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 from pysweepme.ErrorMessage import debug
+
+# What the communication commands take and answer (checked by @command on every call)
+Channel = Annotated[int, Selector(), Range(1, 2)]
+# The values ACQ:DEC accepts - another value is ignored without an error. (ACQ:DEC:Factor, from OS 2.00, would also
+# take any whole number from 16 to 65536.)
+Decimation = Literal[1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
+AveragingOn = Annotated[bool, Label("Averaging")]
+DataUnits = Annotated[Literal["VOLTS", "RAW"], Label("Data units")]
+Gain = Literal["LV", "HV"]
+TriggerSource = Annotated[
+    Literal["DISABLED", "NOW", "CH1_PE", "CH1_NE", "CH2_PE", "CH2_NE", "EXT_PE", "EXT_NE", "AWG_PE", "AWG_NE"],
+    Label("Trigger source"),
+]
+TriggerLevel = Annotated[float, Unit("V"), Label("Trigger level")]
+TriggerHysteresis = Annotated[float, Unit("V"), Label("Trigger hysteresis")]
+TriggerDelay = Annotated[int, Unit("samples")]
+Samples = Annotated[int, Range(1, 16384)]
+TriggerDelayNs = Annotated[int, Unit("ns"), Label("Trigger delay")]
+# ACQ:DEC:Factor (OS 2.00 and up) takes any whole number, not only the powers of two of ACQ:DEC.
+DecimationFactor = Annotated[int, Range(1, 65536), Label("Decimation factor")]
+FilterBypass = Annotated[bool, Label("Filter bypass")]
+SampleRate = Annotated[float, Unit("Hz"), Label("Sample rate")]
+BufferIndex = Annotated[int, Range(0, 16383)]
 
 
 class Device(EmptyDevice):
     """Driver for the fast analog inputs of Red Pitaya STEMlab boards."""
 
     def __init__(self) -> None:
-        EmptyDevice.__init__(self)
+        """Define the returned variables, the port and the default settings."""
+        super().__init__()
 
         self.shortname = "STEMlab"
+
+        # The returned variables follow the enabled channels and are set in apply_gui_parameters
+        self.variables = ["Time"]
+        self.units = ["s"]
+        self.plottype = [True]
+        self.savetype = [True]
 
         self.commands = {
             "Channel 1": "CH1",
@@ -147,7 +178,8 @@ class Device(EmptyDevice):
         }
 
         trigger_source = self.commands.get(
-            parameters.get("TriggerSource", "Now"), "NOW"
+            parameters.get("TriggerSource", "Now"),
+            "NOW",
         )
         if trigger_source not in self.edgeless_triggers:
             new_parameters["TriggerSlope"] = ["Rising", "Falling"]
@@ -172,9 +204,7 @@ class Device(EmptyDevice):
         ]
 
         new_parameters["TimeRange"] = ["Time range:"]
-        new_parameters[
-            "TimeRangeValue"
-        ] = [  # user can enter time range in s, ms, µs, ns
+        new_parameters["TimeRangeValue"] = [  # user can enter time range in s, ms, µs, ns
             "131 µs",
         ]
         new_parameters["TimeOffsetValue"] = 0.0
@@ -207,9 +237,7 @@ class Device(EmptyDevice):
         # Channels and returned variables. These are needed before 'configure' is called and
         # require no conversion.
         self.channels = [i for i in (1, 2) if parameters.get(f"Channel{i}", False)]
-        self.channel_names = {
-            i: parameters.get(f"Channel{i}_Name", f"Ch{i}") for i in self.channels
-        }
+        self.channel_names = {i: parameters.get(f"Channel{i}_Name", f"Ch{i}") for i in self.channels}
 
         self.variables = ["Time"]
         self.units = ["s"]
@@ -218,13 +246,13 @@ class Device(EmptyDevice):
 
         for i in self.channels:
             self.variables.append(
-                f"{self.commands[f'Channel {i}']} {self.channel_names[i]}"
+                f"{self.commands[f'Channel {i}']} {self.channel_names[i]}",
             )
             self.units.append("V")
             self.plottype.append(True)
             self.savetype.append(True)
 
-    def connect(self):
+    def connect(self) -> None:
         """Check that the SCPI server answers.
 
         The socket itself is opened by the port manager, which hands over no port at all when the
@@ -247,9 +275,8 @@ class Device(EmptyDevice):
             )
             raise ConnectionError(msg) from e
 
-    def configure(self):
-        # general settings
-
+    def configure(self) -> None:
+        """Convert and check the GUI values, reset the board and send the acquisition settings."""
         self.convert_gui_parameters()
 
         # 'ACQ:TRig:FILL?' is only available since StemLab OS 2.00. Whether the instrument supports it is
@@ -274,7 +301,7 @@ class Device(EmptyDevice):
         if self.triggertimeout < (self.buffersize * self.decimation / self.samplerate):
             debug(
                 "Scope-RedPitaya_STEMlab: The trigger timeout is too short. This can cause trigger "
-                "issues. Please increase the trigger timeout to more than the time range."
+                "issues. Please increase the trigger timeout to more than the time range.",
             )
 
         # trigger settings
@@ -283,7 +310,8 @@ class Device(EmptyDevice):
         # send settings to RedPitaya
         self._send_settings()
 
-    def apply(self):
+    def apply(self) -> None:
+        """Set the swept time range or trigger delay."""
         value = float(self.value)
 
         if self.sweepmode == "Time range in s":
@@ -296,7 +324,8 @@ class Device(EmptyDevice):
             self._trigger_settings()
             self._send_settings()
 
-    def measure(self):
+    def measure(self) -> None:
+        """Acquire the traces of the enabled channels, averaged, and build the time axis."""
         # creating data list
         self.channel_data = [None for i in self.channels]
 
@@ -306,7 +335,7 @@ class Device(EmptyDevice):
         # send settings to RedPitaya
         self._send_settings()
 
-        for avg in range(self.averages):
+        for _ in range(self.averages):
             self.start_acquisition()
             self.starttime = time.time()  # set starttime, required for filling buffer
 
@@ -335,13 +364,12 @@ class Device(EmptyDevice):
         # N samples over N/real_samplerate would spread them with a period of
         # 1/real_samplerate * N/(N-1), stretching every trace by one sample period in total.
         self.time_values = (
-            np.arange(len(self.channel_data[0])) / self.real_samplerate
-            + self.triggerdelay
-            + self.timeoffsetvalue
+            np.arange(len(self.channel_data[0])) / self.real_samplerate + self.triggerdelay + self.timeoffsetvalue
         )
 
-    def call(self):
-        return [self.time_values] + self.channel_data
+    def call(self) -> list[Any]:
+        """Return the time axis and the traces."""
+        return [self.time_values, *self.channel_data]
 
     # Functions
 
@@ -362,9 +390,7 @@ class Device(EmptyDevice):
         self.acquisiton = parameters.get("Acquisition", "Averaged decimation on")
         self.samplingratetype = parameters.get("SamplingRateType", "Samples")
         self.timerange = parameters.get("TimeRangeValue", "131 µs")
-        self.channel_ranges = {
-            i: parameters.get(f"Channel{i}_Range", "Low voltage") for i in self.channels
-        }
+        self.channel_ranges = {i: parameters.get(f"Channel{i}_Range", "Low voltage") for i in self.channels}
 
         try:
             self.triggerlevel = float(parameters.get("TriggerLevel", 0))
@@ -374,13 +400,10 @@ class Device(EmptyDevice):
             self.timeoffsetvalue = float(parameters.get("TimeOffsetValue", 0.0))
             self.averages = int(parameters.get("Average", 1))
             self.samples = int(parameters.get("SamplingRate", 16384))
-            self.channel_offsets = {
-                i: float(parameters.get(f"Channel{i}_Offset", 0.0))
-                for i in self.channels
-            }
-        except ValueError:
+            self.channel_offsets = {i: float(parameters.get(f"Channel{i}_Offset", 0.0)) for i in self.channels}
+        except ValueError as e:
             msg = "Scope-RedPitaya_STEMlab: Please enter numeric values into all number fields."
-            raise ValueError(msg)
+            raise ValueError(msg) from e
 
         if not self.channels:
             msg = "Scope-RedPitaya_STEMlab: Please enable at least one channel."
@@ -398,9 +421,7 @@ class Device(EmptyDevice):
             raise ValueError(msg)
 
         if self.triggertimeout <= 0.0:
-            msg = (
-                "Scope-RedPitaya_STEMlab: The trigger timeout must be larger than 0 s."
-            )
+            msg = "Scope-RedPitaya_STEMlab: The trigger timeout must be larger than 0 s."
             raise ValueError(msg)
 
         if self.commands[self.triggermode] == "DISABLED":
@@ -426,12 +447,10 @@ class Device(EmptyDevice):
             if time.time() - self.starttime > self.triggertimeout:
                 msg = (
                     "Scope-RedPitaya_STEMlab: Trigger timeout!\n"
-                    "No trigger event was detected within {0} s. Please check the trigger "
-                    "source, level and slope, or use the trigger source 'Now'.".format(
-                        self.triggertimeout
-                    )
+                    f"No trigger event was detected within {self.triggertimeout} s. Please check the trigger "
+                    "source, level and slope, or use the trigger source 'Now'."
                 )
-                raise Exception(msg)
+                raise TimeoutError(msg)
 
             if self.is_run_stopped():
                 return
@@ -466,7 +485,7 @@ class Device(EmptyDevice):
                 self.port.clear()
                 debug(
                     "Scope-RedPitaya_STEMlab: 'ACQ:TRig:FILL?' is not supported by this "
-                    "instrument, waiting for the calculated buffer fill time instead."
+                    "instrument, waiting for the calculated buffer fill time instead.",
                 )
                 break
 
@@ -476,17 +495,17 @@ class Device(EmptyDevice):
             if answer not in ("0", "1"):
                 self.has_fill_query = False
                 debug(
-                    "Scope-RedPitaya_STEMlab: 'ACQ:TRig:FILL?' answered {0!r}, waiting for "
-                    "the calculated buffer fill time instead.".format(answer)
+                    f"Scope-RedPitaya_STEMlab: 'ACQ:TRig:FILL?' answered {answer!r}, waiting for "
+                    "the calculated buffer fill time instead.",
                 )
                 break
 
             if time.time() - self.starttime > fill_time + self.triggertimeout:
                 msg = (
-                    "Scope-RedPitaya_STEMlab: The data buffer was not filled within {0:.1f} s after "
-                    "the trigger event.".format(fill_time + self.triggertimeout)
+                    "Scope-RedPitaya_STEMlab: The data buffer was not filled within "
+                    f"{fill_time + self.triggertimeout:.1f} s after the trigger event."
                 )
-                raise Exception(msg)
+                raise TimeoutError(msg)
 
         time.sleep(max(fill_time - (time.time() - self.starttime), 0))
 
@@ -512,7 +531,7 @@ class Device(EmptyDevice):
             self.triggersource += self.commands[self.triggerslope]
 
         self.triggerdelaysamples = int(
-            self.triggerdelay * self.real_samplerate + self.buffersize * 0.5
+            self.triggerdelay * self.real_samplerate + self.buffersize * 0.5,
         )
 
     def _time_settings(self) -> None:
@@ -525,29 +544,26 @@ class Device(EmptyDevice):
                     .replace("ns", "e-9")
                     .replace("us", "e-6")
                     .replace("s", "")
-                    .replace(" ", "")
+                    .replace(" ", ""),
                 )
-            except:
+            except ValueError:
                 debug(
-                    "Scope-RedPitaya_STEMlab: '{0}' is not a valid time range. Please enter a "
+                    f"Scope-RedPitaya_STEMlab: '{self.timerange}' is not a valid time range. Please enter a "
                     "number, optionally with a unit like s, ms, µs or ns. The time range is set "
-                    "to 8.6 s instead.".format(self.timerange)
+                    "to 8.6 s instead.",
                 )
                 self.timerange = 8.6
 
         # calculate decimation factor based on time range
         self.decimation = 2 ** (
             int(
-                2
-                + np.log((self.timerange * self.samplerate) / self.samples)
-                / (np.log(2))
+                2 + np.log((self.timerange * self.samplerate) / self.samples) / (np.log(2)),
             )
             - 1
         )
 
         # set upper limit for decimation
-        if self.decimation > 2**16:
-            self.decimation = 2**16
+        self.decimation = min(self.decimation, 2**16)
 
         # samples per second
         self.real_samplerate = self.samplerate / self.decimation
@@ -556,8 +572,7 @@ class Device(EmptyDevice):
         self.read_samples = 2 + int(self.timerange * self.real_samplerate)
 
         # upper limit for samples to read
-        if self.read_samples > self.buffersize:
-            self.read_samples = self.buffersize
+        self.read_samples = min(self.read_samples, self.buffersize)
 
     def _send_settings(self) -> None:
         """Send the acquisition settings.
@@ -593,16 +608,15 @@ class Device(EmptyDevice):
         except ValueError:
             cleaned = answer.strip("{}\n\r").replace("ERR!", "").replace("  ", "")
             data = [float(value) for value in cleaned.split(",") if value.strip()]
-            debug(
-                "Scope-RedPitaya_STEMlab: Error while reading the data of channel "
-                "{0}.".format(channel)
-            )
+            debug(f"Scope-RedPitaya_STEMlab: Error while reading the data of channel {channel}.")
             return data
 
     # -- Communication commands -------------------------------------------------
-    # One SCPI command each, with explicit arguments, so that a pysweepme script or an agent can
-    # address every property of the acquisition directly. 'channel' is the input, 1 or 2. The
-    # SCPI server does not acknowledge set commands, so a set does not read back.
+    # One SCPI command each, declared with pysweepme's @command, so that a pysweepme script or an agent can address
+    # every property of the acquisition directly and every call is checked against the annotations. 'channel' is the
+    # input, 1 or 2. The SCPI server does not acknowledge set commands, so a set does not read back. The acquisition
+    # (decimation, averaging, trigger, buffer) belongs to the board, not to an input: every scope or spectrum analyzer
+    # driver instance on the board shares it.
     #
     # One acquisition by hand: start_acquisition(), set_trigger_source("NOW") - the trigger is
     # armed by that command and only after ACQ:START -, poll get_trigger_status() until "TD",
@@ -611,65 +625,80 @@ class Device(EmptyDevice):
     # Reference:
     # https://redpitaya.readthedocs.io/en/latest/appsFeatures/remoteControl/command_list/commands-acq.html
 
+    @command(
+        warnings="Resets the acquisition settings of the whole board (decimation, trigger, gain of both inputs), "
+        "also those another scope or spectrum analyzer driver instance relies on.",
+    )
     def reset_acquisition(self) -> None:
         """Stop the acquisition and reset all acquisition parameters to their defaults ('ACQ:RST')."""
         self.port.write("ACQ:RST")
 
+    @command
     def start_acquisition(self) -> None:
         """Start the acquisition ('ACQ:START'); the trigger is armed separately."""
         self.port.write("ACQ:START")
 
+    @command
     def stop_acquisition(self) -> None:
         """Stop the acquisition ('ACQ:STOP')."""
         self.port.write("ACQ:STOP")
 
-    def set_decimation(self, decimation: int) -> None:
+    @command
+    def set_decimation(self, decimation: Decimation) -> None:
         """Set the decimation, a power of two from 1 to 65536 ('ACQ:DEC').
 
         The sample rate is 125 MHz / decimation; the 16384-sample buffer then spans
         16384 * decimation / 125 MHz.
         """
-        self.port.write("ACQ:DEC {0}".format(int(decimation)))
+        self.port.write(f"ACQ:DEC {decimation}")
 
-    def get_decimation(self) -> int:
+    @command(returns=("decimation",), reads="setpoint")
+    def get_decimation(self) -> Decimation:
         """Return the decimation."""
         return int(self.port.query("ACQ:DEC?"))
 
-    def set_averaging(self, enabled: bool) -> None:
+    @command
+    def set_averaging(self, enabled: AveragingOn) -> None:
         """Switch averaging of the decimated samples on or off ('ACQ:AVG')."""
-        self.port.write("ACQ:AVG {0}".format("ON" if enabled else "OFF"))
+        self.port.write(f"ACQ:AVG {'ON' if enabled else 'OFF'}")
 
-    def get_averaging(self) -> bool:
+    @command(returns=("enabled",), reads="setpoint")
+    def get_averaging(self) -> AveragingOn:
         """Return whether the decimated samples are averaged."""
         return self.port.query("ACQ:AVG?").strip().upper() in ("ON", "1")
 
-    def set_data_units(self, units: str) -> None:
+    @command
+    def set_data_units(self, units: DataUnits) -> None:
         """Set the units of the returned data: VOLTS or RAW (ADC counts) ('ACQ:DATA:UNITS')."""
-        self.port.write("ACQ:DATA:UNITS {0}".format(str(units).upper()))
+        self.port.write(f"ACQ:DATA:UNITS {units}")
 
-    def get_data_units(self) -> str:
+    @command(returns=("units",), reads="setpoint")
+    def get_data_units(self) -> DataUnits:
         """Return the units of the returned data, 'VOLTS' or 'RAW'."""
         return self.port.query("ACQ:DATA:UNITS?")
 
+    @command(returns=("buffer_size",), reads="state")
     def get_buffer_size(self) -> int:
         """Return the size of the data buffer in samples ('ACQ:BUF:SIZE?')."""
         return int(self.port.query("ACQ:BUF:SIZE?"))
 
-    def set_gain(self, channel: int, gain: str) -> None:
+    @command
+    def set_gain(self, channel: Channel, gain: Gain) -> None:
         """Select the input range an input is calibrated for: LV (+/- 1 V) or HV (+/- 20 V).
 
         ('ACQ:SOUR<n>:GAIN'.) On a STEMlab this switches nothing in hardware - the range is set
         by the jumper behind the SMA connector - it only selects the calibration used to convert
-        ADC counts into volts. The GUI names "Low voltage"/"High voltage" are accepted as well.
+        ADC counts into volts.
         """
-        gain = self.commands.get(gain, str(gain).upper())
-        self.port.write("ACQ:SOUR{0}:GAIN {1}".format(channel, gain))
+        self.port.write(f"ACQ:SOUR{channel}:GAIN {gain}")
 
-    def get_gain(self, channel: int) -> str:
+    @command(returns=("gain",), reads="setpoint")
+    def get_gain(self, channel: Channel) -> Gain:
         """Return the input range setting of an input, 'LV' or 'HV'."""
-        return self.port.query("ACQ:SOUR{0}:GAIN?".format(channel))
+        return self.port.query(f"ACQ:SOUR{channel}:GAIN?")
 
-    def set_trigger_source(self, source: str) -> None:
+    @command
+    def set_trigger_source(self, source: TriggerSource) -> None:
         """Set the trigger source, which arms the trigger ('ACQ:TRIG').
 
         Sources: DISABLED, NOW, CH1_PE, CH1_NE, CH2_PE, CH2_NE, EXT_PE, EXT_NE, AWG_PE, AWG_NE.
@@ -678,71 +707,85 @@ class Device(EmptyDevice):
         stopped is lost, which makes every acquisition after the first one run into the trigger
         timeout.
         """
-        self.port.write("ACQ:TRIG {0}".format(str(source).upper()))
+        self.port.write(f"ACQ:TRIG {source}")
 
+    @command(returns=("trigger_status",), reads="state")
     def get_trigger_status(self) -> str:
         """Return the trigger status: 'WAIT' until the trigger fires, 'TD' afterwards."""
         return self.port.query("ACQ:TRIG:STAT?")
 
-    def set_trigger_level(self, level: float) -> None:
+    @command
+    def set_trigger_level(self, level: TriggerLevel) -> None:
         """Set the trigger level in V ('ACQ:TRIG:LEV')."""
-        self.port.write("ACQ:TRIG:LEV {0}".format(float(level)))
+        self.port.write(f"ACQ:TRIG:LEV {level}")
 
-    def get_trigger_level(self) -> float:
+    @command(returns=("level",), reads="setpoint")
+    def get_trigger_level(self) -> TriggerLevel:
         """Return the trigger level in V."""
         return float(self.port.query("ACQ:TRIG:LEV?"))
 
-    def set_trigger_hysteresis(self, hysteresis: float) -> None:
+    @command
+    def set_trigger_hysteresis(self, hysteresis: TriggerHysteresis) -> None:
         """Set the trigger hysteresis in V ('ACQ:TRIG:HYST')."""
-        self.port.write("ACQ:TRIG:HYST {0}".format(float(hysteresis)))
+        self.port.write(f"ACQ:TRIG:HYST {hysteresis}")
 
-    def get_trigger_hysteresis(self) -> float:
+    @command(returns=("hysteresis",), reads="setpoint")
+    def get_trigger_hysteresis(self) -> TriggerHysteresis:
         """Return the trigger hysteresis in V."""
         return float(self.port.query("ACQ:TRIG:HYST?"))
 
-    def set_trigger_delay(self, samples: int) -> None:
+    @command
+    def set_trigger_delay(self, trigger_delay: TriggerDelay) -> None:
         """Set the trigger delay in samples ('ACQ:TRIG:DLY').
 
         It positions the buffer relative to the trigger event: 0 puts the trigger in the middle
         (8192 samples before, 8192 after), half the buffer size puts it at the start.
         """
-        self.port.write("ACQ:TRIG:DLY {0}".format(int(samples)))
+        self.port.write(f"ACQ:TRIG:DLY {trigger_delay}")
 
-    def get_trigger_delay(self) -> int:
+    @command(returns=("trigger_delay",), reads="setpoint")
+    def get_trigger_delay(self) -> TriggerDelay:
         """Return the trigger delay in samples."""
         return int(self.port.query("ACQ:TRIG:DLY?"))
 
+    @command(returns=("buffer_filled",), reads="state")
     def get_buffer_filled(self) -> bool:
         """Return whether the buffer has been filled after the trigger event ('ACQ:TRig:FILL?', OS 2.00 and up)."""
         return self.port.query("ACQ:TRig:FILL?").strip() == "1"
 
+    @command(returns=("trigger_position",), reads="state")
     def get_trigger_position(self) -> int:
         """Return the buffer position of the trigger event ('ACQ:TPOS?')."""
         return int(self.port.query("ACQ:TPOS?"))
 
+    @command(returns=("write_position",), reads="state")
     def get_write_position(self) -> int:
         """Return the current write position in the buffer ('ACQ:WPOS?')."""
         return int(self.port.query("ACQ:WPOS?"))
 
-    def get_data(self, channel: int, samples: int) -> list:
+    @command(returns=("trace",), reads="last")
+    def get_data(self, channel: Channel, samples: Samples) -> list:
         """Return the oldest 'samples' samples of an input's buffer ('ACQ:SOUR<n>:DATA:OLD:N?').
 
         This is the trace from the start of the buffer, i.e. what an acquisition recorded; in
         the units selected with set_data_units.
         """
-        answer = self.port.query("ACQ:SOUR{0}:DATA:OLD:N? {1}".format(channel, int(samples)))
+        answer = self.port.query(f"ACQ:SOUR{channel}:DATA:OLD:N? {samples}")
         return self._parse_data(answer, channel)
 
-    def get_latest_data(self, channel: int, samples: int) -> list:
+    @command(returns=("trace",), reads="last")
+    def get_latest_data(self, channel: Channel, samples: Samples) -> list:
         """Return the newest 'samples' samples of an input's buffer ('ACQ:SOUR<n>:DATA:LAT:N?')."""
-        answer = self.port.query("ACQ:SOUR{0}:DATA:LAT:N? {1}".format(channel, int(samples)))
+        answer = self.port.query(f"ACQ:SOUR{channel}:DATA:LAT:N? {samples}")
         return self._parse_data(answer, channel)
 
-    def get_buffer(self, channel: int) -> list:
+    @command(returns=("trace",), reads="last")
+    def get_buffer(self, channel: Channel) -> list:
         """Return the whole buffer of an input ('ACQ:SOUR<n>:DATA?'), 16384 samples."""
-        answer = self.port.query("ACQ:SOUR{0}:DATA?".format(channel))
+        answer = self.port.query(f"ACQ:SOUR{channel}:DATA?")
         return self._parse_data(answer, channel)
 
+    @command(returns=("settings",), reads="state", composite=True)
     def get_settings(self) -> dict:
         """Return the current acquisition settings as a dictionary."""
         return {
@@ -756,11 +799,97 @@ class Device(EmptyDevice):
             "trigger_status": self.get_trigger_status(),
             "gain_1": self.get_gain(1),
             "gain_2": self.get_gain(2),
+            "sample_rate": self.get_sample_rate(),
         }
 
+    @command(returns=("sample_rate",), reads="state")
+    def get_sample_rate(self) -> SampleRate:
+        """Return the sample rate in Hz that the current decimation gives ('ACQ:SRATe?').
+
+        The board answers with a unit, e.g. '    61035 Hz'; this returns the number alone. It
+        saves computing 125 MHz divided by the decimation by hand, and it is the rate the board
+        actually uses, which is what a time axis should be built from.
+        """
+        return float(self.port.query("ACQ:SRATe?").strip().split()[0])
+
+    @command
+    def set_trigger_delay_ns(self, trigger_delay: TriggerDelayNs) -> None:
+        """Set the trigger delay in ns ('ACQ:TRIG:DLY:NS'), the time form of set_trigger_delay.
+
+        The same positioning as set_trigger_delay, expressed in time instead of samples, so it
+        does not have to be recomputed when the decimation changes.
+        """
+        self.port.write(f"ACQ:TRIG:DLY:NS {int(trigger_delay)}")
+
+    @command(returns=("trigger_delay",), reads="setpoint")
+    def get_trigger_delay_ns(self) -> TriggerDelayNs:
+        """Return the trigger delay in ns."""
+        return int(self.port.query("ACQ:TRIG:DLY:NS?"))
+
+    @command
+    def set_decimation_factor(self, decimation: DecimationFactor) -> None:
+        """Set the decimation as any whole number ('ACQ:DEC:Factor', OS 2.00 and up).
+
+        set_decimation takes only powers of two and ignores anything else without an error; this
+        one also takes e.g. 100, verified on a STEMlab 125-14 where factor 100 gives 1.25 MHz.
+        Check the result with get_sample_rate rather than assuming the factor was taken.
+        """
+        self.port.write(f"ACQ:DEC:Factor {int(decimation)}")
+
+    @command(returns=("decimation",), reads="setpoint")
+    def get_decimation_factor(self) -> DecimationFactor:
+        """Return the decimation factor."""
+        return int(self.port.query("ACQ:DEC:Factor?"))
+
+    @command
+    def set_filter_bypass(self, channel: Channel, bypass: FilterBypass) -> None:
+        """Switch the input filter of an input out of the path ('ACQ:FILTER:BYPASS:CH<n>')."""
+        self.port.write(f"ACQ:FILTER:BYPASS:CH{channel} {'ON' if bypass else 'OFF'}")
+
+    @command(returns=("bypass",), reads="setpoint")
+    def get_filter_bypass(self, channel: Channel) -> FilterBypass:
+        """Return whether the input filter of an input is bypassed."""
+        return self.port.query(f"ACQ:FILTER:BYPASS:CH{channel}?").strip().upper() in ("ON", "1")
+
+    @command(returns=("trace",), reads="last")
+    def get_data_range(self, channel: Channel, start: BufferIndex, end: BufferIndex) -> list:
+        """Return buffer samples from 'start' to 'end', both included ('ACQ:SOUR<n>:DATA:STArt:End?').
+
+        Useful to fetch only the part of a record that matters, e.g. the samples around an edge,
+        instead of transferring all 16384. The end is inclusive, so start 0 and end 10 give
+        eleven samples.
+
+        The indices are ABSOLUTE POSITIONS IN THE RING BUFFER, not positions in the record that
+        get_data returns: get_data rotates the ring so that it begins at the oldest sample, this
+        command does not. Measured on a STEMlab 125-14, index i here is index
+        (i + 16384 - get_write_position() - 1) mod 16384 of the get_data record. So do not mix
+        the two index systems; for a window inside a recorded trace, take get_data and slice it,
+        and use this command when working with ring positions such as get_trigger_position.
+        """
+        answer = self.port.query(f"ACQ:SOUR{channel}:DATA:STArt:End? {start},{end}")
+        return self._parse_data(answer, channel)
+
+    @command(returns=("error",), reads="state")
+    def get_error(self) -> str:
+        """Return and remove the oldest entry of the board's error queue ('SYSTem:ERRor:NEXT?').
+
+        Answers '0,"No error"' when the queue is empty. The board queues an entry for a command
+        it could not carry out even where it answers without complaint, so this is the way to
+        notice a setting that did not take.
+        """
+        return self.port.query("SYSTem:ERRor:NEXT?")
+
+    @command(returns=("error_count",), reads="state")
+    def get_error_count(self) -> int:
+        """Return how many entries the board's error queue holds ('SYSTem:ERRor:COUNt?')."""
+        return int(self.port.query("SYSTem:ERRor:COUNt?"))
+
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Return the '*IDN?' string of the board."""
         return self.port.query("*IDN?")
 
+    @command(returns=("system_version",), reads="state")
     def get_system_version(self) -> str:
+        """Return the ecosystem version of the board ('SYST:VERS?')."""
         return self.port.query("SYST:VERS?")
