@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2023 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2023-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,42 +25,43 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: EXFO MXS-9100
 
-# SweepMe! device class
-# Type: Switch
-# Device: EXFO MXS-9100
+"""SweepMe! driver for the EXFO MXS-9100 optical switch rackmount."""
 
+from __future__ import annotations
 
-from pysweepme import debug, EmptyDevice
 import re
+from typing import Annotated, Any
+
+from pysweepme import EmptyDevice, debug
+from pysweepme.commands import Label, Range, Selector, command
+
+# an input channel of the rackmount: the part of the switch the ROUTe<i> commands address
+InputChannel = Annotated[int, Selector(), Range(1, None), Label("Input channel")]
+# an output channel; 0 is the park position (no optical continuity)
+OutputChannel = Annotated[int, Range(0, None), Label("Output channel")]
+
+# the characters that separate the input/output pairs of a sweep value such as "1 11;5 8"
+CHANNEL_DELIMITERS = [";", ":", ","]
 
 
 class Device(EmptyDevice):
+    """Driver for the EXFO MXS-9100 optical switch, connected over its Ethernet device server."""
 
-    description = """
-                    The MXS-9100 can be controlled remotely over the network via the Ethernet interface. For this,
-                    the MXS-9100 has an integrated Perle IOLAN DSI Device Server to enable network access to
-                    the native RS232 interface of the switch module inside the chassis. Please refer to the user
-                    manual to configure the IP address of Perle Device Server.
-                    <br>
-                    <p><strong>Usage:</strong></p>
-                    <ul>
-    
-                    <li>Enter semicolon separated configurations, to connect multiple channels at once,
-                     e.g. "1 11;5 8". The respective input and output channels are separated with a space.</li>
-                    <li>Closed means the switch is parked (no optical path). Open means a parked switch will be set to
-                    pre-parked configuration. Connect means setting an input channel to a specified output channel.</li>
-                    <li>In case SweepBox is used as Sweep value, each channel configuration can be separated with a 
-                    comma, e.g. "1 11;5 8,2 3;4 7"
-                    </ul>
-                """
+    def __init__(self) -> None:
+        """Define the returned variable and the port."""
+        super().__init__()
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
         self.shortname = "MXS-9100"
-        
+
+        self.variables = ["Channels"]
+        self.units = [""]
+        self.plottype = [True]
+        self.savetype = [False]
+
         self.port_manager = True
         self.port_types = ["TCPIP"]
         self.port_properties = {
@@ -68,175 +69,107 @@ class Device(EmptyDevice):
             "TCPIP_EOLread": "\n",
         }
 
-        self.variables = ["Channels"]
-        self.units = [""]
-        self.plottype = [True]
-        self.savetype = [False]
+        self.sweep_mode: str = "Channels"
+        self.port_string: str = ""
+        self.channel_pairs: list[tuple[int, int]] = []
 
-        self.channel_delimiters = [";", ":", ","]
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
+            "SweepMode": ["Channels"],
+        }
 
-    def set_GUIparameter(self):
-        
-        gui_parameter = {
-                        "SweepMode": ["Channels"],
-                        }
-        
-        return gui_parameter
-        
-    def get_GUIparameter(self, parameter={}):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the user's selections."""
+        self.sweep_mode = parameters.get("SweepMode", "Channels")
+        self.port_string = parameters.get("Port", "")
 
-        self.sweepmode = parameter["SweepMode"]
-        self.sweepvalue = parameter["SweepValue"]
-        self.port_string = parameter["Port"]
-
-    def connect(self):
-
-        # should be not needed in case latest SweepMe! 1.5.5 version is used
-        if self.port_manager:
-            # needed because self.port_properties did not show any effect
-            self.port.write_termination = '\n'
-            self.port.read_termination = '\n'
-
-    def initialize(self):
-
-        # identification = self.get_identification()
-        # print("Identification:", identification)
-
+    def initialize(self) -> None:
+        """Park all input channels at the start of the run."""
         self.reset()
 
-    def apply(self):
+    def apply(self) -> None:
+        """Connect every input channel of the sweep value to its output channel."""
+        self.channel_pairs = self._parse_channel_pairs(str(self.value))
+        for input_channel, output_channel in self.channel_pairs:
+            self.connect_channels(input_channel, output_channel)
 
-        channels_string = str(self.value)
+        # the MXS-9100 has no display, so the connected channels go to the debug log
+        debug(f"EXFO MXS-9100 connected channels: {self.get_state_channels()}")
 
-        # split channels for all defined delimiters
-        channels_list = re.split('|'.join(self.channel_delimiters), channels_string)
-
-        channels_list_trimmed = []
-        for channel_combination in channels_list:
-
-            # split first and second number
-            input_output_list = channel_combination.strip().split(" ")
-
-            # filter out empty strings
-            input_output_list = [item for item in input_output_list if item]
-
-            if not input_output_list[0].isnumeric() or not input_output_list[1].isnumeric():
-                raise ValueError("Channel list '%s' contains non-numeric characters." % str(input_output_list))
-
-            channels_list_trimmed.append(input_output_list)
-
-        for channel_combination in channels_list_trimmed:
-            self.connect_channels(int(channel_combination[0]), int(channel_combination[1]))
-
-        # Because the MXS-9100 has no display, we at least print a status message
-        print("EXFO MXS-9100 connected channels: ", self.get_state_channels())
-
-    def call(self):
+    def call(self) -> Any:  # noqa: ANN401 - the sweep value as it was set
+        """Return the applied sweep value."""
         return self.value
-        
-    """ here, convenience functions start """
 
-    def get_identification(self):
-        self.port.write("*IDN?")
-        identification_string = self.port.read()
-        return identification_string
+    # ----------------------------------------------------------------------------------------------------------------
+    # Communication commands
 
-    def get_operation_complete(self):
-        self.port.write("*OPC?")
-        answer = self.port.read()
-        return answer
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the switch (*IDN?)."""
+        return self.port.query("*IDN?")
 
-    def reset(self):
-        """
-        This function sets all the input channels to output channel 0 (parked, no optical continuity).
-        """
-        self.port.write("*RST?")
+    @command(returns=("operation_complete",), reads="state")
+    def get_operation_complete(self) -> str:
+        """Wait until all pending operations are complete and return "1" (*OPC?)."""
+        return self.port.query("*OPC?")
 
-    def close_channel(self, channel):
-        """
-        This function positions input channel i to the park position. In the park position
-        there is no optical continuity.
-        Args:
-            channel: int
+    @command
+    def reset(self) -> None:
+        """Set all input channels to output channel 0, the park position without optical continuity (*RST)."""
+        self.port.write("*RST")
 
-        Returns:
-            None
-        """
-        self.port.write("ROUT%d:CLOS" % channel)
+    @command
+    def close_channel(self, input_channel: InputChannel) -> None:
+        """Move the input channel to the park position, where there is no optical continuity."""
+        self.port.write(f"ROUT{input_channel}:CLOS")
 
-    def open_channel(self, channel):
-        """
-        This function restores input channel i from the park position (no optical continuity) to the channel position
-        in effect when the switch was closed.
-        Args:
-            channel: int
+    @command
+    def open_channel(self, input_channel: InputChannel) -> None:
+        """Restore the input channel from the park position to the output channel it had before it was closed."""
+        self.port.write(f"ROUT{input_channel}:OPEN")
 
-        Returns:
-            None
-        """
-        self.port.write("ROUT%d:OPEN" % channel)
+    @command
+    def connect_channels(self, input_channel: InputChannel, output_channel: OutputChannel) -> None:
+        """Set the input channel to the output channel."""
+        self.port.write(f"ROUT{input_channel}:SCAN {output_channel}")
 
-    def connect_channels(self, input_channel, output_channel):
-        """
-        This command sets input channel to the specified output channel.
-        Args:
-            input_channel: int
-            output_channel: int
+    @command(returns=("output_channels",), reads="setpoint")
+    def get_state_channels(self) -> list[str]:
+        """Return the output channel of every input channel, in input order; 0 means parked."""
+        return self.port.query("ROUT:SCAN:ALL?").split(" ")
 
-        Returns:
-            None
-        """
-        self.port.write("ROUT%d:SCAN %d" % (input_channel, output_channel))
+    @command(returns=("output_channel",), reads="setpoint")
+    def check_input_channel(self, input_channel: InputChannel) -> int:
+        """Return the output channel the input channel is set to."""
+        return int(self.port.query(f"ROUT{input_channel}:SCAN?"))
 
-    def get_state_channels(self):
-        """
-        This function returns a tuple of all connected input channels to the respective output.
-        If the input channel is not connected (no optical continuity), a 0 is returned, which means
-        it's connected to output channel 0 (parked).
+    @command(returns=("input_channel",), reads="state")
+    def check_output_channel(self, output_channel: OutputChannel) -> int:
+        """Return the input channel that is connected to the output channel."""
+        return int(self.port.query(f"ROUT:SCAN:OUT? {output_channel}"))
 
-        Returns:
-            tuple: channels
-        """
-        self.port.write("ROUT:SCAN:ALL?")
-        channels = self.port.read().split(" ")
-        return channels
+    @command(returns=("switch_size",), reads="state")
+    def get_switch_size(self) -> tuple[int, ...]:
+        """Return the dimensions of the rackmount, e.g. (4, 1, 4) for four 1x4 switches or (16, 16) for a 3D matrix."""
+        return tuple(int(size) for size in self.port.query("ROUT:PATH:CAT?").split("x"))
 
-    def check_input_channel(self, input_channel):
-        """
-        This function returns the output channel of a given input.
-        Args:
-            input_channel: int
+    # ----------------------------------------------------------------------------------------------------------------
+    # Helpers
 
-        Returns:
-            int: output_channel
-        """
-        self.port.write('ROUT%d:SCAN?' % input_channel)
-        output_channel = int(self.port.read())
-        return output_channel
-
-    def check_output_channel(self, output_channel):
-        """
-        This function returns the input channel of a given output.
-        Args:
-            output_channel: int
-
-        Returns:
-            int: input_channel
-        """
-        self.port.write('ROUT:SCAN:OUT? %d' % output_channel)
-        input_channel = int(self.port.read())
-        return input_channel
-
-    def get_switch_size(self):
-        """
-        This command returns the dimensions of the whole rackmount in the format ix1xN, where i is
-        the number of 1xN switch matrices.
-        If the switch is a 3D Matrix Switch it will return with the format MxN, where M is
-        the number of input channels and N is the number of output channels.
-
-        Returns:
-            tuple: switch_size
-        """
-        self.port.write('ROUT:PATH:CAT?')
-        switch_size = tuple(map(int, self.port.read().split("x")))
-        return switch_size
+    @staticmethod
+    def _parse_channel_pairs(channels: str) -> list[tuple[int, int]]:
+        """Split a sweep value such as "1 11;5 8" into (input channel, output channel) pairs."""
+        pairs = []
+        for pair in re.split("|".join(CHANNEL_DELIMITERS), channels):
+            numbers = pair.split()
+            if not numbers:
+                continue
+            if len(numbers) != 2 or not all(number.isdigit() for number in numbers):  # noqa: PLR2004 - a pair
+                msg = (
+                    f"The channel configuration '{pair.strip()}' of the sweep value '{channels}' must be an input "
+                    "and an output channel number separated by a space, e.g. '1 11'."
+                )
+                raise ValueError(msg)
+            pairs.append((int(numbers[0]), int(numbers[1])))
+        return pairs
