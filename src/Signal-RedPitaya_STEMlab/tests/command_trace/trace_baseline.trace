@@ -1,0 +1,58 @@
+# driver: Signal-RedPitaya_STEMlab
+# parameter: SweepMode = 'None'
+# parameter: Channel = '1'
+# parameter: Waveform = 'Sine'
+# parameter: PeriodFrequency = 'Frequency in Hz'
+# parameter: PeriodFrequencyValue = 1000
+# parameter: AmplitudeHiLevel = 'Amplitude in V'
+# parameter: AmplitudeHiLevelValue = 0.9
+# parameter: OffsetLoLevel = 'Offset in V'
+# parameter: OffsetLoLevelValue = 0.0
+# parameter: DelayPhase = 'Phase in °'
+# parameter: DelayPhaseValue = 0
+# parameter: Trigger = 'Internal'
+# parameter: OperationMode = 'Continuous'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = '50'
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Impedance = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'SOCKET::192.168.0.10::5000'
+# parameter: Device = 'Signal-RedPitaya_STEMlab'
+parameters	O	variables=[]
+parameters	O	units=[]
+port	P	SOCKET_EOLread='\\r\\n'
+port	P	SOCKET_EOLwrite='\\r\\n'
+port	P	fixed_port=5000
+port	P	timeout=5
+connect	W	*IDN?
+connect	R	SweepMe!,Command Trace,0,1.0
+configure	W	GEN:RST
+configure	W	SOUR1:FUNC SINE
+configure	W	SOUR1:FREQ:FIX 1000.0000000
+configure	W	SOUR1:PHAS 0.0000000
+configure	W	SOUR1:VOLT:OFFS?
+configure	R	1
+configure	W	SOUR1:VOLT:OFFS 0.0000000
+configure	W	SOUR1:VOLT 0.9000000
+configure	W	SOUR1:TRIG:SOUR INT
+configure	W	SOUR1:BURS:STAT CONTINUOUS
+configure	W	OUTPUT1:STATE ON
+configure	W	SOUR1:TRIG:INT
+p1.call	V	[]
+deinitialize	W	OUTPUT1:STATE OFF
