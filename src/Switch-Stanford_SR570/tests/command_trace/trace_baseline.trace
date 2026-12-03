@@ -1,0 +1,88 @@
+# driver: Switch-Stanford_SR570
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Bias voltage: = None
+# parameter: Use bias voltage = True
+# parameter: Bias voltage -5..+5 [V] = '-1.234'
+# parameter: Input offset current: = None
+# parameter: Use input offset current = True
+# parameter: Input offset current sign = 'Positive'
+# parameter: Input offset current = '20 nA'
+# parameter: Input offset uncalibrated = False
+# parameter: Uncalibrated input offset vernier -100..+100 [%] = 55.5
+# parameter: Filter: = None
+# parameter: Filter = '6 db bandpass'
+# parameter: High pass filter = '10 Hz'
+# parameter: Low pass filter = '3 kHz'
+# parameter: Sensitivity: = None
+# parameter: Sensitivity = '50 nA/V'
+# parameter: Sensitivity uncalibrated = False
+# parameter: Uncalibrated sensitivity vernier 0..100 [%] = 0
+# parameter: Other: = None
+# parameter: Gain mode = 'High bandwidth'
+# parameter: Invert signal = True
+# parameter: Blank front-end output = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM99'
+# parameter: Device = 'Switch-Stanford_SR570'
+parameters	O	variables=['Sensitivity', 'Bias']
+parameters	O	units=['A/V', 'V']
+port	P	EOL='\\r\\n'
+port	P	stopbits=2
+port	P	timeout=3
+initialize	W	*RST
+initialize	R	*RST
+configure	W	ROLD
+configure	R	ROLD
+configure	W	SENS 14
+configure	R	SENS 14
+configure	W	SUCM 0
+configure	R	SUCM 0
+configure	W	SUCV 0
+configure	R	SUCV 0
+configure	W	IOON 1
+configure	R	IOON 1
+configure	W	IOLV 13
+configure	R	IOLV 13
+configure	W	IOUV 555
+configure	R	IOUV 555
+configure	W	IOSN 1
+configure	R	IOSN 1
+configure	W	IOUC 0
+configure	R	IOUC 0
+configure	W	GNMD 1
+configure	R	GNMD 1
+configure	W	INVT 1
+configure	R	INVT 1
+configure	W	BSON 1
+configure	R	BSON 1
+configure	W	BSLV -1234
+configure	R	BSLV -1234
+configure	W	FLTT 2
+configure	R	FLTT 2
+configure	W	LFRQ 10
+configure	R	LFRQ 10
+configure	W	HFRQ 5
+configure	R	HFRQ 5
+configure	W	BLNK 0
+configure	R	BLNK 0
+p1.apply	W	BSON 1
+p1.apply	R	BSON 1
+p1.apply	W	BSLV 500
+p1.apply	R	BSLV 500
+p1.call	V	[5e-08, 0.5]
+p2.apply	W	BSON 1
+p2.apply	R	BSON 1
+p2.apply	W	BSLV -1000
+p2.apply	R	BSLV -1000
+p2.call	V	[5e-08, -1]
+unconfigure	W	ROLD
+unconfigure	R	ROLD
+unconfigure	W	BSON 0
+unconfigure	R	BSON 0
