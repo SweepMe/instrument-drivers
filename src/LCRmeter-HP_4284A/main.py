@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -31,15 +31,57 @@
 
 from __future__ import annotations
 
+from typing import Annotated, Any, Literal
+
 import numpy as np
+from pysweepme.commands import Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Volts = Annotated[float, Unit("V")]
+Amperes = Annotated[float, Unit("A")]
+Millivolts = Annotated[float, Unit("mV")]
+Milliamperes = Annotated[float, Unit("mA")]
+Hertz = Annotated[float, Unit("Hz")]
+Seconds = Annotated[float, Unit("s")]
+Meters = Annotated[int, Unit("m")]
+Average = Annotated[int, Range(1, 256)]
+# the trigger delay of the HP 4284A: 0 s to 60 s
+Delay = Annotated[Seconds, Range(0.0, 60.0)]
+
+# the impedance parameters the instrument measures
+ImpedanceFunction = Literal["RX", "CPD", "CPG", "CSRS"]
+# the integration time of a measurement
+Integration = Literal["Short", "Medium", "Long"]
+TriggerSource = Literal["BUS", "INT", "EXT"]
+# the page shown on the display; the list sweep only works on the LIST page
+DisplayPage = Literal["MEAS", "LIST"]
+# SEQ: one trigger measures all points of the list; STEP: one trigger measures one point
+ListMode = Literal["SEQ", "STEP"]
+BiasMode = Literal["VOLT", "CURR"]
+# the quantities a list sweep can step
+ListParameter = Literal["FREQ", "VOLT", "CURR", "BIAS:VOLT", "BIAS:CURR"]
+
+INTEGRATIONS = {"Short": "SHOR", "Medium": "MED", "Long": "LONG"}
+TRIGGER_SOURCES = {"Software": "BUS", "Internal": "INT", "External": "EXT"}
+# the HP 4284A list sweep holds at most 10 points
+MAXIMUM_LIST_VALUES = 10
+MINIMUM_STEP_DELAY = 100e-6
+
+# operating mode: first and second variable and their units
+OPERATING_MODE_VARIABLES = {
+    "R-X": (["R", "X"], ["Ohm", "Ohm"]),
+    "Cp-D": (["Cp", "D"], ["F", ""]),
+    "Cp-Gp": (["Cp", "Gp"], ["F", "S"]),
+    "Cs-Rs": (["Cs", "Rs"], ["F", "Ohm"]),
+}
 
 
 class Device(EmptyDevice):
     """Driver class for the HP 4284A LCRmeter."""
+
     def __init__(self) -> None:
-        """Initialize the driver parameter."""
-        EmptyDevice.__init__(self)
+        """Initialize driver parameter."""
+        super().__init__()
 
         self.shortname = "HP4284A"
 
@@ -54,9 +96,6 @@ class Device(EmptyDevice):
             "FUNC:IMP",  # Operating mode
             "FUNC:IMP:RANG:AUTO",  # Auto range on/off
             "DISP:LINE",  # Display line
-            # "VOLT",                     # Oscillator strength
-            # "CURR",                     # current oscillator
-            # "BIAS:VOLT",                # bias level
             "APER",  # average
             "FREQ",  # Frequency
             "AMPL:ALC",  # Automatic level control
@@ -65,6 +104,7 @@ class Device(EmptyDevice):
         ]
         self.vals_to_restore: dict = {}
 
+        self.gui_parameters: dict[str, Any] = {}
         self.sweepmode: str = "None"
         self.stepmode: str = "None"
 
@@ -79,15 +119,15 @@ class Device(EmptyDevice):
         # Bias
         self.bias_modes_variables = {"VOLT": "Voltage bias", "CURR": "Current bias"}
         self.bias_modes_units = {"VOLT": "V", "CURR": "A"}
-        self.bias_mode: str = "VOLT"
+        self.bias_mode: BiasMode = "VOLT"
         self.bias_type: str = ""  # GUI Input string
         self.bias_value: float = 0
 
         self.rms_type: str = ""
         self.rms_value: float = 0.0
 
-        self.alc: bool = False
-        self.integration: str = ""
+        self.alc: str = "Off"
+        self.integration: str = "Short"
         self.average: int = 1
         self.frequency: float = 1000.0
         self.trigger_type: str = "Software"
@@ -105,15 +145,14 @@ class Device(EmptyDevice):
         self.use_list_sweep: bool = False
         self.list_sweep_values: np.ndarray = np.array([])
 
-        self.list_sweep_holdtime: float = 0.0
+        self.list_sweep_holdtime: float = 0.0  # currently unused
         self.list_sweep_delay_time: float = 0.0
 
         # Measured values
-        self.variables: list[str] = []
-        self.units: list[str] = []
-
-        self.plottype = [True, True, True, True]  # True to plot data
-        self.savetype = [True, True, True, True]  # True to save data
+        self.variables = ["R", "X", "Frequency", "Voltage bias"]
+        self.units = ["Ohm", "Ohm", "Hz", "V"]
+        self.plottype = [True, True, True, True]
+        self.savetype = [True, True, True, True]
 
         self.value_1: float | list[float] = 0.0
         self.value_2: float | list[float] = 0.0
@@ -121,12 +160,12 @@ class Device(EmptyDevice):
         self.bias: float | list[float] = 0.0
         self.time_stamps: list[float] = []
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Set standard GUI parameter."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
         return {
             "Average": ["1", "2", "4", "8", "16", "32", "64"],
             "SweepMode": list(self.sweepmode_commands),
-            "StepMode":  list(self.sweepmode_commands),
+            "StepMode": list(self.sweepmode_commands),
             "ValueTypeRMS": ["Voltage RMS in V:", "Current RMS in A:"],
             "ValueRMS": 0.02,
             "ValueTypeBias": ["Voltage bias in V:", "Current bias in A:"],
@@ -136,6 +175,7 @@ class Device(EmptyDevice):
             "ALC": ["Off", "On"],
             "Integration": ["Short", "Medium", "Long"],
             "Trigger": ["Software", "Internal", "External"],
+            # List Mode
             "ListSweepCheck": True,
             "ListSweepType": ["Sweep", "Custom"],
             "ListSweepStart": 0.0,
@@ -146,33 +186,29 @@ class Device(EmptyDevice):
             "ListSweepDelaytime": 0.0,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Get the user settings."""
-        self.sweepmode = parameter["SweepMode"]
-        self.stepmode = parameter["StepMode"]
-
-        self.rms_type = parameter["ValueTypeRMS"]
-        self.rms_value = float(parameter["ValueRMS"])
-
-        self.bias_type = parameter["ValueTypeBias"]
-        self.bias_value = float(parameter["ValueBias"])
-
-        self.alc = parameter["ALC"]
-        self.integration = parameter["Integration"]
-        self.average = int(parameter["Average"])
-        self.frequency = float(parameter["Frequency"])
-
-        self.operating_mode = parameter["OperatingMode"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the user settings and set the variables; configure() converts and checks the values."""
+        self.gui_parameters = parameters
+        self.sweepmode = parameters.get("SweepMode", "None")
+        self.stepmode = parameters.get("StepMode", "None")
+        self.rms_type = parameters.get("ValueTypeRMS", "Voltage RMS in V:")
+        self.bias_type = parameters.get("ValueTypeBias", "Voltage bias in V:")
+        self.alc = parameters.get("ALC", "Off")
+        self.integration = parameters.get("Integration", "Short")
+        self.operating_mode = parameters.get("OperatingMode", "R-X")
+        self.trigger_type = parameters.get("Trigger", "Software")
 
         self.handle_bias_mode()
         self.handle_operating_mode(self.operating_mode)
 
-        self.trigger_type = parameter["Trigger"]
-
         # List Mode
-        self.use_list_sweep = parameter.get("SweepValue", "") == "List sweep"
+        self.use_list_sweep = parameters.get("SweepValue", "") == "List sweep"
         if self.use_list_sweep:
-            self.handle_list_sweep_parameter(parameter)
+            # Add time stamps to return values
+            self.variables.append("Time stamp")
+            self.units.append("s")
+            self.plottype.append(True)
+            self.savetype.append(True)
 
     def handle_bias_mode(self) -> None:
         """Choose the bias mode from sweepmode, stepmode, or ValueTypeBias."""
@@ -196,33 +232,23 @@ class Device(EmptyDevice):
 
     def handle_operating_mode(self, mode: str) -> None:
         """Set the return variables and units for the chosen operating mode."""
-        if mode == "R-X":
-            self.variables = ["R", "X", "Frequency", self.bias_modes_variables[self.bias_mode]]
-            self.units = ["Ohm", "Ohm", "Hz", self.bias_modes_units[self.bias_mode]]
-
-        elif mode == "Cp-D":
-            self.variables = ["Cp", "D", "Frequency", self.bias_modes_variables[self.bias_mode]]
-            self.units = ["F", "", "Hz", self.bias_modes_units[self.bias_mode]]
-
-        elif mode == "Cp-Gp":
-            self.variables = ["Cp", "Gp", "Frequency", self.bias_modes_variables[self.bias_mode]]
-            self.units = ["F", "S", "Hz", self.bias_modes_units[self.bias_mode]]
-
-        elif mode == "Cs-Rs":
-            self.variables = ["Cs", "Rs", "Frequency", self.bias_modes_variables[self.bias_mode]]
-            self.units = ["F", "Ohm", "Hz", self.bias_modes_units[self.bias_mode]]
+        variables, units = OPERATING_MODE_VARIABLES.get(mode, OPERATING_MODE_VARIABLES["R-X"])
+        self.variables = [*variables, "Frequency", self.bias_modes_variables[self.bias_mode]]
+        self.units = [*units, "Hz", self.bias_modes_units[self.bias_mode]]
+        self.plottype = [True, True, True, True]  # True to plot data
+        self.savetype = [True, True, True, True]  # True to save data
 
     def handle_list_sweep_parameter(self, parameter: dict) -> None:
         """Read out the list sweep parameters and create self.list_sweep_values."""
-        list_sweep_type = parameter["ListSweepType"]
+        list_sweep_type = parameter.get("ListSweepType", "Sweep")
 
         if list_sweep_type == "Sweep":
             # Create the list sweep values
-            start = float(parameter["ListSweepStart"])
-            end = float(parameter["ListSweepEnd"])
+            start = float(parameter.get("ListSweepStart", 0.0))
+            end = float(parameter.get("ListSweepEnd", 1.0))
 
-            step_points_type = parameter["ListSweepStepPointsType"]
-            step_points_value = float(parameter["ListSweepStepPointsValue"])
+            step_points_type = parameter.get("ListSweepStepPointsType", "Step width:")
+            step_points_value = float(parameter.get("ListSweepStepPointsValue", 0.1))
 
             if step_points_type.startswith("Step width"):
                 list_sweep_values = np.arange(start, end, step_points_value)
@@ -240,138 +266,122 @@ class Device(EmptyDevice):
                 raise ValueError(msg)
 
         elif list_sweep_type == "Custom":
-            custom_values = parameter["ListSweepCustomValues"]
-            self.list_sweep_values = [float(value) for value in custom_values.split(",")]
+            custom_values = parameter.get("ListSweepCustomValues", "")
+            self.list_sweep_values = np.array([float(value) for value in custom_values.split(",")])
 
         else:
             msg = f"Unknown list sweep type: {list_sweep_type}"
             raise ValueError(msg)
 
         # Add the returning values in reverse order to the list
-        if parameter["ListSweepDual"]:
+        if parameter.get("ListSweepDual", False):
             self.list_sweep_values = np.append(self.list_sweep_values, self.list_sweep_values[::-1])
 
         # Delay time
-        delay_time = parameter["ListSweepDelaytime"]
-        if delay_time == "":
-            self.list_sweep_delay_time = 0.0
-        else:
-            self.list_sweep_delay_time = float(delay_time)
+        delay_time = parameter.get("ListSweepDelaytime", 0.0)
+        self.list_sweep_delay_time = 0.0 if delay_time == "" else float(delay_time)
 
-        if 0 < self.list_sweep_delay_time < 100e-6:
+        if 0 < self.list_sweep_delay_time < MINIMUM_STEP_DELAY:
             msg = f"Invalid delay time of {self.list_sweep_delay_time}. The delay time must be greater than 100us."
             raise ValueError(msg)
 
-        # Add time staps to return values
-        self.variables.append("Time stamp")
-        self.units.append("s")
-        self.plottype.append(True)
-        self.savetype.append(True)
-
     def initialize(self) -> None:
-        """Initialize the device."""
-        # store the users device setting
-        self.vals_to_restore = {}
-        for cmd in self.commands_to_restore:
-            self.port.write(cmd + "?")
-            answer = self.port.read()
-            self.vals_to_restore[cmd] = answer
+        """Store the user's device setting and clear the status."""
+        self.vals_to_restore = {cmd: self._query_setting(cmd) for cmd in self.commands_to_restore}
 
         # no reset anymore as the device starts with an oscillator amplitude of 1V which
         # can influence sensitive devices.
-        # self.port.write("*RST")  # reset configuration
-
-        self.port.write("*CLS")  # clear memory
+        self.clear_status()
 
     def deinitialize(self) -> None:
-        """Restore the users device setting."""
+        """Restore the user's device setting."""
         for cmd in self.commands_to_restore:
-            self.port.write(cmd + " " + self.vals_to_restore[cmd])
+            # without a completed initialize(), e.g. on an Instrument Control bench, there is nothing to restore
+            if cmd in self.vals_to_restore:
+                self._write_setting(cmd, self.vals_to_restore[cmd])
 
     def configure(self) -> None:
-        """Configure the device with the user settings."""
+        """Check and convert the user settings and configure the device with them."""
+        self.rms_value = float(self.gui_parameters.get("ValueRMS", 0.02))
+        self.bias_value = float(self.gui_parameters.get("ValueBias", 0.0))
+        self.average = int(self.gui_parameters.get("Average", 1))
+        self.frequency = float(self.gui_parameters.get("Frequency", 1000.0))
+        for name, value, options in [
+            ("Integration", self.integration, INTEGRATIONS),
+            ("OperatingMode", self.operating_mode, self.operating_modes),
+            ("ALC", self.alc, ["Off", "On"]),
+        ]:
+            if value not in options:
+                msg = f"{name} '{value}' is not supported. Use one of {list(options)}."
+                raise ValueError(msg)
+        if self.use_list_sweep:
+            self.handle_list_sweep_parameter(self.gui_parameters)
+
         self.set_integration(self.integration, self.average)
 
         # No Cable correction
-        self.port.write("CORR:LENG %iM" % 0)  # cable correction set to 0m
+        self.set_cable_length(0)
 
-        # ALC
-        if self.alc == "On":
-            self.port.write("AMPL:ALC ON")
-        elif self.alc == "Off":
-            self.port.write("AMPL:ALC OFF")
+        self.set_alc(self.alc == "On")
 
-        # Set the operating mode and the return variables
-        self.port.write("FUNC:IMP %s" % self.operating_modes[self.operating_mode])
-
-        # Auto range
-        self.port.write("FUNC:IMP:RANG:AUTO ON")
+        # Set the operating mode
+        self.set_impedance_function(self.operating_modes[self.operating_mode])
+        self.set_autorange(True)
 
         # Standard frequency
-        self.port.write("FREQ %1.5eHZ" % self.frequency)
+        self.set_frequency(self.frequency)
 
         # Standard bias
-        self.port.write("BIAS:%s %1.3e" % (self.bias_mode, self.bias_value))
+        if self.bias_mode == "VOLT":
+            self.set_bias_voltage(self.bias_value)
+        else:
+            self.set_bias_current(self.bias_value)
 
         # Oscillator signal
         if self.rms_type.startswith("Voltage RMS"):
-            self.port.write("VOLT %s MV" % (self.rms_value * 1000.0))
+            self.set_voltage(self.rms_value * 1000.0)
         elif self.rms_type.startswith("Current RMS"):
-            self.port.write("CURR %s MA" % (self.rms_value * 1000.0))
+            self.set_current(self.rms_value * 1000.0)
 
-        # Trigger
-        if self.trigger_type == "Software":
-            self.port.write("TRIG:SOUR BUS")
-            self.port.write("INIT:CONT OFF")
-        elif self.trigger_type == "Internal":
-            self.port.write("TRIG:SOUR INT")
-            self.port.write("INIT:CONT ON")
-        elif self.trigger_type == "External":
-            self.port.write("TRIG:SOUR EXT")
-            self.port.write("INIT:CONT OFF")
-        else:
-            self.port.write("TRIG:SOUR INT")  # default will be internal trigger, i.e. continuous trigger
-            self.port.write("INIT:CONT ON")
+        # default will be internal trigger, i.e. continuous trigger
+        trigger_source = TRIGGER_SOURCES.get(self.trigger_type, "INT")
+        self.set_trigger_source(trigger_source)
+        self.set_continuous_initiation(trigger_source == "INT")
 
         if self.use_list_sweep:
-            self.set_list_mode()
-            self.set_step_delay(self.list_sweep_delay_time)
+            # Show the list page to enable the list mode
+            self.set_display_page("LIST")
+            self.set_list_mode("SEQ")
+            self.clear_list_timestamps()
+            # a delay time of 0 keeps the delay set in the instrument
+            if self.list_sweep_delay_time >= MINIMUM_STEP_DELAY:
+                self.set_step_delay(self.list_sweep_delay_time)
         else:
             # Set the display page to measurement in case a list sweep was used before
-            self.port.write("DISP:PAGE MEAS")
+            self.set_display_page("MEAS")
 
-        # Automatically wait for trigger
-        self.port.write("INIT:CONT ON")
-
-        # other option would be: self.port.write("INIT:CONT OFF")
-        # in this case one has to use self.port.write("INIT:IMM") before every trigger
-        # to set the device into 'wait-for-trigger' state
+        # Automatically wait for trigger. With continuous initiation off, INIT:IMM would be needed before every
+        # trigger to set the device into 'wait-for-trigger' state
+        self.set_continuous_initiation(True)
 
     def unconfigure(self) -> None:
         """Turn off bias, amplitude control, and trigger."""
-        self.port.write("ABOR")  # abort any running command
+        self.abort_measurement()
 
-        self.port.write("BIAS:VOLT 0V")
-        self.port.write("AMPL:ALC OFF")  # TODO: it is overwritten by the user setting in deinitialize
-        # self.port.write("FREQ 1000HZ")
-        self.port.write("VOLT 20 MV")
-        # self.port.write("FUNC:IMP CPD")
+        self.set_bias_voltage(0.0)
+        self.set_alc(False)  # it is overwritten by the user setting in deinitialize
+        self.set_voltage(20)
 
-        self.port.write("TRIG:SOUR INT")  # makes sure the trigger runs again
-        self.port.write("INIT:CONT ON")  # starting internal trigger
-
-        # Don't ask me why, but asking any value makes sure that the commands above are correctly set
-        # or shown on the display
-        # self.port.write("*IDN?")
-        # self.port.read()
+        self.set_trigger_source("INT")
+        self.set_continuous_initiation(True)
 
     def poweron(self) -> None:
         """Switch on the DC bias."""
-        self.port.write("BIAS:STAT 1")
+        self.set_bias_output(True)
 
     def poweroff(self) -> None:
         """Switch off the DC bias."""
-        self.port.write("BIAS:STAT 0")
+        self.set_bias_output(False)
 
     def apply(self) -> None:
         """Set the device to the sweep and/or step value."""
@@ -387,16 +397,12 @@ class Device(EmptyDevice):
         """Set value for sweep or step mode."""
         if mode.startswith("Voltage bias"):
             self.set_bias_voltage(value)
-
-        if mode.startswith("Current bias"):
+        elif mode.startswith("Current bias"):
             self.set_bias_current(value)
-
-        elif self.sweepmode.startswith("Voltage RMS"):
+        elif mode.startswith("Voltage RMS"):
             self.set_voltage(value * 1000.0)
-
-        elif self.sweepmode.startswith("Current RMS"):
+        elif mode.startswith("Current RMS"):
             self.set_current(value * 1000.0)
-
         elif mode.startswith("Frequency"):
             self.set_frequency(value)
 
@@ -417,13 +423,11 @@ class Device(EmptyDevice):
 
         if self.trigger_type == "Software":
             # only in case of Software trigger as it will be otherwise created internally or externally
-            self.port.write("TRIG:IMM")
+            self.trigger()
 
-        # use the next two lines to check whether the last operation is completed,
-        # *OPC? returns 1 whenever the last operation is completed and otherwise stop the further procedure.
-        # actually needed if the trigger is set to TRIG:SOUR INT, otherwise there will be missing data
-        self.port.write("*OPC?")
-        self.port.read()  # reading out the answer of the previous *OPC?
+        # wait until the last operation is completed; actually needed if the trigger is set to TRIG:SOUR INT,
+        # otherwise there will be missing data
+        self.wait_for_operation_complete()
 
     def request_result(self) -> None:
         """Request the measured values for R+X (depending on measurement mode), F, and bias."""
@@ -431,18 +435,15 @@ class Device(EmptyDevice):
             # Request measured values and list sweep values
             # The device cannot handle more than two requests for list values.
             # Therefore, time stamps and bias are requested in the read_results step
-            request_command = f"FETC?;LIST:{self.sweepmode_commands[self.sweepmode]}?"
-            self.port.write(request_command)
+            self.request_list_results(self.sweepmode_commands[self.sweepmode])
         else:
             # Request measured values, frequency, and bias
-            # TODO: Question Axel: Why always bias volt?
-            self.port.write(f"FETC?;FREQ?;BIAS:{self.bias_mode}?")
+            self.request_results(self.bias_mode)
 
     def read_result(self) -> None:
         """Read the measured values for R+X (depending on measurement mode), F, and bias."""
+        answer = self.read_results()
         if self.use_list_sweep:
-            answer = self.port.read().split(";")
-
             # Measured Values R+X
             value_list = answer[0].split(",")
             reshaped_values = np.array(value_list).reshape(-1, 4)
@@ -452,22 +453,14 @@ class Device(EmptyDevice):
             # List Sweep Values
             if self.sweepmode.startswith("Frequency"):
                 self.measured_frequency = [float(frequency) for frequency in answer[1].split(",")]
-
-                self.port.write("BIAS:VOLT?")
-                self.bias = float(self.port.read())
+                self.bias = self.get_bias_voltage() if self.bias_mode == "VOLT" else self.get_bias_current()
             else:
                 self.bias = [float(bias) for bias in answer[1].split(",")]
+                self.measured_frequency = self.get_frequency()
 
-                self.port.write("FREQ?")
-                self.measured_frequency = float(self.port.read())
-
-            # Time Stamps
-            self.port.write("LIST:SEQ:TST:DATA?")
-            answer = self.port.read()
-            self.time_stamps = [float(time_stamp) for time_stamp in answer.split(",")]
+            self.time_stamps = self.get_list_timestamps()
 
         else:
-            answer = self.port.read().split(";")
             self.value_1, self.value_2 = map(float, answer[0].split(",")[0:2])
             self.measured_frequency = float(answer[1])
             self.bias = float(answer[2])
@@ -475,115 +468,211 @@ class Device(EmptyDevice):
     def call(self) -> list:
         """Return measured values for R+X (depending on measurement mode), F, and bias."""
         if self.use_list_sweep:
-            result = [self.value_1, self.value_2, self.measured_frequency, self.bias, self.time_stamps]
-        else:
-            result = [self.value_1, self.value_2, self.measured_frequency, self.bias]
+            return [self.value_1, self.value_2, self.measured_frequency, self.bias, self.time_stamps]
+        return [self.value_1, self.value_2, self.measured_frequency, self.bias]
 
-        return result
+    # --- Helpers ---
 
-    """ Wrapped Functions """
+    def _query_setting(self, setting: str) -> str:
+        """Return the current value of a setting, e.g. FREQ, to restore it at the end of the run."""
+        return self.port.query(setting + "?")
 
-    def set_integration(self, integration: str, average: int) -> None:
-        """Set the integration mode."""
-        integration_dict = {"Short": "SHOR", "Medium": "MED", "Long": "LONG"}
-        integration_string = integration_dict[integration]
-
-        self.port.write("APER %s,%i" % (integration_string, average))
-
-    def set_bias_voltage(self, value: float) -> None:
-        """Set the bias voltage of the device in V."""
-        self.port.write(f"BIAS:VOLT {value:1.5e}V")
-
-    def set_bias_current(self, value: float) -> None:
-        """Set the bias current of the device in A."""
-        self.port.write(f"BIAS:CURR {value:1.5e}A")
-
-    def set_voltage(self, value: float) -> None:
-        """Set the voltage of the device in mV."""
-        self.port.write(f"VOLT {value} MV")
-
-    def set_current(self, value: float) -> None:
-        """Set the current of the device in mA."""
-        self.port.write(f"CURR {value} MA")
-
-    def set_frequency(self, value: float) -> None:
-        """Set the frequency of the device in Hz."""
-        self.port.write(f"FREQ {value:1.5e}HZ")
-
-    """ List Sweep Functions """
-
-    def set_list_mode(self) -> None:
-        """Set the list mode to sequence, where one trigger makes all sweep point measurements.
-
-        The alternative is step mode, where one trigger makes one sweep point measurement. This is not needed, as
-        the SweepMe! step mode already implements this without needing the list mode.
-        """
-        # Show the list page to enable the list mode
-        self.port.write("DISP:PAGE LIST")
-
-        # TODO: Check Clear the list sweep setup
-        # self.port.write("LIST:CLE:ALL")
-
-        # Set sequential list sweep
-        self.port.write("LIST:MODE SEQ")
-        # Clear the time stamp
-        self.port.write("LIST:SEQ:TST:CLE")
-
-    def list_sweep_bias_current(self, values: list) -> None:
-        """Create a list sweep for bias current in A."""
-        value_string = self.create_value_string(values)
-        self.port.write(f"LIST:BIAS:CURR {value_string}A")
-
-    def list_sweep_bias_voltage(self, values: list) -> None:
-        """Create a list sweep for bias voltage in V."""
-        value_string = self.create_value_string(values)
-        self.port.write(f"LIST:BIAS:VOLT {value_string}V")
-
-    def list_sweep_frequency(self, values: list) -> None:
-        """Create a list sweep for frequency in Hz."""
-        value_string = self.create_value_string(values)
-        self.port.write(f"LIST:FREQ {value_string}")
-
-    def list_sweep_ac_voltage(self, values: list) -> None:
-        """Create a list sweep for AC voltage."""
-        value_string = self.create_value_string(values)
-        self.port.write(f"LIST:VOLT {value_string}")
+    def _write_setting(self, setting: str, value: str) -> None:
+        """Restore a setting with the value returned by _query_setting."""
+        self.port.write(setting + " " + value)
 
     @staticmethod
-    def create_value_string(values: list) -> str:
+    def create_value_string(values: list[float]) -> str:
         """Create a string of values."""
-        maximum_number_of_values = 201
-        if len(values) > maximum_number_of_values:
-            msg = (f"Number of values for list mode too high ({len(values)}). The device supports a maximum of "
-                   f"{maximum_number_of_values}.")
+        if len(values) > MAXIMUM_LIST_VALUES:
+            msg = (
+                f"Number of values for list mode too high ({len(values)}). The device supports a maximum of "
+                f"{MAXIMUM_LIST_VALUES}."
+            )
             raise ValueError(msg)
 
         return ",".join([f"{value:1.5e}" for value in values])
 
-    """ Currently unused Wrapped functions """
+    # --- Communication commands ---
 
-    def list_sweep_current(self, values: list) -> None:
-        """Create a list sweep for current."""
-        value_string = self.create_value_string(values)
-        self.port.write(f"LIST:CURR {value_string}")
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
 
-    def list_sweep_dc_source(self, values: list) -> None:
-        """Create a list sweep for DC source."""
-        value_string = self.create_value_string(values)
-        self.port.write(f"LIST:DCS:VOLT {value_string}")
+    @command(kind="run")
+    def clear_status(self) -> None:
+        """Clear the status registers and the error queue."""
+        self.port.write("*CLS")
 
-    def get_list_timestamps(self) -> list:
-        """Get the timestamps of the list sweep."""
-        self.port.write("LIST:SEQ:TST:DATA?")
-        return self.port.read().split(",")
+    @command
+    def set_integration(self, integration: Integration, average: Average) -> None:
+        """Set the integration time and the number of averaged measurements."""
+        self.port.write(f"APER {INTEGRATIONS[integration]},{average}")
 
-    def set_step_delay(self, time_in_s: float) -> None:
-        """Set the delay time that the device waits after switching before starting the measurement.
+    @command
+    def set_cable_length(self, cable_length: Meters) -> None:
+        """Set the cable length of the cable correction: 0, 1, 2 or 4 m."""
+        self.port.write(f"CORR:LENG {cable_length}M")
 
-        Note: The device also enables setting a trigger delay time, which is the time between the trigger and setting of
-        the next value.
+    @command
+    def set_alc(self, alc: bool) -> None:
+        """Switch the automatic level control of the oscillator on or off."""
+        self.port.write(f"AMPL:ALC {'ON' if alc else 'OFF'}")
+
+    @command
+    def set_impedance_function(self, impedance_function: ImpedanceFunction) -> None:
+        """Set the measured impedance parameters."""
+        self.port.write(f"FUNC:IMP {impedance_function}")
+
+    @command
+    def set_autorange(self, autorange: bool) -> None:
+        """Switch the automatic impedance range on or off."""
+        self.port.write(f"FUNC:IMP:RANG:AUTO {'ON' if autorange else 'OFF'}")
+
+    @command
+    def set_bias_voltage(self, bias_voltage: Volts) -> None:
+        """Set the bias voltage of the device in V."""
+        self.port.write(f"BIAS:VOLT {bias_voltage:1.5e}V")
+
+    @command(returns=("bias_voltage",), reads="setpoint")
+    def get_bias_voltage(self) -> float:
+        """Return the bias voltage in V."""
+        return float(self.port.query("BIAS:VOLT?"))
+
+    @command
+    def set_bias_current(self, bias_current: Amperes) -> None:
+        """Set the bias current of the device in A."""
+        self.port.write(f"BIAS:CURR {bias_current:1.5e}A")
+
+    @command(returns=("bias_current",), reads="setpoint")
+    def get_bias_current(self) -> float:
+        """Return the bias current in A."""
+        return float(self.port.query("BIAS:CURR?"))
+
+    @command
+    def set_bias_output(self, bias_output: bool) -> None:
+        """Switch the DC bias on or off."""
+        self.port.write(f"BIAS:STAT {int(bias_output)}")
+
+    @command
+    def set_voltage(self, voltage: Millivolts) -> None:
+        """Set the RMS voltage of the oscillator in mV."""
+        self.port.write(f"VOLT {voltage} MV")
+
+    @command
+    def set_current(self, current: Milliamperes) -> None:
+        """Set the RMS current of the oscillator in mA."""
+        self.port.write(f"CURR {current} MA")
+
+    @command
+    def set_frequency(self, frequency: Hertz) -> None:
+        """Set the frequency of the device in Hz."""
+        self.port.write(f"FREQ {frequency:1.5e}HZ")
+
+    @command(returns=("frequency",), reads="setpoint")
+    def get_frequency(self) -> float:
+        """Return the frequency in Hz."""
+        return float(self.port.query("FREQ?"))
+
+    @command
+    def set_trigger_source(self, trigger_source: TriggerSource) -> None:
+        """Set the trigger source: BUS (software), INT (internal, continuous) or EXT (external)."""
+        self.port.write(f"TRIG:SOUR {trigger_source}")
+
+    @command
+    def set_continuous_initiation(self, continuous_initiation: bool) -> None:
+        """Set whether the trigger system waits for the next trigger again after a measurement."""
+        self.port.write(f"INIT:CONT {'ON' if continuous_initiation else 'OFF'}")
+
+    @command(kind="run")
+    def trigger(self) -> None:
+        """Trigger a measurement (with trigger source BUS)."""
+        self.port.write("TRIG:IMM")
+
+    @command(kind="run")
+    def abort_measurement(self) -> None:
+        """Abort a running measurement."""
+        self.port.write("ABOR")
+
+    @command(kind="run")
+    def wait_for_operation_complete(self) -> None:
+        """Wait until the last operation is completed (*OPC?)."""
+        self.port.query("*OPC?")
+
+    @command
+    def set_display_page(self, display_page: DisplayPage) -> None:
+        """Set the page shown on the display; the list sweep only works on the LIST page."""
+        self.port.write(f"DISP:PAGE {display_page}")
+
+    @command
+    def set_list_mode(self, list_mode: ListMode) -> None:
+        """Set the list sweep mode: SEQ (one trigger measures all points) or STEP (one trigger per point).
+
+        The SweepMe! step mode already measures one point per trigger, so the driver uses SEQ.
         """
-        if time_in_s < 100e-6:
-            return
+        self.port.write(f"LIST:MODE {list_mode}")
 
-        self.port.write(f"TRIG:DEL {time_in_s}")
+    @command(kind="run")
+    def clear_list_timestamps(self) -> None:
+        """Clear the time stamps of the list sweep."""
+        self.port.write("LIST:SEQ:TST:CLE")
+
+    @command(returns=("time_stamps",), reads="state")
+    def get_list_timestamps(self) -> list[float]:
+        """Return the time stamps of the list sweep in s."""
+        return [float(time_stamp) for time_stamp in self.port.query("LIST:SEQ:TST:DATA?").split(",")]
+
+    @command
+    def set_step_delay(self, step_delay: Delay) -> None:
+        """Set the delay in s (0 s to 60 s) that the device waits after switching to a list point before it measures.
+
+        Note: The device also enables setting a trigger delay time, which is the time between the trigger and setting
+        of the next value.
+        """
+        self.port.write(f"TRIG:DEL {step_delay}")
+
+    @command
+    def list_sweep_bias_current(self, bias_currents: list[float]) -> None:
+        """Create a list sweep for bias current in A."""
+        self.port.write(f"LIST:BIAS:CURR {self.create_value_string(bias_currents)}A")
+
+    @command
+    def list_sweep_bias_voltage(self, bias_voltages: list[float]) -> None:
+        """Create a list sweep for bias voltage in V."""
+        self.port.write(f"LIST:BIAS:VOLT {self.create_value_string(bias_voltages)}V")
+
+    @command
+    def list_sweep_frequency(self, frequencies: list[float]) -> None:
+        """Create a list sweep for frequency in Hz."""
+        self.port.write(f"LIST:FREQ {self.create_value_string(frequencies)}")
+
+    @command
+    def list_sweep_ac_voltage(self, ac_voltages: list[float]) -> None:
+        """Create a list sweep for the oscillator voltage."""
+        self.port.write(f"LIST:VOLT {self.create_value_string(ac_voltages)}")
+
+    @command
+    def list_sweep_current(self, ac_currents: list[float]) -> None:
+        """Create a list sweep for the oscillator current."""
+        self.port.write(f"LIST:CURR {self.create_value_string(ac_currents)}")
+
+    @command
+    def list_sweep_dc_source(self, dc_source_voltages: list[float]) -> None:
+        """Create a list sweep for the voltage of the DC source."""
+        self.port.write(f"LIST:DCS:VOLT {self.create_value_string(dc_source_voltages)}")
+
+    @command(kind="run")
+    def request_list_results(self, list_parameter: ListParameter) -> None:
+        """Request the measured values and the values of a list parameter, e.g. FREQ or BIAS:VOLT."""
+        self.port.write(f"FETC?;LIST:{list_parameter}?")
+
+    @command(kind="run")
+    def request_results(self, bias_mode: BiasMode) -> None:
+        """Request the measured values, the frequency and the bias voltage or current."""
+        self.port.write(f"FETC?;FREQ?;BIAS:{bias_mode}?")
+
+    @command(returns=("answers",), reads="last")
+    def read_results(self) -> list[str]:
+        """Read the answers of the last request, one string per requested quantity."""
+        return self.port.read().split(";")
