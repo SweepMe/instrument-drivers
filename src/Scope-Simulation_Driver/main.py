@@ -30,9 +30,11 @@
 # * Module: Scope
 # * Instrument: Simulation Oscilloscope
 
+"""SweepMe! driver of a simulated oscilloscope with two channels."""
+
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 import numpy as np
 from pysweepme.commands import Range, Selector, Unit, command
@@ -42,6 +44,12 @@ Seconds = Annotated[float, Unit("s")]
 Hertz = Annotated[float, Unit("Hz")]
 Volts = Annotated[float, Unit("V")]
 Channel = Annotated[int, Selector(), Range(1, 2)]
+
+MIN_POINTS = 2
+"""Fewest points of a waveform that set_timebase accepts."""
+
+MAX_POINTS = 1_000_000
+"""Most points of a waveform that set_timebase accepts."""
 
 
 class Device(EmptyDevice):
@@ -55,7 +63,7 @@ class Device(EmptyDevice):
 
     def __init__(self) -> None:
         """Initialize the simulated oscilloscope."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.shortname = "Simulation"
 
@@ -64,8 +72,11 @@ class Device(EmptyDevice):
         self.plottype = [True]  # True to plot data
         self.savetype = [True]  # True to save data
 
+        self.gui_parameters: dict[str, Any] = {}
+        self.port_string: str = "Simulation Scope"
+
         self.sampling_rate_type: str = "Sampling rate in Hz"
-        self.sampling_rate = 1e6  # as the GUI default: 1000 points
+        self.sampling_rate: float = 1e6  # as the GUI default: 1000 points
         self.time_range: float = 1e-3
 
         self.channel1: bool = False
@@ -83,8 +94,8 @@ class Device(EmptyDevice):
         """Return dummy port."""
         return ["Simulation Scope"]
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Set the GUI parameter for the device."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
             # Timing:
             "TimeRange": ["Time range in s"],
@@ -102,13 +113,13 @@ class Device(EmptyDevice):
             "Channel2_Offset": 0.0,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Get the GUI parameters and choose driver parameters accordingly."""
-        self.port = parameter.get("Port", "Simulation Scope")
-
-        self.time_range = float(parameter["TimeRangeValue"])
-        self.sampling_rate_type = parameter["SamplingRateType"]
-        self.sampling_rate = float(parameter["SamplingRate"])
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set the returned variables; configure() converts and checks the values."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", "Simulation Scope")
+        self.sampling_rate_type = parameters.get("SamplingRateType", "Sampling rate in Hz")
+        self.channel1 = bool(parameters.get("Channel1", True))
+        self.channel2 = bool(parameters.get("Channel2", False))
 
         # Return Variables
         self.variables = ["Time"]
@@ -116,40 +127,33 @@ class Device(EmptyDevice):
         self.plottype = [True]  # True to plot data
         self.savetype = [True]  # True to save data
 
-        self.channel1 = parameter["Channel1"]
-        if self.channel1:
-            self.channel1_range = parameter["Channel1_Range"]
-            self.channel1_offset = parameter["Channel1_Offset"]
-
-            self.variables += [parameter["Channel1_Name"]]
-            self.units += ["V"]
-            self.plottype += [True]  # True to plot data
-            self.savetype += [True]  # True to save data
-
-        self.channel2 = parameter["Channel2"]
-        if self.channel2:
-            self.channel2_range = parameter["Channel2_Range"]
-            self.channel2_offset = parameter["Channel2_Offset"]
-
-            self.variables += [parameter["Channel2_Name"]]
-            self.units += ["V"]
-            self.plottype += [True]  # True to plot data
-            self.savetype += [True]  # True to save data
+        for channel, enabled in ((1, self.channel1), (2, self.channel2)):
+            if enabled:
+                self.variables += [parameters.get(f"Channel{channel}_Name", f"Ch{channel}")]
+                self.units += ["V"]
+                self.plottype += [True]  # True to plot data
+                self.savetype += [True]  # True to save data
 
     def configure(self) -> None:
-        """Configure the device and convert GUI parameters to their destination formats.
+        """Convert and check the GUI parameters; it runs at every start of the branch and after a reconfigure."""
+        parameters = self.gui_parameters
+        self.time_range = float(parameters.get("TimeRangeValue", 1e-3))
+        self.sampling_rate = float(parameters.get("SamplingRate", 1e6))
+        if self.time_range <= 0 or self.sampling_rate <= 0:
+            msg = (
+                f"Time range ({self.time_range} s) and sampling rate ({self.sampling_rate} Hz) must be greater "
+                "than 0."
+            )
+            raise ValueError(msg)
 
-        The conversions live here rather than in initialize() so they are redone on
-        every reconfigure() (e.g. a live Control Widget change), where
-        get_GUIparameter() has just re-read these values as raw strings.
-        """
-        if self.channel1:
-            self.channel1_range = float(self.channel1_range)
-            self.channel1_offset = float(self.channel1_offset)
-
-        if self.channel2:
-            self.channel2_range = float(self.channel2_range)
-            self.channel2_offset = float(self.channel2_offset)
+        for channel in (1, 2):
+            if getattr(self, f"channel{channel}"):
+                voltage_range = float(parameters.get(f"Channel{channel}_Range", 5.0))
+                if voltage_range <= 0:
+                    msg = f"Range of channel {channel} is {voltage_range} V, but it must be greater than 0 V."
+                    raise ValueError(msg)
+                setattr(self, f"channel{channel}_range", voltage_range)
+                setattr(self, f"channel{channel}_offset", float(parameters.get(f"Channel{channel}_Offset", 0.0)))
 
         # If the Signal-Simulation driver is used in the sequencer, use its signal
         self.use_simulated_signal = "Simulated signal" in self.device_communication
@@ -172,7 +176,7 @@ class Device(EmptyDevice):
 
     def _time_axis(self) -> np.ndarray:
         """Return the sampling times; the number of points is rounded, so floating point steps add no extra point."""
-        points = int(round(float(self.time_range) * float(self.sampling_rate)))
+        points = round(float(self.time_range) * float(self.sampling_rate))
         return np.arange(points) / float(self.sampling_rate)
 
     @staticmethod
@@ -197,13 +201,13 @@ class Device(EmptyDevice):
         wave = np.sin(time * 2 * np.pi * 1e3) if channel == 1 else np.cos(time * 2 * np.pi * 1e3)
         return self.SIGNAL_AMPLITUDE * wave
 
-    """Communication commands, used e.g. by the SweepMe! Instrument Control.
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    #
+    # Channel 1 shows a 1 kHz sine and channel 2 a 1 kHz cosine, each with an amplitude of 1 V and clipped to the window
+    # offset +/- voltage range of the channel. If a Signal-Simulation_Driver is connected at the same time, channel 1
+    # shows its signal instead. The commands do not need 'initialize' or 'configure'.
 
-    Channel 1 shows a 1 kHz sine and channel 2 a 1 kHz cosine, each with an amplitude of 1 V and clipped to the window
-    offset +/- voltage range of the channel. If a Signal-Simulation_Driver is connected at the same time, channel 1
-    shows its signal instead. The commands do not need 'initialize' or 'configure'.
-    """
-
+    # check_driver: ignore DC012 - a Range is inclusive, but 0 must be refused; also checks the number of points
     @command
     def set_timebase(
         self,
@@ -215,7 +219,7 @@ class Device(EmptyDevice):
             msg = "Time range and sampling rate must be greater than 0."
             raise ValueError(msg)
         points = time_range * sampling_rate
-        if not 2 <= points <= 1e6:
+        if not MIN_POINTS <= points <= MAX_POINTS:
             msg = f"Time range and sampling rate give {points:.0f} points, but 2 to 1,000,000 are allowed."
             raise ValueError(msg)
         self.time_range = time_range
@@ -226,6 +230,7 @@ class Device(EmptyDevice):
         """Return (time range in s, sampling rate in Hz)."""
         return float(self.time_range), float(self.sampling_rate)
 
+    # check_driver: ignore DC012 - a Range is inclusive, but a voltage range of 0 V must be refused
     @command
     def set_channel(
         self,
