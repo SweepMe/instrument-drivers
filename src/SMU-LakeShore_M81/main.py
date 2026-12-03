@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -29,17 +29,108 @@
 # * Module: SMU
 # * Instrument: LakeShore M81
 
+"""SweepMe! SMU driver combining a VS-10 voltage source and a CM-10 current measure module of the LakeShore M81-SSM."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from pysweepme.commands import Label, Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
+Volts = Annotated[float, Unit("V")]
+Amperes = Annotated[float, Unit("A")]
+Nplc = Annotated[float, Label("Averaging time in NPLC"), Range(0.01, 600.0)]
+
+# Source (S) and measure (M) slot pairs of the M81
+CHANNELS: list[str] = [
+    "S1 + M1",
+    "S1 + M2",
+    "S1 + M3",
+    "S2 + M1",
+    "S2 + M2",
+    "S2 + M3",
+    "S3 + M1",
+    "S3 + M2",
+    "S3 + M3",
+]
+
+# Voltage ranges of the VS-10 in V; 0 means autorange
+VOLTAGE_RANGES: dict[str, float] = {
+    "Auto": 0,
+    "10 V": 10.0,
+    "1 V": 1.0,
+    "100 mV": 0.1,
+    "10 mV": 0.01,
+}
+
+# Current ranges of the CM-10 in A; 0 means autorange
+CURRENT_RANGES: dict[str, float] = {
+    "Auto": 0,
+    "100 mA": 100e-3,
+    "10 mA": 10e-3,
+    "1 mA": 1e-3,
+    "100 µA": 100e-6,
+    "10 µA": 10e-6,
+    "1 µA": 1e-6,
+    "100 nA": 100e-9,
+    "10 nA": 10e-9,
+    "1 nA": 1e-9,
+}
+
+# Speed -> averaging time of the CM-10 in NPLC
+SPEEDS: dict[str, float] = {
+    "Fast (0.1 NPLC)": 0.1,
+    "Medium (1.0 NPLC)": 1.0,
+    "Slow (10.0 NPLC)": 10.0,
+    "Very slow (25.0 NPLC)": 25.0,
+}
+
+OVERLOAD = 9.90e37
+"""Reading the M81 answers on an overload; converted to +inf."""
+
+INVALID = 9.91e37
+"""Reading the M81 answers while a value is invalid or settling; converted to NaN."""
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
+
+
+def to_float(parameters: dict[str, Any], key: str, default: float) -> float:
+    """Return a GUI value as float, or raise a ValueError naming the field."""
+    raw = parameters.get(key, default)
+    try:
+        return float(raw)
+    except (ValueError, TypeError) as e:
+        msg = f"{key} must be a number, not '{raw}'."
+        raise ValueError(msg) from e
+
+
 class Device(EmptyDevice):
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    """SweepMe! SMU driver for a VS-10 voltage source paired with a CM-10 current measure module of the LakeShore M81.
+
+    Sources a DC voltage with the VS-10 and measures the DC current with the CM-10. Not for the SMU-10 module.
+    """
+
+    def __init__(self) -> None:
+        """Initialize driver parameters."""
+        super().__init__()
+
+        self.variables = ["Voltage", "Current"]
+        self.units = ["V", "A"]
+        self.plottype = [True, True]
+        self.savetype = [True, True]
 
         self.port_manager = True
         self.port_types = ["COM", "GPIB", "TCPIP", "SOCKET"]
 
         self.port_properties = {
-            "baudrate": 921600,
+            "baudrate": 921600,  # fixed baud rate of the M81 USB serial interface
             "EOL": "\n",
             "timeout": 15,
             "TCPIP_EOLwrite": "\n",
@@ -48,241 +139,247 @@ class Device(EmptyDevice):
             "SOCKET_EOLread": "\n",
         }
 
-        self.source_range_limits = {
-            "Auto": 0,
-            "10 V": 10.0,
-            "1 V": 1.0,
-            "100 mV": 0.1,
-            "10 mV": 0.01,
-        }
-
-        # Current range limits for the CM-10 in A
-        self.current_range_limits = {
-            "Auto": 0,
-            "100 mA": 100e-3,
-            "10 mA": 10e-3,
-            "1 mA": 1e-3,
-            "100 µA": 100e-6,
-            "10 µA": 10e-6,
-            "1 µA": 1e-6,
-            "100 nA": 100e-9,
-            "10 nA": 10e-9,
-            "1 nA": 1e-9,
-        }
-
-        self.speed_nplcs = {
-            "Fast (0.1 NPLC)": 0.1,
-            "Medium (1.0 NPLC)": 1.0,
-            "Slow (10.0 NPLC)": 10.0,
-            "Very slow (25.0 NPLC)": 25.0,
-        }
-
-        # Common parameters
-        # Source slot
-        self.channel: str = ""
-        self.sslot: str = ""
-        self.mslot: str = ""
+        # Parameters set via the GUI
+        self.gui_parameters: dict[str, Any] = {}
+        self.source_slot: str = ""  # source slot "1", "2" or "3" of the VS-10
+        self.measure_slot: str = ""  # measure slot "1", "2" or "3" of the CM-10
         self.port_string: str = ""
-        self.dark: bool = False
 
-        # Source parameters
-        self.range_source: float = 0
-        self.current_protect: float = 0.1  # A
-        self.vlim_high: float = 10.0
-        self.vlim_low: float = -10.0
-
-        # Measure internal parameters (CM-10 style)
+        # Values that configure converts from the GUI parameters
+        self.voltage_range: float = 0  # 0 = autorange
+        self.current_protection: float = 0.1
+        self.voltage_limit_low: float = -10.0
+        self.voltage_limit_high: float = 10.0
+        self.current_range: float = 0  # 0 = autorange
         self.nplc: float = 0.1
-        self.range_current: float = 0
+        self.dark_mode: bool = False
 
-        # Readback storage
-        self.volt_read: float = float('nan')
+        # Results
+        self.voltage: float = float("nan")
+        self.current: float = float("nan")
 
-        # Measurement storage
-        self.current: float = float('nan')
-
-    # ---------------- GUI parameter builders ----------------
-    def update_gui_parameters(self, parameters):
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
-        gui_parameters = {
-            "Channel": ["S1 + M1","S1 + M2","S1 + M3",
-                        "S2 + M1","S2 + M2","S2 + M3",
-                        "S3 + M1","S3 + M2","S3 + M3",],
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002 - fixed fields
+        """Return a dictionary of GUI fields and their defaults."""
+        return {
+            "Channel": CHANNELS,
             "SweepMode": ["Voltage in V"],
-            "Compliance": 0.1,  # Compliance called "Current protection" in VS-10
-            "Speed": list(self.speed_nplcs.keys()),
-            "RangeVoltage": list(self.source_range_limits.keys()),
-            "Range": list(self.current_range_limits.keys()),
-            # Voltage limits
+            "Compliance": 0.1,  # the current protection of the VS-10 in A
+            "Speed": list(SPEEDS),
+            "RangeVoltage": list(VOLTAGE_RANGES),
+            "Range": list(CURRENT_RANGES),
             "High voltage output limit in V": 10.0,
             "Low voltage output limit in V": -10.0,
-            # Dark mode
             "Turn off LEDs": False,
         }
-        return gui_parameters
 
-    def apply_gui_parameters(self, parameter):
-        # Source / measure channel mapping
-        self.channel = parameter.get("Channel", "")
-        # Extract source and measurement slot numbers robustly
-        parts = [p.strip() for p in self.channel.split('+')]
-        if len(parts) == 2 and parts[0].startswith('S') and parts[1].startswith('M'):
-            self.sslot = parts[0][1]
-            self.mslot = parts[1][1]
-        self.port_string = parameter.get("Port", "")
-        self.range_source = self.source_range_limits.get(parameter.get("RangeVoltage", "Auto"))
-        self.range_current = self.current_range_limits.get(parameter.get("Range", "Auto"))
-        try:
-            self.current_protect = float(parameter.get("Compliance", 0.1))
-        except (KeyError, TypeError):
-            self.current_protect = 0.1
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and the slots; configure() converts and checks the values."""
+        self.gui_parameters = parameters
 
-        try:
-            self.vlim_high = float(parameter.get("High voltage output limit in V", 0.0))
-            self.vlim_low = float(parameter.get("Low voltage output limit in V", 0.0))
-        except (KeyError, TypeError):
-            self.vlim_high = 0.0
-            self.vlim_low = 0.0
+        # "S1 + M2" -> source slot "1", measure slot "2"
+        parts = [part.strip() for part in str(parameters.get("Channel", "")).split("+")]
+        if len(parts) == 2 and parts[0].startswith("S") and parts[1].startswith("M"):  # noqa: PLR2004 - S and M
+            self.source_slot = parts[0][1:]
+            self.measure_slot = parts[1][1:]
+        else:
+            self.source_slot = ""
+            self.measure_slot = ""
 
-        try:
-            self.nplc = float(self.speed_nplcs.get(parameter.get("Speed"), 0.0))
-        except KeyError:
-            self.nplc = 0.0
+        self.port_string = parameters.get("Port", "")
+        self.shortname = f"SMU @ S{self.source_slot} + M{self.measure_slot}"
 
-        self.dark = parameter.get("Turn off LEDs", False)
+    # --- semantic standard functions called by SweepMe! during a measurement ---
 
-        # Short name and GUI variables
-        self.shortname = f"SMU @ S{self.sslot} + M{self.mslot}"
-        self.variables = ["Voltage", "Current"]
-        self.units = ["V", "A"]
-        self.plottype = [True, True]
-        self.savetype = [True, True]
-
-    # ---------------- SweepMe semantic functions ----------------
-    def connect(self):
-        pass
-
-    def disconnect(self):
-        pass
-
-    def initialize(self):
-        # Check that both modules are present
+    def initialize(self) -> None:
+        """Check the channel selection and the connected modules, then load the module defaults."""
+        if not self.source_slot or not self.measure_slot:
+            msg = f"Please select a channel such as 'S1 + M1', not '{self.gui_parameters.get('Channel', '')}'."
+            raise ValueError(msg)
         self.check_device()
-        # Reset both source and measure modules
-        self.port.write(f"SOURce{self.sslot}:PRESet")
-        self.port.write(f"SENSe{self.mslot}:PRESet")
+        self.preset_source()
+        self.preset_measure()
 
-    def deinitialize(self):
-        pass
+    def configure(self) -> None:
+        """Convert and check the GUI values, then write them to the instrument."""
+        parameters = self.gui_parameters
+        self.voltage_range = lookup(VOLTAGE_RANGES, "RangeVoltage", parameters.get("RangeVoltage", "Auto"))
+        self.current_range = lookup(CURRENT_RANGES, "Range", parameters.get("Range", "Auto"))
+        self.nplc = lookup(SPEEDS, "Speed", parameters.get("Speed", "Fast (0.1 NPLC)"))
+        self.current_protection = to_float(parameters, "Compliance", 0.1)
+        # set_amplitude checks against these limits, also the safe starting value written below
+        self.voltage_limit_high = to_float(parameters, "High voltage output limit in V", 10.0)
+        self.voltage_limit_low = to_float(parameters, "Low voltage output limit in V", -10.0)
+        self.dark_mode = bool(parameters.get("Turn off LEDs", False))
 
-    def configure(self):
-        # Configure source first: ranges & waveform
-        self.set_ranging_source(self.range_source)
-        # amplitude/offset
-        self.set_amplitude(0)  # Safe starting value
-        self.set_dark_mode()
-        self.set_voltage_limits(self.vlim_low, self.vlim_high)
-        # Source protection
-        self.set_current_protection(self.current_protect)
-        # Configure measure module
-        self.set_range_measure(self.range_current)
+        # source module
+        self.set_ranging_source(self.voltage_range)
+        self.set_amplitude(0)  # safe starting value
+        self.set_dark_mode(self.dark_mode)
+        self.set_voltage_limits(self.voltage_limit_low, self.voltage_limit_high)
+        self.set_current_protection(self.current_protection)
+        # measure module
+        self.set_range_measure(self.current_range)
         self.set_nplc(self.nplc)
 
-    def poweron(self):
-        # Start / enable source output
+    def poweron(self) -> None:
+        """Switch the source output on."""
         self.set_output(True)
 
-    def apply(self):
-        """Only called if the sweep value changes: Sets a new value to the device."""
-        self.set_amplitude(float(self.value))
-
-    def read_result(self):
-        # trigger read of measure module (READ for DC)
-        self.port.write(f"READ:SENS{self.mslot}:DC?")
-        try:
-            res = self.port.read()
-            self.current = float(res)
-        except KeyError:
-            self.current = float('nan')
-
-        # read applied voltage
-        self.port.write(f"SOURce{self.sslot}:VOLTage:LEVel:AMPLitude:PEAK?")
-        try:
-            self.volt_read = float(self.port.read())
-        except (KeyError, TypeError):
-            self.volt_read = float('nan')
-
-    def call(self):
-        # Return values in order defined by self.variables
-        # DC or default single current reading + applied voltage
-        return [self.volt_read, self.current]
-
-    def poweroff(self):
-        # turn off source
+    def poweroff(self) -> None:
+        """Switch the source output off."""
         self.set_output(False)
 
-    # ---------------- Source (VS-10) wrapper functions ----------------
-    def set_amplitude(self, amplitude: float):
-        """Set source amplitude (peak)."""
-        # check voltage limits
-        if not (self.vlim_low <= amplitude <= self.vlim_high):
-            msg = "Voltage must be within the limits you set."
-            raise ValueError(msg)
-        self.port.write(f"SOURce{self.sslot}:VOLTage:LEVel:AMPLitude:PEAK {amplitude}")
+    def apply(self) -> None:
+        """Set the new sweep value."""
+        self.set_amplitude(float(self.value))
 
-    def set_ranging_source(self, range_set: float):
-        """Set range mode and manual limits for the source."""
-        if range_set == 0:  # 0 means Auto-range
-            self.port.write(f"SOURce{self.sslot}:VOLTage:RANGe:AUTO 1")
+    def read_result(self) -> None:
+        """Measure the current and read back the applied voltage."""
+        self.current = self.get_current()
+        self.voltage = self.get_voltage_setpoint()
+
+    def call(self) -> list[float]:
+        """Return voltage in V and current in A."""
+        return [self.voltage, self.current]
+
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    #
+    # The commands act on the source slot (VS-10) and the measure slot (CM-10) selected in the GUI field 'Channel'.
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the M81 (*IDN?)."""
+        return self.port.query("*IDN?")
+
+    @command(returns=("source_module_model",), reads="state")
+    def get_source_module_model(self) -> str:
+        """Return the model of the module connected to the selected source slot."""
+        return self.port.query(f"SOURce{self.source_slot}:MODel?")
+
+    @command(returns=("measure_module_model",), reads="state")
+    def get_measure_module_model(self) -> str:
+        """Return the model of the module connected to the selected measure slot."""
+        return self.port.query(f"SENSe{self.measure_slot}:MODel?")
+
+    @command
+    def preset_source(self) -> None:
+        """Reset all settings of the source module to their power-on defaults."""
+        self.port.write(f"SOURce{self.source_slot}:PRESet")
+
+    @command
+    def preset_measure(self) -> None:
+        """Reset all settings of the measure module to their power-on defaults."""
+        self.port.write(f"SENSe{self.measure_slot}:PRESet")
+
+    @command
+    def set_ranging_source(self, voltage_range: Annotated[Volts, Range(0.0, 10.0)]) -> None:
+        """Set the source voltage range in V (10, 1, 0.1 or 0.01), or switch on autorange with 0."""
+        if voltage_range == 0:
+            self.port.write(f"SOURce{self.source_slot}:VOLTage:RANGe:AUTO 1")
         else:
-            self.port.write(f"SOURce{self.sslot}:VOLTage:RANGe:AUTO 0")
-            self.port.write(f"SOURce{self.sslot}:VOLTage:RANGe:DC {range_set}")
+            self.port.write(f"SOURce{self.source_slot}:VOLTage:RANGe:AUTO 0")
+            self.port.write(f"SOURce{self.source_slot}:VOLTage:RANGe:DC {voltage_range}")
 
-    def set_dark_mode(self):
-        self.port.write(f"SOURce{self.sslot}:DMODe {'1' if self.dark else '0'}")
-
-    def set_current_protection(self, level: float):
-        """Set DC current protection level (SOURce#:CURRent:PROTection)."""
-        if level <= 0:
-            msg = "Current protection level must be positive (in A)."
-            raise ValueError(msg)
-        self.current_protect = level
-        self.port.write(f"SOURce{self.sslot}:CURRent:PROTection {level}")
-
-    def set_voltage_limits(self, low: float, high: float):
-        """Set software high/low voltage output limits."""
-        if not (-10.0 <= low < high <= 10.0):
+    @command
+    def set_amplitude(self, voltage: Annotated[Volts, Range(-10.0, 10.0)]) -> None:
+        """Set the source voltage (peak amplitude) in V; refused outside the voltage output limits."""
+        if not self.voltage_limit_low <= voltage <= self.voltage_limit_high:
             msg = (
-                "Voltage limits must not exceed +-10 V "
-                "and the low limit needs be smaller than the high one."
+                f"The voltage {voltage} V is outside the voltage output limits "
+                f"{self.voltage_limit_low} V to {self.voltage_limit_high} V."
             )
             raise ValueError(msg)
-        self.port.write(f"SOURce{self.sslot}:VOLTage:LIMit:LOW {self.vlim_low}")
-        self.port.write(f"SOURce{self.sslot}:VOLTage:LIMit:HIGH {self.vlim_high}")
+        self.port.write(f"SOURce{self.source_slot}:VOLTage:LEVel:AMPLitude:PEAK {voltage}")
 
-    def set_output(self, enabled: bool):
-        """Enable or disable the source output (SOURce#:STATe)."""
-        self.port.write(f"SOURce{self.sslot}:STATe {'1' if enabled else '0'}")
+    @command
+    def set_dark_mode(self, dark_mode: bool) -> None:
+        """Switch the LEDs of the source module off (True) or on (False)."""
+        self.port.write(f"SOURce{self.source_slot}:DMODe {'1' if dark_mode else '0'}")
 
-    # ---------------- Measure (CM-10) wrapper functions ----------------
-    def set_range_measure(self, range_set):
-        # measure_limit is in A
-        if range_set == 0:
-            self.port.write(f"SENSe{self.mslot}:CURRent:RANGe:AUTO 1")
+    # check_driver: ignore DC012 - checks the order of the two limits, which no annotation states
+    @command
+    def set_voltage_limits(
+        self,
+        voltage_limit_low: Annotated[Volts, Range(-10.0, 10.0)],
+        voltage_limit_high: Annotated[Volts, Range(-10.0, 10.0)],
+    ) -> None:
+        """Set the low and the high software voltage output limit in V; the low one must be below the high one."""
+        if voltage_limit_low >= voltage_limit_high:
+            msg = (
+                f"The low voltage output limit ({voltage_limit_low} V) must be smaller than "
+                f"the high one ({voltage_limit_high} V)."
+            )
+            raise ValueError(msg)
+        self.port.write(f"SOURce{self.source_slot}:VOLTage:LIMit:LOW {voltage_limit_low}")
+        self.port.write(f"SOURce{self.source_slot}:VOLTage:LIMit:HIGH {voltage_limit_high}")
+        self.voltage_limit_low = voltage_limit_low
+        self.voltage_limit_high = voltage_limit_high
+
+    @command
+    def set_current_protection(self, current_protection: Amperes) -> None:
+        """Set the current protection (compliance) of the source module in A; it must be greater than 0."""
+        if current_protection <= 0:
+            msg = f"The current protection must be greater than 0 A, not {current_protection} A."
+            raise ValueError(msg)
+        self.port.write(f"SOURce{self.source_slot}:CURRent:PROTection {current_protection}")
+
+    @command
+    def set_output(self, output: bool) -> None:
+        """Switch the output of the source module on (True) or off (False)."""
+        self.port.write(f"SOURce{self.source_slot}:STATe {'1' if output else '0'}")
+
+    @command
+    def set_range_measure(self, current_range: Annotated[Amperes, Range(0.0, 0.1)]) -> None:
+        """Set the current range of the measure module in A (0.1 down to 1e-9 in decades), or autorange with 0."""
+        if current_range == 0:
+            self.port.write(f"SENSe{self.measure_slot}:CURRent:RANGe:AUTO 1")
         else:
-            self.port.write(f"SENSe{self.mslot}:CURRent:RANGe:AUTO 0")
-            self.port.write(f"SENSe{self.mslot}:CURRent:RANGe {range_set}")
+            self.port.write(f"SENSe{self.measure_slot}:CURRent:RANGe:AUTO 0")
+            self.port.write(f"SENSe{self.measure_slot}:CURRent:RANGe {current_range}")
 
-    def set_nplc(self, nplc):
-        self.port.write(f"SENSe{self.mslot}:NPLCycles {nplc}")
+    @command
+    def set_nplc(self, nplc: Nplc) -> None:
+        """Set the averaging time of the measure module in number of power line cycles (0.01 to 600)."""
+        self.port.write(f"SENSe{self.measure_slot}:NPLCycles {nplc}")
 
-    def check_device(self):
-        # Verify both modules are present and of the expected type
-        model_s = self.port.query(f"SOURce{self.sslot}:MODel?")
-        model_m = self.port.query(f"SENSe{self.mslot}:MODel?")
-        if "VS-10" not in model_s:
-            msg = f"Source module on channel S{self.sslot} is not a VS-10. Found: '{model_s}'"
+    @command(returns=("current",))
+    def get_current(self) -> Amperes:
+        """Measure the DC current in A; returns after settling and the averaging time. +inf on overload."""
+        return self.convert_measurement(self.port.query(f"READ:SENS{self.measure_slot}:DC?"))
+
+    @command(returns=("voltage",), reads="setpoint")
+    def get_voltage_setpoint(self) -> Volts:
+        """Read back the source voltage (peak amplitude) in V."""
+        return self.convert_measurement(self.port.query(f"SOURce{self.source_slot}:VOLTage:LEVel:AMPLitude:PEAK?"))
+
+    # --- helpers ---
+
+    # check_driver: ignore DC004 - a check of initialize(), not a command
+    def check_device(self) -> None:
+        """Verify that a VS-10 is connected to the source slot and a CM-10 to the measure slot."""
+        source_model = self.get_source_module_model()
+        measure_model = self.get_measure_module_model()
+        if "VS-10" not in source_model:
+            msg = f"Source module on channel S{self.source_slot} is not a VS-10. Found: '{source_model}'"
             raise ValueError(msg)
-        if "CM-10" not in model_m:
-            msg = f"Measure module on channel M{self.mslot} is not a CM-10. Found: '{model_m}'"
+        if "CM-10" not in measure_model:
+            msg = f"Measure module on channel M{self.measure_slot} is not a CM-10. Found: '{measure_model}'"
             raise ValueError(msg)
+
+    @staticmethod
+    def convert_measurement(value_string: str) -> float:
+        """Convert an M81 reading to float, mapping the SCPI sentinel values.
+
+        The M81 uses two special values:
+        * 9.90e37 -> measurement overload -> converted to +inf
+        * 9.91e37 -> value invalid/settling -> converted to NaN
+        """
+        try:
+            value = float(value_string)
+        except (ValueError, TypeError):
+            return float("nan")
+        if value == OVERLOAD:
+            return float("inf")
+        if value == INVALID:
+            return float("nan")
+        return value
