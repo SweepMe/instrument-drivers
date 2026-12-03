@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -29,24 +29,36 @@
 # * Module: SMU
 # * Instrument: HP/Agilent/Keysight E3632A
 
-import time  # needed for waiting until PSU has set the requested voltage
+from __future__ import annotations
 
-# from pysweepme.ErrorMessage import error
+import time  # needed for waiting until PSU has set the requested voltage
+from typing import Annotated, Any, Literal
+
+from pysweepme.commands import Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Volts = Annotated[float, Unit("V")]
+Amperes = Annotated[float, Unit("A")]
+# the output range: P15V (15 V / 7 A) or P30V (30 V / 4 A)
+VoltageRange = Literal["P15V", "P30V"]
+
+# above this voltage, only the 30 V range is possible, which allows at most 4.12 A
+MAX_VOLTAGE_15V_RANGE = 15.45
+MAX_CURRENT_30V_RANGE = 4.12
+
+# GUI label of the range: command and largest current limit in A
+VOLTAGE_RANGES = {
+    "15 V / 7 A": ("P15V", 7.21),
+    "30 V / 4 A": ("P30V", MAX_CURRENT_30V_RANGE),
+}
 
 
 class Device(EmptyDevice):
-    """description =
-    <p><strong>Notes:</strong></p>
-    <ul>
-    <li>COM Port untested as of 20240619</li>
-    <li>Calibration commands not implemented</li>
-    <li>-</li>
-    </ul>
-    """
+    """Driver for the HP/Agilent/Keysight E3632A single output DC power supply."""
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the port and the default parameters."""
+        super().__init__()
 
         self.shortname = "E3632A"
 
@@ -62,127 +74,172 @@ class Device(EmptyDevice):
             "timeout": 1,
         }
 
-    def set_GUIparameter(self):
-        gui_parameter = {
+        self.gui_parameters: dict[str, Any] = {}
+        self.port_string: str = ""
+        self.source: str = "Voltage in V"
+        self.route_out: str = "Front"
+        self.currentlimit: float = 1.0
+        self.voltage_range: str = "15 V / 7 A"
+        self.average: int = 1
+        self.v: float = float("nan")
+        self.i: float = float("nan")
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
             "SweepMode": ["Voltage in V"],
-            # NOT NEEDED with E3632A as it is a single channel instrument
-            # but will be used for other E36xxA instruments later.
-            # "Channel": [1],
+            # no "Channel" as the E3632A is a single channel instrument; other E36xxA instruments will need it
             "RouteOut": ["Front"],
             "Compliance": 1,
-            "RangeVoltage": ["15 V / 7 A", "30 V / 4 A"],
+            "RangeVoltage": list(VOLTAGE_RANGES),
             "Average": 1,
         }
 
-        return gui_parameter
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts and checks them."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", "")
+        self.source = parameters.get("SweepMode", "Voltage in V")
+        self.route_out = parameters.get("RouteOut", "Front")
+        self.voltage_range = parameters.get("RangeVoltage", "15 V / 7 A")
 
-    def get_GUIparameter(self, parameter={}):
-        self.port_string = parameter["Port"]
-        self.source = parameter["SweepMode"]
-        self.route_out = parameter["RouteOut"]
-        self.currentlimit = parameter["Compliance"]
+    def initialize(self) -> None:
+        """Check that the instrument answers, reset it and switch the display off."""
+        self.get_identification()
+        self.reset()
+        self.set_display(False)
 
-        # NOT NEEDED with E3632A as it is a single channel instrument
-        # but will be used for other E36xxA instruments later.
-        # self.channel = int(parameter["Channel"])
+    def deinitialize(self) -> None:
+        """Switch the display on again."""
+        self.set_display(True)
 
-        self.voltage_range = parameter["RangeVoltage"]
-        self.average = int(parameter["Average"])
-
+    def configure(self) -> None:
+        """Check the parameters, set protection levels, current limit and range, and set the voltage to minimum."""
+        self.currentlimit = float(self.gui_parameters.get("Compliance", 1))
+        self.average = int(self.gui_parameters.get("Average", 1))
         if self.average < 1:
             msg = "Average smaller 1 not possible. Disable average by setting it to 1."
-            raise Exception(msg)
-
-    def initialize(self):
-        self.port.write("*IDN?")
-        identifier = self.port.read()
-        # print("Identifier:", identifier)  # can be used to check the instrument
-
-        self.port.write("*RST")
-
-        self.display_off()
-
-    def configure(self):
-        # self.port.write("VOLT:PROT:STAT OFF")  # output voltage protection disabled
-        # self.port.write("CURR:PROT:STAT OFF")  # output current protection disabled
+            raise ValueError(msg)
+        if self.voltage_range not in VOLTAGE_RANGES:
+            msg = f"The voltage range '{self.voltage_range}' is not valid. Use one of {list(VOLTAGE_RANGES)}."
+            raise ValueError(msg)
+        range_command, max_current = VOLTAGE_RANGES[self.voltage_range]
+        if self.currentlimit > max_current:
+            msg = f"Lower compliance limit to max {max_current}A"
+            raise ValueError(msg)
 
         # hardcoded overvoltage protection limit, causes switch-off of channel; set to PSU protection default value
-        self.port.write("VOLT:PROT:LEV 32")
-
+        self.set_voltage_protection(32)
         # hardcoded overcurrent protection limit, causes switch-off of channel; set to PSU protection default value
-        self.port.write("CURR:PROT:LEV 7.5")
+        self.set_current_protection(7.5)
 
-        if self.voltage_range.startswith("30 V"):
-            if float(self.currentlimit) > 4.12:
-                msg = "Lower compliance limit to max 4.12A"
-                raise Exception(msg)
-            self.port.write("CURR:LEV:IMM %1.4f" % float(self.currentlimit))
-            self.port.write("SOUR:VOLT:RANG P30V")
-        elif self.voltage_range.startswith("15 V"):
-            if float(self.currentlimit) > 7.21:
-                msg = "Lower compliance limit to max 7.21A"
-                raise Exception(msg)
-            self.port.write("CURR:LEV:IMM %1.4f" % float(self.currentlimit))
-            self.port.write("SOUR:VOLT:RANG P15V")
-        else:
-            msg = "The input voltage range is not valid."
-            raise Exception(msg)
+        self.set_current_limit(self.currentlimit)
+        self.set_voltage_range(range_command)
+        self.set_voltage_to_minimum()
 
-        self.port.write("SOUR:VOLT MIN")
+    def unconfigure(self) -> None:
+        """Set the voltage to minimum."""
+        self.set_voltage_to_minimum()
 
-    def unconfigure(self):
-        self.port.write("SOUR:VOLT MIN")
+    def poweron(self) -> None:
+        """Switch the output on."""
+        self.set_output(True)
 
-        # if self.port_string.startswith("COM"):
-        #     self.port.write("SYST:LOC")  # On the E3632A, ONLY ALLOWED WITH RS232
+    def poweroff(self) -> None:
+        """Switch the output off."""
+        self.set_output(False)
 
-    def deinitialize(self):
-        self.display_on()
-
-    def poweron(self):
-        self.port.write("OUTP:STAT ON")
-        # the switch of the output terminal takes some time; without the delay, the timing is borderline and
-        # can lead to an Error-113 as the instrument is not ready just yet to receive a new command
-        time.sleep(0.1)
-
-    def poweroff(self):
-        self.port.write("OUTP:STAT OFF")
-
-    def apply(self):
+    def apply(self) -> None:
+        """Set the voltage; above 15.45 V the current limit must be 4.12 A or lower."""
         self.value = float(self.value)
-        if self.value > 15.45 and float(self.currentlimit) > 4.12:
+        if self.value > MAX_VOLTAGE_15V_RANGE and self.currentlimit > MAX_CURRENT_30V_RANGE:
             msg = (
                 "The next requested step would exceed 15.45 V with current limit higher than 4.12 A.\n\n"
                 "Please either stop at 15.45 V max or lower current compliance limit to 4.12 A max."
             )
-            raise Exception(msg)
-        else:
-            self.port.write("VOLT:LEV:IMM %1.4f" % self.value)
-            # the adjustment of the output takes some time; without the delay, the timing is borderline and
+            raise ValueError(msg)
+        self.set_voltage(self.value)
+
+    def measure(self) -> None:
+        """Measure voltage and current and average them."""
+        voltage = 0.0
+        current = 0.0
+        for _ in range(self.average):
+            voltage += self.measure_voltage()
+            current += self.measure_current()
+
+        self.v = voltage / self.average
+        self.i = current / self.average
+
+    def call(self) -> list[float]:
+        """Return the averaged voltage and current."""
+        return [self.v, self.i]
+
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
+
+    @command(kind="run")
+    def reset(self) -> None:
+        """Reset the instrument to its default settings."""
+        self.port.write("*RST")
+
+    @command
+    def set_display(self, display: bool) -> None:
+        """Switch the display on or off."""
+        self.port.write(f"DISP:STAT {'ON' if display else 'OFF'}")
+
+    @command
+    def set_voltage_protection(self, voltage_protection: Volts) -> None:
+        """Set the overvoltage protection level, which switches the output off."""
+        self.port.write(f"VOLT:PROT:LEV {voltage_protection:g}")
+
+    @command
+    def set_current_protection(self, current_protection: Amperes) -> None:
+        """Set the overcurrent protection level, which switches the output off."""
+        self.port.write(f"CURR:PROT:LEV {current_protection:g}")
+
+    @command
+    def set_current_limit(self, current_limit: Amperes) -> None:
+        """Set the current limit."""
+        self.port.write(f"CURR:LEV:IMM {current_limit:1.4f}")
+
+    @command
+    def set_voltage_range(self, voltage_range: VoltageRange) -> None:
+        """Set the output range: P15V (15 V / 7 A) or P30V (30 V / 4 A)."""
+        self.port.write(f"SOUR:VOLT:RANG {voltage_range}")
+
+    @command(kind="run")
+    def set_voltage_to_minimum(self) -> None:
+        """Set the output voltage to its minimum."""
+        self.port.write("SOUR:VOLT MIN")
+
+    @command
+    def set_output(self, output: bool) -> None:
+        """Switch the output on or off."""
+        self.port.write(f"OUTP:STAT {'ON' if output else 'OFF'}")
+        if output:
+            # the switch of the output terminal takes some time; without the delay, the timing is borderline and
             # can lead to an Error-113 as the instrument is not ready just yet to receive a new command
             time.sleep(0.1)
 
-    def measure(self):
-        self.v = 0
-        self.i = 0
-        for n in range(self.average):
-            self.port.write("MEAS:VOLT?")
-            self.v = self.v + float(self.port.read())
-            self.port.write("MEAS:CURR?")
-            self.i = self.i + float(self.port.read())
+    @command
+    def set_voltage(self, voltage: Volts) -> None:
+        """Set the output voltage."""
+        self.port.write(f"VOLT:LEV:IMM {voltage:1.4f}")
+        # the adjustment of the output takes some time; without the delay, the timing is borderline and
+        # can lead to an Error-113 as the instrument is not ready just yet to receive a new command
+        time.sleep(0.1)
 
-        self.v = self.v / self.average
-        self.i = self.i / self.average
+    @command(returns=("voltage",), reads="state")
+    def measure_voltage(self) -> float:
+        """Measure the output voltage."""
+        return float(self.port.query("MEAS:VOLT?"))
 
-    def call(self):
-        return [self.v, self.i]
-
-    def display_off(self):
-        self.port.write("DISP:STAT OFF")
-        # wait for display shutdown procedure to complete
-        # time.sleep(0.5)
-
-    def display_on(self):
-        self.port.write("DISP:STAT ON")
-        # wait for display switch-on procedure to complete
-        # time.sleep(0.5)
+    @command(returns=("current",), reads="state")
+    def measure_current(self) -> float:
+        """Measure the output current."""
+        return float(self.port.query("MEAS:CURR?"))
