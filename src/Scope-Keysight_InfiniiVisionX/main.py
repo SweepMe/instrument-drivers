@@ -29,17 +29,137 @@
 # * Module: Scope
 # * Instrument: Keysight InfiniiVision X-Series (1000 X, 2000 X, 3000 X, 3000T X, 4000 X, 6000 X)
 
+"""SweepMe! Scope driver for the analog channels of Keysight InfiniiVision X-Series oscilloscopes."""
+
 from __future__ import annotations
 
 import re
 import time
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
 import numpy as np
+from pysweepme.commands import Elements, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
+
+Seconds = Annotated[float, Unit("s")]
+SecondsPerDivision = Annotated[float, Unit("s/div")]
+Volts = Annotated[float, Unit("V")]
+VoltsPerDivision = Annotated[float, Unit("V/div")]
+Channel = Annotated[int, Selector(), Range(1, 4)]
+WaveformCounts = Annotated[np.ndarray, Elements(int)]
+AcquisitionType = Literal["NORMal", "AVERage", "HRESolution", "PEAK"]
+TriggerSlope = Literal["POSitive", "NEGative", "EITHer", "ALTernate"]
+TriggerCoupling = Literal["DC", "AC", "LFReject"]
+ChannelCoupling = Literal["DC", "AC"]
+ChannelImpedance = Literal["ONEMeg", "FIFTy"]
+WaveformFormat = Literal["WORD", "BYTE", "ASCii"]
+WaveformByteOrder = Literal["LSBFirst", "MSBFirst"]
+WaveformPointsMode = Literal["NORMal", "MAXimum", "RAW"]
+
+AS_IS = "As is"
+"""Option of every dropdown and value field: the driver sends no command for this setting."""
+
+SWEEP_MODES: list[str] = ["None", "Time range in s", "Time scale in s/div", "Time offset in s", "Trigger level in V"]
+
+# Front panel names to SCPI arguments
+TRIGGER_SOURCES: dict[str, str] = {
+    "Channel 1": "CHANnel1",
+    "Channel 2": "CHANnel2",
+    "Channel 3": "CHANnel3",
+    "Channel 4": "CHANnel4",
+    "External": "EXTernal",
+    "Line": "LINE",
+}
+
+SOFTWARE_TRIGGER = "Software"
+"""Trigger source that triggers without waiting for an edge, e.g. to read a free running signal."""
+
+TRIGGER_SLOPES: dict[str, str] = {
+    "Rising": "POSitive",
+    "Falling": "NEGative",
+    "Either": "EITHer",
+    "Alternating": "ALTernate",
+}
+
+TRIGGER_COUPLINGS: dict[str, str] = {
+    "DC": "DC",
+    "AC": "AC",
+    "LF reject": "LFReject",
+}
+
+TIME_RANGE_TYPES: list[str] = [AS_IS, "Time range in s", "Time scale in s/div"]
+
+ACQUISITION_TYPES: dict[str, str] = {
+    "Normal": "NORMal",
+    "Average": "AVERage",
+    "High resolution": "HRESolution",
+    "Peak detect": "PEAK",
+}
+
+SAMPLING_RATE_TYPES: list[str] = ["Maximum points", "Number of points"]
+
+VOLTAGE_RANGE_TYPES: list[str] = ["Voltage range in V", "Voltage scale in V/div"]
+
+CHANNEL_COUPLINGS: dict[str, str] = {
+    "DC": "DC",
+    "AC": "AC",
+}
+
+CHANNEL_IMPEDANCES: dict[str, str] = {
+    "1 MOhm": "ONEMeg",
+    "50 Ohm": "FIFTy",
+}
+
+CHANNEL_PROBES: dict[str, int] = {
+    "1:1": 1,
+    "10:1": 10,
+    "100:1": 100,
+}
+
+# Vertical settings offered in the GUI, as V/div. The ranges are 8 divisions.
+CHANNEL_SCALES: list[str] = ["0.001", "0.002", "0.005", "0.01", "0.02", "0.05", "0.1", "0.2", "0.5", "1", "2", "5"]
+CHANNEL_FULL_RANGES: list[str] = ["0.008", "0.016", "0.04", "0.08", "0.16", "0.4", "0.8", "1.6", "4", "8", "16", "40"]
+
+# The scope rounds the number of points down to the next value it can deliver.
+POINTS_OPTIONS: list[str] = [
+    "1000",
+    "2000",
+    "5000",
+    "10000",
+    "20000",
+    "50000",
+    "100000",
+    "200000",
+    "500000",
+    "1000000",
+    "2000000",
+    "4000000",
+]
+
+AVERAGE_OPTIONS: list[str] = [str(2**n) for n in range(1, 17)]  # 2 ... 65536
+MIN_AVERAGE = 2
+MAX_AVERAGE = 65536
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
+
+
+def lookup_or_as_is(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type
+    """Return the instrument value of a GUI option, None for 'As is', or raise a ValueError naming the options."""
+    return lookup({AS_IS: None, **options}, key, label)
+
+
+def check_option(options: list[str], key: str, label: str) -> None:
+    """Raise a ValueError naming the allowed options if the GUI option is not one of them."""
+    lookup(dict.fromkeys(options), key, label)
 
 
 class Device(EmptyDevice):
@@ -53,7 +173,7 @@ class Device(EmptyDevice):
 
     def __init__(self) -> None:
         """Initialize the driver class and the default parameters."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.shortname = "InfiniiVision X"
 
@@ -77,68 +197,6 @@ class Device(EmptyDevice):
         self.number_of_channels: int = self.MAX_CHANNELS
         self.has_50_ohm_input: bool = True
 
-        # Front panel names to SCPI arguments
-        self.trigger_sources = {
-            "Channel 1": "CHANnel1",
-            "Channel 2": "CHANnel2",
-            "Channel 3": "CHANnel3",
-            "Channel 4": "CHANnel4",
-            "External": "EXTernal",
-            "Line": "LINE",
-        }
-        self.trigger_slopes = {
-            "Rising": "POSitive",
-            "Falling": "NEGative",
-            "Either": "EITHer",
-            "Alternating": "ALTernate",
-        }
-        self.trigger_couplings = {
-            "DC": "DC",
-            "AC": "AC",
-            "LF reject": "LFReject",
-        }
-        self.acquisition_types = {
-            "Normal": "NORMal",
-            "Average": "AVERage",
-            "High resolution": "HRESolution",
-            "Peak detect": "PEAK",
-        }
-        self.channel_couplings = {
-            "DC": "DC",
-            "AC": "AC",
-        }
-        self.channel_impedances = {
-            "1 MOhm": "ONEMeg",
-            "50 Ohm": "FIFTy",
-        }
-        self.channel_probes = {
-            "1:1": 1,
-            "10:1": 10,
-            "100:1": 100,
-        }
-
-        # Vertical settings offered in the GUI, as V/div. The ranges are 8 divisions.
-        self.channel_scales = ["0.001", "0.002", "0.005", "0.01", "0.02", "0.05", "0.1", "0.2", "0.5", "1", "2", "5"]
-        self.channel_full_ranges = ["0.008", "0.016", "0.04", "0.08", "0.16", "0.4", "0.8", "1.6", "4", "8", "16", "40"]
-
-        # The scope rounds the number of points down to the next value it can deliver.
-        self.points_options = [
-            "1000",
-            "2000",
-            "5000",
-            "10000",
-            "20000",
-            "50000",
-            "100000",
-            "200000",
-            "500000",
-            "1000000",
-            "2000000",
-            "4000000",
-        ]
-
-        self.average_options = [str(2**n) for n in range(1, 17)]  # 2 ... 65536
-
         # Seconds between two status queries while waiting for an acquisition
         self.poll_interval = 0.02
 
@@ -147,33 +205,34 @@ class Device(EmptyDevice):
 
         self.sweepmode: str = "None"
 
-        # Trigger
-        self.trigger_source: str = "As is"
-        self.trigger_slope: str = "As is"
-        self.trigger_coupling: str = "As is"
+        # Trigger: the selected label and its SCPI argument (None for 'As is')
+        self.trigger_source: str = AS_IS
+        self.trigger_source_argument: str | None = None
+        self.trigger_slope: str | None = None
+        self.trigger_coupling: str | None = None
         self.trigger_level: float | None = None
         self.trigger_timeout: float = 10.0
 
         # Timebase
-        self.time_range_type: str = "As is"
+        self.time_range_type: str = AS_IS
         self.time_range_value: float = 1e-3
         self.time_offset_value: float = 0.0
 
         # Acquisition
-        self.acquisition: str = "As is"
+        self.acquisition_type: str | None = None
         self.average: int = 2
         self.sampling_rate_type: str = "Maximum points"
         self.number_of_points: int | None = None
 
-        # Channels
+        # Channels, the converted values are None for 'As is'
         self.voltage_range_type: str = "Voltage range in V"
         self.channels: list[int] = []
         self.channel_names: dict[int, str] = {}
         self.channel_ranges: dict[int, float | None] = {}
         self.channel_offsets: dict[int, float | None] = {}
-        self.channel_coupling_selection: dict[int, str] = {}
-        self.channel_impedance_selection: dict[int, str] = {}
-        self.channel_probe_selection: dict[int, str] = {}
+        self.channel_couplings: dict[int, str | None] = {}
+        self.channel_impedances: dict[int, str | None] = {}
+        self.channel_probes: dict[int, int | None] = {}
 
         # Results
         self.time_values: NDArray[np.float64] = np.array([])
@@ -181,67 +240,63 @@ class Device(EmptyDevice):
 
     def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
         """Return the GUI fields, depending on the selected trigger, timebase, acquisition and channels."""
-        trigger_source = parameters.get("TriggerSource", "As is")
-        time_range_type = parameters.get("TimeRange", "As is")
-        acquisition = parameters.get("Acquisition", "As is")
+        trigger_source = parameters.get("TriggerSource", AS_IS)
+        time_range_type = parameters.get("TimeRange", AS_IS)
+        acquisition = parameters.get("Acquisition", AS_IS)
         sampling_rate_type = parameters.get("SamplingRateType", "Maximum points")
         voltage_range_type = parameters.get("VoltageRange", "Voltage range in V")
 
         new_parameters: dict[str, Any] = {
-            "SweepMode": ["None", "Time range in s", "Time scale in s/div", "Time offset in s", "Trigger level in V"],
-            # "Software" triggers without waiting for an edge, e.g. to read a free running signal
-            "TriggerSource": ["As is", *self.trigger_sources.keys(), "Software"],
+            "SweepMode": list(SWEEP_MODES),
+            "TriggerSource": [AS_IS, *TRIGGER_SOURCES, SOFTWARE_TRIGGER],
         }
 
-        if trigger_source != "Software":
-            new_parameters["TriggerSlope"] = ["As is", *self.trigger_slopes.keys()]
+        if trigger_source != SOFTWARE_TRIGGER:
+            new_parameters["TriggerSlope"] = [AS_IS, *TRIGGER_SLOPES]
 
         # The power line trigger has neither a level nor a coupling
-        if trigger_source not in ("Software", "Line"):
-            new_parameters["TriggerCoupling"] = ["As is", *self.trigger_couplings.keys()]
-            new_parameters["TriggerLevel"] = "As is"
+        if trigger_source not in (SOFTWARE_TRIGGER, "Line"):
+            new_parameters["TriggerCoupling"] = [AS_IS, *TRIGGER_COUPLINGS]
+            new_parameters["TriggerLevel"] = AS_IS
 
         new_parameters["TriggerTimeout"] = 10.0
 
-        new_parameters["TimeRange"] = ["As is", "Time range in s", "Time scale in s/div"]
-        if time_range_type != "As is":
+        new_parameters["TimeRange"] = list(TIME_RANGE_TYPES)
+        if time_range_type != AS_IS:
             new_parameters["TimeRangeValue"] = 1e-3
             new_parameters["TimeOffsetValue"] = 0.0
 
-        new_parameters["Acquisition"] = ["As is", *self.acquisition_types.keys()]
+        new_parameters["Acquisition"] = [AS_IS, *ACQUISITION_TYPES]
         if acquisition == "Average":
-            new_parameters["Average"] = self.average_options
+            new_parameters["Average"] = list(AVERAGE_OPTIONS)
 
-        new_parameters["SamplingRateType"] = ["Maximum points", "Number of points"]
+        new_parameters["SamplingRateType"] = list(SAMPLING_RATE_TYPES)
         if sampling_rate_type == "Number of points":
-            new_parameters["SamplingRate"] = self.points_options
+            new_parameters["SamplingRate"] = list(POINTS_OPTIONS)
 
-        new_parameters["VoltageRange"] = ["Voltage range in V", "Voltage scale in V/div"]
+        new_parameters["VoltageRange"] = list(VOLTAGE_RANGE_TYPES)
         channel_range_options = (
-            self.channel_scales if voltage_range_type == "Voltage scale in V/div" else self.channel_full_ranges
+            CHANNEL_SCALES if voltage_range_type == "Voltage scale in V/div" else CHANNEL_FULL_RANGES
         )
 
         for i in range(1, self.MAX_CHANNELS + 1):
             new_parameters[f"Channel{i}"] = i == 1
             if parameters.get(f"Channel{i}", i == 1):
                 new_parameters[f"Channel{i}_Name"] = f"Ch{i}"
-                new_parameters[f"Channel{i}_Range"] = ["As is", *channel_range_options]
-                new_parameters[f"Channel{i}_Offset"] = "As is"
-                new_parameters[f"Channel{i}_Coupling"] = ["As is", *self.channel_couplings.keys()]
-                new_parameters[f"Channel{i}_Impedance"] = ["As is", *self.channel_impedances.keys()]
-                new_parameters[f"Channel{i}_Probe"] = ["As is", *self.channel_probes.keys()]
+                new_parameters[f"Channel{i}_Range"] = [AS_IS, *channel_range_options]
+                new_parameters[f"Channel{i}_Offset"] = AS_IS
+                new_parameters[f"Channel{i}_Coupling"] = [AS_IS, *CHANNEL_COUPLINGS]
+                new_parameters[f"Channel{i}_Impedance"] = [AS_IS, *CHANNEL_IMPEDANCES]
+                new_parameters[f"Channel{i}_Probe"] = [AS_IS, *CHANNEL_PROBES]
 
         return new_parameters
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
-        """Store the user selections and derive the returned variables.
+        """Store the GUI parameters and derive the returned variables; configure() converts and checks the values.
 
-        The values are converted to numbers in 'convert_gui_parameters', called from 'configure', because this
-        function can be called with incomplete values while the user is still editing the fields.
+        This function can be called with incomplete values while the user is still editing the fields.
         """
-        self.gui_parameters = dict(parameters)
-
-        self.sweepmode = parameters.get("SweepMode", "None")
+        self.gui_parameters = parameters
 
         self.channels = [i for i in range(1, self.MAX_CHANNELS + 1) if parameters.get(f"Channel{i}", i == 1)]
         self.channel_names = {i: parameters.get(f"Channel{i}_Name", f"Ch{i}") for i in self.channels}
@@ -263,7 +318,7 @@ class Device(EmptyDevice):
         self.read_model_capabilities()
 
     def configure(self) -> None:
-        """Apply the GUI parameters to the instrument."""
+        """Convert and check the GUI parameters, then apply them to the instrument."""
         self.convert_gui_parameters()
         self.check_model_capabilities()
 
@@ -271,7 +326,12 @@ class Device(EmptyDevice):
         self.stop_acquisition()
         self.clear_status()
 
-        self.set_waveform_format()
+        # Signed 16-bit integers, least significant byte first, as get_waveform_data reads them
+        self.set_waveform_format("WORD")
+        self.set_waveform_byte_order("LSBFirst")
+        self.set_waveform_unsigned(False)
+        # MAXimum returns the full acquisition record when the scope is stopped, otherwise the measurement record
+        self.set_waveform_points_mode("MAXimum")
 
         for channel in range(1, self.number_of_channels + 1):
             if channel in self.channels:
@@ -325,7 +385,7 @@ class Device(EmptyDevice):
                 )
                 raise TimeoutError(msg)
 
-            if self.trigger_source == "Software":
+            if self.trigger_source == SOFTWARE_TRIGGER:
                 # Each acquisition needs its own trigger, e.g. every single acquisition of an average
                 self.force_trigger()
 
@@ -354,30 +414,202 @@ class Device(EmptyDevice):
             if self.time_values.size == 0:
                 self.time_values = self.get_time_values(preamble, len(data))
 
-    @staticmethod
-    def get_time_values(preamble: dict[str, float], number_of_values: int) -> NDArray[np.float64]:
-        """Return the time axis of a waveform with the given number of values.
-
-        In peak detect mode, the waveform contains a minimum and a maximum value for every time interval, so it has
-        twice as many values as the preamble has points. Both values of a pair get the time of their interval.
-        """
-        points = int(preamble["points"])
-        values_per_point = 2 if number_of_values == 2 * points else 1
-        if values_per_point == 1:
-            points = number_of_values
-
-        index = np.arange(points)
-        time_values = (index - preamble["x_reference"]) * preamble["x_increment"] + preamble["x_origin"]
-        return np.repeat(time_values, values_per_point)
-
     def call(self) -> list[NDArray[np.float64]]:
         """Return the time axis and the voltages of all selected channels."""
         return [self.time_values, *self.channel_data]
 
-    # Functions
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
+
+    @command
+    def clear_status(self) -> None:
+        """Clear the status registers and the error queue."""
+        self.port.write("*CLS")
+
+    @command(returns=("errors",), reads="state")
+    def get_errors(self) -> list[str]:
+        """Read all entries of the error queue; an empty list if there is no error."""
+        errors = []
+        for _ in range(50):  # the queue holds at most 30 entries
+            answer = self.port.query(":SYSTem:ERRor?")
+            if answer.lstrip("+").startswith("0"):
+                break
+            errors.append(answer)
+        return errors
+
+    @command
+    def single(self) -> None:
+        """Start a single acquisition. With averaging, the scope acquires as many triggers as set as count."""
+        self.port.write(":SINGle")
+
+    @command
+    def stop_acquisition(self) -> None:
+        """Stop the acquisition."""
+        self.port.write(":STOP")
+
+    @command
+    def force_trigger(self) -> None:
+        """Trigger the acquisition without waiting for a trigger event."""
+        self.port.write(":TRIGger:FORCe")
+
+    @command(returns=("acquisition_running",), reads="state")
+    def is_acquisition_running(self) -> bool:
+        """Return True while the scope is acquiring, using the Run bit (bit 3) of the operation status register."""
+        return bool(int(self.port.query(":OPERegister:CONDition?")) & 8)
+
+    @command
+    def set_waveform_format(self, waveform_format: WaveformFormat) -> None:
+        """Set the data format of the waveform transfer; get_waveform_data reads WORD only."""
+        self.port.write(f":WAVeform:FORMat {waveform_format}")
+
+    @command
+    def set_waveform_byte_order(self, waveform_byte_order: WaveformByteOrder) -> None:
+        """Set the byte order of WORD waveform data; get_waveform_data reads LSBFirst only."""
+        self.port.write(f":WAVeform:BYTeorder {waveform_byte_order}")
+
+    @command
+    def set_waveform_unsigned(self, waveform_unsigned: bool) -> None:
+        """Transfer the waveform data as unsigned (True) or signed (False) integers; get_waveform_data reads signed."""
+        self.port.write(f":WAVeform:UNSigned {'ON' if waveform_unsigned else 'OFF'}")
+
+    @command
+    def set_waveform_points_mode(self, waveform_points_mode: WaveformPointsMode) -> None:
+        """Select the record the waveform is transferred from: NORMal, MAXimum or RAW."""
+        self.port.write(f":WAVeform:POINts:MODE {waveform_points_mode}")
+
+    @command
+    def set_waveform_points(self, waveform_points: str) -> None:
+        """Set the maximum number of points to transfer, either an integer or 'MAXimum'."""
+        self.port.write(f":WAVeform:POINts {waveform_points}")
+
+    @command
+    def set_waveform_source(self, waveform_source: str) -> None:
+        """Select the source of the waveform transfer, e.g. 'CHANnel1'."""
+        self.port.write(f":WAVeform:SOURce {waveform_source}")
+
+    @command(returns=("waveform_preamble",), reads="last")
+    def get_waveform_preamble(self) -> dict[str, float]:
+        """Return the scaling information of the current waveform source."""
+        values = self.port.query(":WAVeform:PREamble?").split(",")
+        return {
+            "points": int(values[2]),
+            "count": int(values[3]),
+            "x_increment": float(values[4]),
+            "x_origin": float(values[5]),
+            "x_reference": float(values[6]),
+            "y_increment": float(values[7]),
+            "y_origin": float(values[8]),
+            "y_reference": float(values[9]),
+        }
+
+    @command(returns=("waveform_data",), reads="last")
+    def get_waveform_data(self) -> WaveformCounts:
+        """Return the raw signed 16-bit values (WORD, LSBFirst) of the current waveform source."""
+        self.port.write(":WAVeform:DATA?")
+        # IEEE 488.2 binary block: '#', the number of length digits, the length in bytes, the data, the terminator
+        header = self.port.read_bytes(2)
+        if header[:1] != b"#" or not header[1:2].isdigit() or header[1:2] == b"0":
+            msg = f"The waveform data does not start with a binary block header of known length: {header!r}."
+            raise ValueError(msg)
+        length = int(self.port.read_bytes(int(header[1:2])))
+        payload = self.port.read_bytes(length)
+        self.port.read_bytes(1)  # the terminator "\n"
+        return np.frombuffer(payload, dtype="<i2")
+
+    @command
+    def set_acquisition_type(self, acquisition_type: AcquisitionType) -> None:
+        """Set the acquisition type: NORMal, AVERage, HRESolution or PEAK."""
+        self.port.write(f":ACQuire:TYPE {acquisition_type}")
+
+    @command
+    def set_average_count(self, average_count: Annotated[int, Range(MIN_AVERAGE, MAX_AVERAGE)]) -> None:
+        """Set the number of averages of the AVERage acquisition type."""
+        self.port.write(f":ACQuire:COUNt {average_count}")
+
+    @command
+    def set_time_range(self, time_range: Seconds) -> None:
+        """Set the full-scale horizontal time in s (10 divisions)."""
+        self.port.write(f":TIMebase:RANGe {time_range}")
+
+    @command
+    def set_time_scale(self, time_scale: SecondsPerDivision) -> None:
+        """Set the horizontal scale in s/div."""
+        self.port.write(f":TIMebase:SCALe {time_scale}")
+
+    @command
+    def set_time_position(self, time_position: Seconds) -> None:
+        """Set the time in s from the trigger event to the time reference point on the screen."""
+        self.port.write(f":TIMebase:POSition {time_position}")
+
+    @command
+    def set_trigger_mode_edge(self) -> None:
+        """Select the edge trigger."""
+        self.port.write(":TRIGger:MODE EDGE")
+
+    @command
+    def set_trigger_source(self, trigger_source: str) -> None:
+        """Set the source of the edge trigger, e.g. 'CHANnel1', 'EXTernal' or 'LINE'."""
+        self.port.write(f":TRIGger:EDGE:SOURce {trigger_source}")
+
+    @command
+    def set_trigger_slope(self, trigger_slope: TriggerSlope) -> None:
+        """Set the slope of the edge trigger: POSitive, NEGative, EITHer or ALTernate."""
+        self.port.write(f":TRIGger:EDGE:SLOPe {trigger_slope}")
+
+    @command
+    def set_trigger_coupling(self, trigger_coupling: TriggerCoupling) -> None:
+        """Set the coupling of the edge trigger: AC, DC or LFReject."""
+        self.port.write(f":TRIGger:EDGE:COUPling {trigger_coupling}")
+
+    @command
+    def set_trigger_level(self, trigger_level: Volts) -> None:
+        """Set the trigger level in V of the current trigger source."""
+        self.port.write(f":TRIGger:EDGE:LEVel {trigger_level}")
+
+    @command
+    def set_channel_display(self, channel: Channel, channel_display: bool) -> None:
+        """Switch a channel on or off."""
+        self.port.write(f":CHANnel{channel}:DISPlay {'ON' if channel_display else 'OFF'}")
+
+    @command
+    def set_channel_range(self, channel: Channel, channel_range: Volts) -> None:
+        """Set the full-scale vertical range in V (8 divisions)."""
+        self.port.write(f":CHANnel{channel}:RANGe {channel_range}")
+
+    @command
+    def set_channel_scale(self, channel: Channel, channel_scale: VoltsPerDivision) -> None:
+        """Set the vertical scale in V/div."""
+        self.port.write(f":CHANnel{channel}:SCALe {channel_scale}")
+
+    @command
+    def set_channel_offset(self, channel: Channel, channel_offset: Volts) -> None:
+        """Set the voltage in V at the center of the screen."""
+        self.port.write(f":CHANnel{channel}:OFFSet {channel_offset}")
+
+    @command
+    def set_channel_coupling(self, channel: Channel, channel_coupling: ChannelCoupling) -> None:
+        """Set the input coupling: AC or DC."""
+        self.port.write(f":CHANnel{channel}:COUPling {channel_coupling}")
+
+    @command
+    def set_channel_impedance(self, channel: Channel, channel_impedance: ChannelImpedance) -> None:
+        """Set the input impedance: ONEMeg or FIFTy (3000 X-Series and above)."""
+        self.port.write(f":CHANnel{channel}:IMPedance {channel_impedance}")
+
+    @command
+    def set_channel_probe(self, channel: Channel, probe_attenuation: float) -> None:
+        """Set the probe attenuation factor, e.g. 10 for a 10:1 probe."""
+        # ':g' writes whole factors without decimals, e.g. '10' for 10.0
+        self.port.write(f":CHANnel{channel}:PROBe {probe_attenuation:g}")
+
+    # --- Helpers ---
 
     def convert_gui_parameters(self) -> None:
-        """Convert the stored GUI parameters to numbers and check them for valid values.
+        """Convert the stored GUI parameters to numbers and SCPI arguments, and check them for valid values.
 
         The converted values are written to separate attributes, so that a later call of 'apply_gui_parameters'
         cannot revert them back to strings.
@@ -388,34 +620,65 @@ class Device(EmptyDevice):
             msg = "Please select at least one channel."
             raise ValueError(msg)
 
-        self.trigger_source = parameters.get("TriggerSource", "As is")
-        self.trigger_slope = parameters.get("TriggerSlope", "As is")
-        self.trigger_coupling = parameters.get("TriggerCoupling", "As is")
-        self.trigger_level = self.to_float_or_none(parameters.get("TriggerLevel", "As is"), "Trigger level")
+        self.sweepmode = parameters.get("SweepMode", "None")
+        check_option(SWEEP_MODES, "Sweep mode", self.sweepmode)
+
+        self.trigger_source = parameters.get("TriggerSource", AS_IS)
+        self.trigger_source_argument = lookup_or_as_is(
+            {**TRIGGER_SOURCES, SOFTWARE_TRIGGER: None},
+            "Trigger source",
+            self.trigger_source,
+        )
+        self.trigger_slope = lookup_or_as_is(TRIGGER_SLOPES, "Trigger slope", parameters.get("TriggerSlope", AS_IS))
+        self.trigger_coupling = lookup_or_as_is(
+            TRIGGER_COUPLINGS,
+            "Trigger coupling",
+            parameters.get("TriggerCoupling", AS_IS),
+        )
+        self.trigger_level = self.to_float_or_none(parameters.get("TriggerLevel", AS_IS), "Trigger level")
         self.trigger_timeout = self.to_float(parameters.get("TriggerTimeout", 10.0), "Trigger timeout")
 
-        self.time_range_type = parameters.get("TimeRange", "As is")
-        if self.time_range_type != "As is":
+        self.time_range_type = parameters.get("TimeRange", AS_IS)
+        check_option(TIME_RANGE_TYPES, "Time range", self.time_range_type)
+        if self.time_range_type != AS_IS:
             self.time_range_value = self.to_float(parameters.get("TimeRangeValue", 1e-3), "Time range")
             self.time_offset_value = self.to_float(parameters.get("TimeOffsetValue", 0.0), "Time offset")
 
-        self.acquisition = parameters.get("Acquisition", "As is")
-        if self.acquisition == "Average":
+        acquisition = parameters.get("Acquisition", AS_IS)
+        self.acquisition_type = lookup_or_as_is(ACQUISITION_TYPES, "Acquisition", acquisition)
+        if acquisition == "Average":
             self.average = int(self.to_float(parameters.get("Average", 2), "Average"))
+            if not MIN_AVERAGE <= self.average <= MAX_AVERAGE:
+                msg = f"Average must be between {MIN_AVERAGE} and {MAX_AVERAGE}, not {self.average}."
+                raise ValueError(msg)
 
         self.sampling_rate_type = parameters.get("SamplingRateType", "Maximum points")
+        check_option(SAMPLING_RATE_TYPES, "Sampling rate", self.sampling_rate_type)
         if self.sampling_rate_type == "Number of points":
             self.number_of_points = int(self.to_float(parameters.get("SamplingRate", 1000), "Number of points"))
         else:
             self.number_of_points = None
 
         self.voltage_range_type = parameters.get("VoltageRange", "Voltage range in V")
+        check_option(VOLTAGE_RANGE_TYPES, "Voltage range", self.voltage_range_type)
         for i in self.channels:
-            self.channel_ranges[i] = self.to_float_or_none(parameters.get(f"Channel{i}_Range", "As is"), "Range")
-            self.channel_offsets[i] = self.to_float_or_none(parameters.get(f"Channel{i}_Offset", "As is"), "Offset")
-            self.channel_coupling_selection[i] = parameters.get(f"Channel{i}_Coupling", "As is")
-            self.channel_impedance_selection[i] = parameters.get(f"Channel{i}_Impedance", "As is")
-            self.channel_probe_selection[i] = parameters.get(f"Channel{i}_Probe", "As is")
+            self.channel_ranges[i] = self.to_float_or_none(parameters.get(f"Channel{i}_Range", AS_IS), "Range")
+            self.channel_offsets[i] = self.to_float_or_none(parameters.get(f"Channel{i}_Offset", AS_IS), "Offset")
+            self.channel_couplings[i] = lookup_or_as_is(
+                CHANNEL_COUPLINGS,
+                f"Channel {i} coupling",
+                parameters.get(f"Channel{i}_Coupling", AS_IS),
+            )
+            self.channel_impedances[i] = lookup_or_as_is(
+                CHANNEL_IMPEDANCES,
+                f"Channel {i} impedance",
+                parameters.get(f"Channel{i}_Impedance", AS_IS),
+            )
+            self.channel_probes[i] = lookup_or_as_is(
+                CHANNEL_PROBES,
+                f"Channel {i} probe",
+                parameters.get(f"Channel{i}_Probe", AS_IS),
+            )
 
     @staticmethod
     def to_float(value: str | float | None, name: str) -> float:
@@ -429,10 +692,11 @@ class Device(EmptyDevice):
     @classmethod
     def to_float_or_none(cls, value: str | float | None, name: str) -> float | None:
         """Convert a GUI value to float, or return None if the value is 'As is' or empty."""
-        if value is None or str(value).strip() in ("", "As is"):
+        if value is None or str(value).strip() in ("", AS_IS):
             return None
         return cls.to_float(value, name)
 
+    # check_driver: ignore DC004 - a step of initialize(), not a command
     def read_model_capabilities(self) -> None:
         """Derive the number of analog channels and the availability of 50 Ohm inputs from the model number.
 
@@ -466,7 +730,8 @@ class Device(EmptyDevice):
             raise ValueError(msg)
 
         if not self.has_50_ohm_input:
-            channels_50_ohm = [str(i) for i in self.channels if self.channel_impedance_selection[i] == "50 Ohm"]
+            fifty_ohm = CHANNEL_IMPEDANCES["50 Ohm"]
+            channels_50_ohm = [str(i) for i in self.channels if self.channel_impedances[i] == fifty_ohm]
             if channels_50_ohm:
                 msg = (
                     f"The {self.model} has no 50 Ohm inputs. "
@@ -485,29 +750,29 @@ class Device(EmptyDevice):
 
     def configure_acquisition(self) -> None:
         """Set the acquisition type and, for averaging, the number of averages."""
-        if self.acquisition == "As is":
+        if self.acquisition_type is None:
             return
 
-        self.set_acquisition_type(self.acquisition_types[self.acquisition])
-        if self.acquisition == "Average":
+        self.set_acquisition_type(self.acquisition_type)
+        if self.acquisition_type == ACQUISITION_TYPES["Average"]:
             self.set_average_count(self.average)
 
     def configure_trigger(self) -> None:
         """Set the edge trigger. With 'Software', the trigger settings are left as they are."""
-        if self.trigger_source == "Software":
+        if self.trigger_source == SOFTWARE_TRIGGER:
             return
 
-        if self.trigger_source in self.trigger_sources:
+        if self.trigger_source_argument is not None:
             self.set_trigger_mode_edge()
-            self.set_trigger_source(self.trigger_sources[self.trigger_source])
+            self.set_trigger_source(self.trigger_source_argument)
 
-        if self.trigger_slope != "As is":
-            self.set_trigger_slope(self.trigger_slopes[self.trigger_slope])
+        if self.trigger_slope is not None:
+            self.set_trigger_slope(self.trigger_slope)
 
         # The power line trigger has neither a level nor a coupling
         if self.trigger_source != "Line":
-            if self.trigger_coupling != "As is":
-                self.set_trigger_coupling(self.trigger_couplings[self.trigger_coupling])
+            if self.trigger_coupling is not None:
+                self.set_trigger_coupling(self.trigger_coupling)
             if self.trigger_level is not None:
                 self.set_trigger_level(self.trigger_level)
 
@@ -518,18 +783,18 @@ class Device(EmptyDevice):
         """
         self.set_channel_display(channel, True)
 
-        probe = self.channel_probe_selection[channel]
-        if probe != "As is":
-            self.set_channel_probe(channel, self.channel_probes[probe])
+        probe = self.channel_probes[channel]
+        if probe is not None:
+            self.set_channel_probe(channel, probe)
 
         # Models without 50 Ohm inputs have 1 MOhm only, which therefore is not set
-        impedance = self.channel_impedance_selection[channel]
-        if impedance != "As is" and self.has_50_ohm_input:
-            self.set_channel_impedance(channel, self.channel_impedances[impedance])
+        impedance = self.channel_impedances[channel]
+        if impedance is not None and self.has_50_ohm_input:
+            self.set_channel_impedance(channel, impedance)
 
-        coupling = self.channel_coupling_selection[channel]
-        if coupling != "As is":
-            self.set_channel_coupling(channel, self.channel_couplings[coupling])
+        coupling = self.channel_couplings[channel]
+        if coupling is not None:
+            self.set_channel_coupling(channel, coupling)
 
         channel_range = self.channel_ranges[channel]
         if channel_range is not None:
@@ -542,152 +807,19 @@ class Device(EmptyDevice):
         if channel_offset is not None:
             self.set_channel_offset(channel, channel_offset)
 
-    # Wrapped device commands
+    # check_driver: ignore DC004 - a calculation of read_result() that sends nothing
+    @staticmethod
+    def get_time_values(preamble: dict[str, float], number_of_values: int) -> NDArray[np.float64]:
+        """Return the time axis of a waveform with the given number of values.
 
-    def clear_status(self) -> None:
-        """Clear the status registers and the error queue."""
-        self.port.write("*CLS")
+        In peak detect mode, the waveform contains a minimum and a maximum value for every time interval, so it has
+        twice as many values as the preamble has points. Both values of a pair get the time of their interval.
+        """
+        points = int(preamble["points"])
+        values_per_point = 2 if number_of_values == 2 * points else 1
+        if values_per_point == 1:
+            points = number_of_values
 
-    def get_identification(self) -> str:
-        """Return the identification string of the instrument."""
-        self.port.write("*IDN?")
-        identification: str = self.port.read()
-        return identification
-
-    def get_errors(self) -> list[str]:
-        """Read all entries of the error queue."""
-        errors = []
-        for _ in range(50):  # the queue holds at most 30 entries
-            self.port.write(":SYSTem:ERRor?")
-            answer = self.port.read()
-            if answer.lstrip("+").startswith("0"):
-                break
-            errors.append(answer)
-        return errors
-
-    def single(self) -> None:
-        """Start a single acquisition. With averaging, the scope acquires as many triggers as set as count."""
-        self.port.write(":SINGle")
-
-    def stop_acquisition(self) -> None:
-        """Stop the acquisition."""
-        self.port.write(":STOP")
-
-    def force_trigger(self) -> None:
-        """Trigger the acquisition without waiting for a trigger event."""
-        self.port.write(":TRIGger:FORCe")
-
-    def is_acquisition_running(self) -> bool:
-        """Return True while the scope is acquiring, using the Run bit (bit 3) of the operation status register."""
-        self.port.write(":OPERegister:CONDition?")
-        return bool(int(self.port.read()) & 8)
-
-    def set_waveform_format(self) -> None:
-        """Transfer waveforms as signed 16-bit integers, least significant byte first."""
-        self.port.write(":WAVeform:FORMat WORD")
-        self.port.write(":WAVeform:BYTeorder LSBFirst")
-        self.port.write(":WAVeform:UNSigned OFF")
-        # MAXimum returns the full acquisition record when the scope is stopped, otherwise the measurement record
-        self.port.write(":WAVeform:POINts:MODE MAXimum")
-
-    def set_waveform_points(self, points: str) -> None:
-        """Set the maximum number of points to transfer, either an integer or 'MAXimum'."""
-        self.port.write(f":WAVeform:POINts {points}")
-
-    def set_waveform_source(self, source: str) -> None:
-        """Select the source of the waveform transfer, e.g. 'CHANnel1'."""
-        self.port.write(f":WAVeform:SOURce {source}")
-
-    def get_waveform_preamble(self) -> dict[str, float]:
-        """Return the scaling information of the current waveform source."""
-        self.port.write(":WAVeform:PREamble?")
-        values = self.port.read().split(",")
-        return {
-            "points": int(values[2]),
-            "count": int(values[3]),
-            "x_increment": float(values[4]),
-            "x_origin": float(values[5]),
-            "x_reference": float(values[6]),
-            "y_increment": float(values[7]),
-            "y_origin": float(values[8]),
-            "y_reference": float(values[9]),
-        }
-
-    def get_waveform_data(self) -> NDArray[np.int16]:
-        """Return the raw data of the current waveform source as IEEE 488.2 binary block."""
-        self.port.write(":WAVeform:DATA?")
-        # The port manager can only read text, so the binary block is read from the underlying pyvisa resource
-        data: NDArray[np.int16] = self.port.port.read_binary_values(
-            datatype="h",
-            is_big_endian=False,
-            container=np.array,
-        )
-        return data
-
-    def set_acquisition_type(self, acquisition_type: str) -> None:
-        """Set the acquisition type: NORMal, AVERage, HRESolution or PEAK."""
-        self.port.write(f":ACQuire:TYPE {acquisition_type}")
-
-    def set_average_count(self, count: int) -> None:
-        """Set the number of averages, 2 to 65536."""
-        self.port.write(f":ACQuire:COUNt {count}")
-
-    def set_time_range(self, time_range: float) -> None:
-        """Set the full-scale horizontal time in s (10 divisions)."""
-        self.port.write(f":TIMebase:RANGe {time_range}")
-
-    def set_time_scale(self, time_scale: float) -> None:
-        """Set the horizontal scale in s/div."""
-        self.port.write(f":TIMebase:SCALe {time_scale}")
-
-    def set_time_position(self, position: float) -> None:
-        """Set the time in s from the trigger event to the time reference point on the screen."""
-        self.port.write(f":TIMebase:POSition {position}")
-
-    def set_trigger_mode_edge(self) -> None:
-        """Select the edge trigger."""
-        self.port.write(":TRIGger:MODE EDGE")
-
-    def set_trigger_source(self, source: str) -> None:
-        """Set the source of the edge trigger, e.g. 'CHANnel1', 'EXTernal' or 'LINE'."""
-        self.port.write(f":TRIGger:EDGE:SOURce {source}")
-
-    def set_trigger_slope(self, slope: str) -> None:
-        """Set the slope of the edge trigger: POSitive, NEGative, EITHer or ALTernate."""
-        self.port.write(f":TRIGger:EDGE:SLOPe {slope}")
-
-    def set_trigger_coupling(self, coupling: str) -> None:
-        """Set the coupling of the edge trigger: AC, DC or LFReject."""
-        self.port.write(f":TRIGger:EDGE:COUPling {coupling}")
-
-    def set_trigger_level(self, level: float) -> None:
-        """Set the trigger level in V of the current trigger source."""
-        self.port.write(f":TRIGger:EDGE:LEVel {level}")
-
-    def set_channel_display(self, channel: int, state: bool) -> None:
-        """Switch a channel on or off."""
-        self.port.write(f":CHANnel{channel}:DISPlay {'ON' if state else 'OFF'}")
-
-    def set_channel_range(self, channel: int, channel_range: float) -> None:
-        """Set the full-scale vertical range in V (8 divisions)."""
-        self.port.write(f":CHANnel{channel}:RANGe {channel_range}")
-
-    def set_channel_scale(self, channel: int, scale: float) -> None:
-        """Set the vertical scale in V/div."""
-        self.port.write(f":CHANnel{channel}:SCALe {scale}")
-
-    def set_channel_offset(self, channel: int, offset: float) -> None:
-        """Set the voltage in V at the center of the screen."""
-        self.port.write(f":CHANnel{channel}:OFFSet {offset}")
-
-    def set_channel_coupling(self, channel: int, coupling: str) -> None:
-        """Set the input coupling: AC or DC."""
-        self.port.write(f":CHANnel{channel}:COUPling {coupling}")
-
-    def set_channel_impedance(self, channel: int, impedance: str) -> None:
-        """Set the input impedance: ONEMeg or FIFTy."""
-        self.port.write(f":CHANnel{channel}:IMPedance {impedance}")
-
-    def set_channel_probe(self, channel: int, attenuation: float) -> None:
-        """Set the probe attenuation factor."""
-        self.port.write(f":CHANnel{channel}:PROBe {attenuation}")
+        index = np.arange(points)
+        time_values = (index - preamble["x_reference"]) * preamble["x_increment"] + preamble["x_origin"]
+        return np.repeat(time_values, values_per_point)
