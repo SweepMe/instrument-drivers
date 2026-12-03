@@ -167,8 +167,24 @@ class Device(EmptyDevice):
         self.set_output(self.channel, True)
 
     def poweroff(self) -> None:
-        """Switch the output of the channel off; the outputs of the other channels stay as they are."""
-        self.set_output(self.channel, False)
+        """Switch the output of the channel off, and the general output too when no channel is armed any more.
+
+        Other armed channels keep delivering. For a model not in CHANNEL_COUNTS the general output is switched off
+        unconditionally, as the channels cannot be checked.
+        """
+        own_channel = self.channel
+        try:
+            self.set_output(own_channel, False)
+            channel_count = CHANNEL_COUNTS.get(self.model or "")
+            if channel_count is None:
+                any_armed = False
+            else:
+                any_armed = any(self.get_output_armed(channel) for channel in range(1, channel_count + 1))
+            if not any_armed:
+                self.set_general_output(False)
+        finally:
+            # get_output_armed selects other channels; apply_selectors stores the selection in self.channel
+            self.channel = own_channel
 
     def apply(self) -> None:
         """Set the new sweep value."""
@@ -261,6 +277,11 @@ class Device(EmptyDevice):
         set_general_output(True) switches every armed output on at once.
         """
         self.port.write(f"OUTP:SEL {1 if output_armed else 0}")
+
+    @command(returns=("output_armed",), reads="setpoint")
+    def get_output_armed(self, channel: Channel) -> bool:
+        """Return whether the output of the channel is armed (OUTP:SEL?), whatever the general output."""
+        return self.port.query("OUTP:SEL?").strip() in ("1", "ON")
 
     @command(warnings="Acts on every armed channel of the instrument, also on channels armed from the front panel.")
     def set_general_output(self, general_output: bool) -> None:
