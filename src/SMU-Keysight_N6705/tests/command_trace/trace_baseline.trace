@@ -1,0 +1,95 @@
+# driver: SMU-Keysight_N6705
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = '2'
+# parameter: Range = '100 mA'
+# parameter: RangeVoltage = '5.5 V'
+# parameter: Compliance = '0.5'
+# parameter: 4wire = True
+# parameter: Speed = 'Slow'
+# parameter: CheckPulse = True
+# parameter: PulseOnTime = '0.01'
+# parameter: PulseOffTime = '0.1'
+# parameter: PulseOffLevel = '0.2'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RouteOut = ''
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'GPIB0::5::INSTR'
+# parameter: Device = 'SMU-Keysight_N6705'
+parameters	O	variables=['Voltage', 'Current', 'OVP', 'OCP']
+parameters	O	units=['V', 'A', '', '']
+initialize	W	*RST
+configure	W	SYST:CHAN:MODEL? (@2)
+configure	R	N6762A
+configure	W	VOLT:SENSE:SOURCE EXT, (@2)
+configure	W	VOLT:MODE FIX, (@2)
+configure	W	CURR 0.5, (@2)
+configure	W	CURR:PROT:STAT ON, (@2)
+configure	W	VOLTAGE:MODE ARB, (@2)
+configure	W	ARB:FUNC:SHAPE PULSE, (@2)
+configure	W	ARB:FUNC:TYPE VOLTAGE, (@2)
+configure	W	ARB:COUNT INF, (@2)
+configure	W	SENSE:VOLT:RANGE 5.5, (@2)
+configure	W	SENSE:CURR:RANGE 0.1, (@2)
+configure	W	SENSE:SWEEP:POINTS 39060, (@2)
+poweron	W	ARB:COUNT INF, (@2)
+poweron	W	TRIG:ARB:SOURCE IMM
+poweron	W	OUTP ON, (@2)
+poweron	W	INIT:TRAN (@2)
+p1.apply	W	ABORT:TRAN (@2); *WAI
+p1.apply	W	ARB:VOLTAGE:PULSE:START:TIME 0.05, (@2)
+p1.apply	W	ARB:VOLTAGE:PULSE:START:LEVEL 0.2, (@2)
+p1.apply	W	ARB:VOLTAGE:PULSE:TOP:TIME 0.01, (@2)
+p1.apply	W	ARB:VOLTAGE:PULSE:TOP:LEVEL 1.0, (@2)
+p1.apply	W	ARB:VOLTAGE:PULSE:END:TIME 0.05, (@2)
+p1.apply	W	INIT:TRAN (@2)
+p1.call	W	MEAS:VOLT? (@2)
+p1.call	R	+1.000000E+00
+p1.call	W	FETCH:CURR? (@2)
+p1.call	R	+1.000000E-03
+p1.call	W	STAT:QUES:COND? (@2)
+p1.call	R	2
+p1.call	V	[1, 0.001, False, True]
+p2.apply	W	ABORT:TRAN (@2); *WAI
+p2.apply	W	ARB:VOLTAGE:PULSE:START:TIME 0.05, (@2)
+p2.apply	W	ARB:VOLTAGE:PULSE:START:LEVEL 0.2, (@2)
+p2.apply	W	ARB:VOLTAGE:PULSE:TOP:TIME 0.01, (@2)
+p2.apply	W	ARB:VOLTAGE:PULSE:TOP:LEVEL 2.5, (@2)
+p2.apply	W	ARB:VOLTAGE:PULSE:END:TIME 0.05, (@2)
+p2.apply	W	INIT:TRAN (@2)
+p2.call	W	MEAS:VOLT? (@2)
+p2.call	R	+1.000000E+00
+p2.call	W	FETCH:CURR? (@2)
+p2.call	R	+1.000000E-03
+p2.call	W	STAT:QUES:COND? (@2)
+p2.call	R	2
+p2.call	V	[1, 0.001, False, True]
+poweroff	W	OUTP OFF, (@2)
+poweroff	W	ABORT:TRAN (@2)
