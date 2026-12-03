@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import inspect
 import time
+from collections.abc import Callable
 from typing import Any
 
 from recorder import TRACE
@@ -110,6 +111,42 @@ def as_text(data: bytes) -> str | None:
     if data and all(32 <= byte < 127 or byte in (9, 10, 13) for byte in data):  # noqa: PLR2004 - printable ASCII
         return data.decode("ascii")
     return None
+
+
+def binary_values(
+    data: bytes,
+    datatype: str = "f",
+    is_big_endian: bool = False,
+    container: Callable[..., object] = list,
+) -> Any:  # noqa: ANN401
+    """Decode an answer like pyvisa's read_binary_values: an IEEE 488.2 block (#<n><length><data>) or plain bytes."""
+    import numpy as np  # noqa: PLC0415
+
+    if data.startswith(b"#"):
+        digits = int(data[1:2])
+        length = int(data[2 : 2 + digits])
+        data = data[2 + digits : 2 + digits + length]
+    dtype = np.dtype(datatype).newbyteorder(">" if is_big_endian else "<")
+    array = np.frombuffer(data[: len(data) // dtype.itemsize * dtype.itemsize], dtype=dtype)
+    if container in (np.array, np.ndarray):
+        return array.copy()
+    return container(array.tolist())
+
+
+def ascii_values(
+    text: str,
+    converter: str = "f",
+    separator: str = ",",
+    container: Callable[..., object] = list,
+) -> Any:  # noqa: ANN401
+    """Decode an answer like pyvisa's read_ascii_values."""
+    import numpy as np  # noqa: PLC0415
+
+    cast = int if converter in ("d", "i") else float
+    values = [cast(v) for v in text.strip().split(separator) if v.strip()]
+    if container in (np.array, np.ndarray):
+        return np.array(values)
+    return container(values)
 
 
 def call_text(name: str, args: tuple = (), kwargs: dict | None = None) -> str:
@@ -207,6 +244,50 @@ class RawHandle:
         """Write and read like pyvisa."""
         self.channel.write_text(cmd)
         return self.channel.read_text()
+
+    def read_binary_values(
+        self,
+        datatype: str = "f",
+        is_big_endian: bool = False,
+        container: Callable[..., object] = list,
+        **kwargs: object,
+    ) -> Any:  # noqa: ANN401
+        """Read an IEEE block like pyvisa."""
+        return binary_values(self.channel.read_bytes(), datatype, is_big_endian, container)
+
+    def query_binary_values(
+        self,
+        message: str,
+        datatype: str = "f",
+        is_big_endian: bool = False,
+        container: Callable[..., object] = list,
+        **kwargs: object,
+    ) -> Any:  # noqa: ANN401
+        """Write and read an IEEE block like pyvisa."""
+        self.channel.write_text(message)
+        return self.read_binary_values(datatype, is_big_endian, container)
+
+    def read_ascii_values(
+        self,
+        converter: str = "f",
+        separator: str = ",",
+        container: Callable[..., object] = list,
+        **kwargs: object,
+    ) -> Any:  # noqa: ANN401
+        """Read comma separated values like pyvisa."""
+        return ascii_values(self.channel.read_text(), converter, separator, container)
+
+    def query_ascii_values(
+        self,
+        message: str,
+        converter: str = "f",
+        separator: str = ",",
+        container: Callable[..., object] = list,
+        **kwargs: object,
+    ) -> Any:  # noqa: ANN401
+        """Write and read comma separated values like pyvisa."""
+        self.channel.write_text(message)
+        return self.read_ascii_values(converter, separator, container)
 
     def read(self, size: int = 0) -> bytes:
         """Read like pyserial: size bytes, or the whole answer for size 0."""
@@ -427,7 +508,13 @@ class FakeSocket(Recording):
 
     _name = "socket"
 
-    def __init__(self, family: int = -1, type: int = -1, proto: int = -1, fileno: int | None = None) -> None:  # noqa: A002
+    def __init__(
+        self,
+        family: int = -1,
+        type: int = -1,  # noqa: A002 - socket.socket's own argument name
+        proto: int = -1,
+        fileno: int | None = None,
+    ) -> None:
         super().__init__(Channel(RESPONDER[0], raw=True))
         kind = {(-1, -1): "", (2, 1): "", (2, 2): "UDP"}.get((int(family), int(type)), f"{family}, {type}")
         object.__setattr__(self, "kind", kind)
@@ -545,26 +632,48 @@ class FakeVisaResource(Recording):
         self.write(message)
         return self.read()
 
-    def query_ascii_values(self, message: str, converter: str = "f", separator: str = ",", container: Any = list,  # noqa: ANN401
-                           delay: float | None = None) -> Any:  # noqa: ANN401
+    def query_ascii_values(
+        self,
+        message: str,
+        converter: str = "f",
+        separator: str = ",",
+        container: Callable[..., object] = list,
+        delay: float | None = None,
+    ) -> Any:  # noqa: ANN401
         """Write and read comma separated values."""
-        text = self.query(message)
-        cast = int if converter in ("d", "i") else float
-        return container([cast(v) for v in text.split(separator) if v.strip()])
+        return ascii_values(self.query(message), converter, separator, container)
 
-    def query_binary_values(self, message: str, datatype: str = "f", is_big_endian: bool = False,
-                            container: Any = list, **kwargs: Any) -> Any:  # noqa: ANN401
+    def read_ascii_values(
+        self,
+        converter: str = "f",
+        separator: str = ",",
+        container: Callable[..., object] = list,
+        **kwargs: object,
+    ) -> Any:  # noqa: ANN401
+        """Read comma separated values."""
+        return ascii_values(self.read(), converter, separator, container)
+
+    def read_binary_values(
+        self,
+        datatype: str = "f",
+        is_big_endian: bool = False,
+        container: Callable[..., object] = list,
+        **kwargs: object,
+    ) -> Any:  # noqa: ANN401
+        """Read an IEEE block."""
+        return binary_values(self.channel.read_bytes(), datatype, is_big_endian, container)
+
+    def query_binary_values(
+        self,
+        message: str,
+        datatype: str = "f",
+        is_big_endian: bool = False,
+        container: Callable[..., object] = list,
+        **kwargs: object,
+    ) -> Any:  # noqa: ANN401
         """Write and read an IEEE block."""
-        import numpy as np  # noqa: PLC0415
-
         self.channel.write_text(message)
-        data = self.channel.read_bytes()
-        if data.startswith(b"#"):
-            digits = int(data[1:2])
-            length = int(data[2 : 2 + digits])
-            data = data[2 + digits : 2 + digits + length]
-        dtype = np.dtype(datatype).newbyteorder(">" if is_big_endian else "<")
-        return container(np.frombuffer(data[: len(data) // dtype.itemsize * dtype.itemsize], dtype=dtype).tolist())
+        return self.read_binary_values(datatype, is_big_endian, container)
 
     def clear(self) -> None:
         """Device clear."""
