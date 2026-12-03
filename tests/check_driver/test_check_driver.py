@@ -1,4 +1,4 @@
-"""Tests of tools/check_driver.py for the findings of the modernization pass (DC021 to DC028).
+"""Tests of tools/check_driver.py for the findings of the modernization pass (DC021 to DC029).
 
     python -m pytest tests/check_driver
 
@@ -38,7 +38,7 @@ class Device(EmptyDevice):
         '''Set up.'''
         debug(self.get_folder("SEQUENCES"))
 """
-NEW_CODES = {f"DC0{number}" for number in range(21, 29)}
+NEW_CODES = {f"DC0{number}" for number in range(21, 30)}
 
 
 def write_driver(
@@ -219,6 +219,27 @@ def test_folder_keys_only_in_folder_lookups(tmp_path: Path, statement: str, expe
         {statement}
 """
     assert sorted(codes(write_driver(tmp_path, main))) == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    ("statement", "expected"),
+    [
+        ("self.port.port.write('*IDN?')", ["DC029"]),
+        ("answer = self.port.port.read_bytes(3)", ["DC029"]),
+        ("values = self.port.port.query_binary_values('CURV?')", ["DC029"]),
+        ("self.port.port.timeout = 5000", []),
+        ("self.port.port.control_ren(6)", []),
+        ("self.port.write('*IDN?')", []),
+        ("answer = self.port.read_bytes(3)", []),
+    ],
+)
+def test_port_io_through_port_manager(tmp_path: Path, statement: str, expected: list[str]) -> None:
+    """DC029 for reads and writes on self.port.port, not for its properties or interface operations."""
+    main = f"""class Device(EmptyDevice):
+    def configure(self):
+        {statement}
+"""
+    assert codes(write_driver(tmp_path, main)) == expected
 
 
 def test_missing_license(tmp_path: Path) -> None:

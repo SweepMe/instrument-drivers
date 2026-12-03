@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2026 Undalogic Ltd
+# Copyright (c) 2026 Undalogic Ltd, SweepMe! GmbH
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -30,21 +30,45 @@
 # * Module: SMU
 # * Instrument: Undalogic miniSMU MS01
 
+"""Driver for the Undalogic miniSMU MS01, a dual-channel USB and WiFi source measure unit."""
+
 from __future__ import annotations
 
 import json
 import re
 import time
+from typing import Annotated, Any, Literal
 
 import numpy as np
+from pysweepme.commands import Label, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# What the communication commands take and answer (checked by @command on every call)
+Channel = Annotated[int, Selector(), Range(1, 2)]
+Volts = Annotated[float, Unit("V")]
+Amperes = Annotated[float, Unit("A")]
+Celsius = Annotated[float, Unit("°C")]
+SourceCurrent = Annotated[Amperes, Range(-0.18, 0.18)]  # the 180 mA range is the largest
+SourceMode = Literal["FVMI", "FIMV"]
+ComplianceMode = Literal["Voltage in V", "Current in A"]
+VoltageRange = Literal["AUTO", "LOW", "HIGH"]
+CurrentRangeIndex = Annotated[int, Range(0, 4), Label("Current range index")]
+OversamplingRatio = Annotated[int, Range(0, 15), Label("Oversampling ratio")]
+SweepPoints = Annotated[int, Range(1, 1000)]
+DwellTime = Annotated[int, Unit("ms"), Range(0, 10000), Label("Dwell time")]
+SweepFormat = Literal["CSV", "JSON"]
+
+# Limits the run checks before anything is sent (the sourced voltage is +/-12 V, the largest current range 180 mA)
+MAX_SOURCE_VOLTAGE_V = 12.0
+MAX_SOURCE_CURRENT_A = 0.18
+CHANNELS = (1, 2)
 
 # Current range indices mapped to their maximum current magnitude in amperes
 CURRENT_RANGE_LIMITS = {
-    0: 1e-6,    # Range 0: +/- 1 uA
-    1: 25e-6,   # Range 1: +/- 25 uA
+    0: 1e-6,  # Range 0: +/- 1 uA
+    1: 25e-6,  # Range 1: +/- 25 uA
     2: 650e-6,  # Range 2: +/- 650 uA
-    3: 15e-3,   # Range 3: +/- 15 mA
+    3: 15e-3,  # Range 3: +/- 15 mA
     4: 180e-3,  # Range 4: +/- 180 mA
 }
 
@@ -57,6 +81,7 @@ class Device(EmptyDevice):
     """
 
     def __init__(self) -> None:
+        """Set the return values, the port and the driver's own state."""
         super().__init__()
 
         self.shortname = "miniSMU"
@@ -107,6 +132,9 @@ class Device(EmptyDevice):
             "180 mA": 4,
         }
 
+        # Raw GUI selection as the module passes it
+        self.gui_parameters: dict[str, Any] = {}
+
         # State
         self.source: str = "Voltage in V"
         self.channel: int = 1
@@ -152,8 +180,8 @@ class Device(EmptyDevice):
 
     # --- GUI interaction -------------------------------------------------------
 
-    def set_GUIparameter(self) -> dict:
-        """Define available GUI parameters for the SMU module.
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
+        """Return the GUI fields of the SMU module with their defaults.
 
         Uses the SMU module's built-in GUI fields where possible:
         - "Range" for current measurement ranges
@@ -164,12 +192,11 @@ class Device(EmptyDevice):
         return {
             "SweepMode": ["Voltage in V", "Current in A"],
             "Channel": ["1", "2"],
-            "Compliance": self.compliance,
+            "Compliance": parameters.get("Compliance", 0.01),
             "RangeVoltage": list(self.voltage_ranges.keys()),
             "Range": list(self.current_ranges.keys()),
             "4wire": False,
             "Oversampling": [str(i) for i in range(16)],
-
             # List sweep parameters for hardware I-V sweep
             "ListSweepCheck": True,
             "ListSweepType": ["Sweep"],
@@ -181,29 +208,20 @@ class Device(EmptyDevice):
             "ListSweepHoldtime": 0.05,
         }
 
-    def get_GUIparameter(self, parameter: dict = {}) -> None:
-        """Read and store user-selected GUI parameters."""
-        self.source = str(parameter.get("SweepMode", "Voltage in V"))
-        self.channel = int(parameter.get("Channel", "1"))
-        self.compliance = float(parameter.get("Compliance", 0.01))
-        self.voltage_range = str(parameter.get("RangeVoltage", "Auto"))
-        self.current_range = str(parameter.get("Range", "Auto"))
-        self.oversampling = int(parameter.get("Oversampling", "0"))
-        self.four_wire = bool(parameter.get("4wire", False))
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Keep the user's selections and set the returned variables, which depend on the list sweep.
 
-        self.port_string = str(parameter.get("Port", ""))
+        The numbers are converted in _convert_gui_parameters, since the dict may hold empty fields here.
+        """
+        self.gui_parameters = parameters
+
+        self.port_string = str(parameters.get("Port", ""))
 
         # Determine if using list sweep
-        self.sweepvalue = parameter.get("SweepValue", "SweepEditor")
+        self.sweepvalue = parameters.get("SweepValue", "SweepEditor")
         self.use_list_sweep = self.sweepvalue == "List sweep"
 
         if self.use_list_sweep:
-            self.listsweep_start = float(parameter.get("ListSweepStart", 0.0))
-            self.listsweep_end = float(parameter.get("ListSweepEnd", 1.0))
-            self.listsweep_points = int(float(parameter.get("ListSweepStepPointsValue", 100)))
-            holdtime = float(parameter.get("ListSweepHoldtime", 0.05))
-            self.listsweep_dwell_ms = int(holdtime * 1000)
-
             self.variables = ["Voltage", "Current", "Timestamp"]
             self.units = ["V", "A", "s"]
             self.plottype = [True, True, True]
@@ -214,7 +232,69 @@ class Device(EmptyDevice):
             self.plottype = [True, True]
             self.savetype = [True, True]
 
+    def _number(self, key: str, default: float) -> float:
+        """Return a number field of the GUI; an entry that is no number stops with a message for the user."""
+        value = self.gui_parameters.get(key, default)
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            msg = f"The field '{key}' must be a number, not '{value}'."
+            raise ValueError(msg) from None
+
+    @staticmethod
+    def _lookup[T](options: dict[str, T], key: str, name: str) -> T:
+        """Return the entry of a selection; a label that is not offered stops with the labels that are."""
+        if key not in options:
+            msg = f"The {name} '{key}' is not available. Choose one of: {', '.join(options)}."
+            raise ValueError(msg)
+        return options[key]
+
+    def _check_source_value(self, value: float, name: str) -> None:
+        """Refuse a value to source that is beyond what the selected source mode can output."""
+        if self.source == "Voltage in V":
+            limit, unit = MAX_SOURCE_VOLTAGE_V, "V"
+        else:
+            limit, unit = MAX_SOURCE_CURRENT_A, "A"
+        if abs(value) > limit:
+            msg = f"The {name} {value} {unit} is outside the range of the miniSMU: -{limit} {unit} ... {limit} {unit}."
+            raise ValueError(msg)
+
+    def _check_compliance(self) -> None:
+        """Refuse a compliance that is negative or larger than the instrument can limit to."""
+        if self.source == "Voltage in V":
+            limit, unit, quantity = MAX_SOURCE_CURRENT_A, "A", "current"
+        else:
+            limit, unit, quantity = MAX_SOURCE_VOLTAGE_V, "V", "voltage"
+        if not 0 <= self.compliance <= limit:
+            msg = f"The {quantity} compliance {self.compliance} {unit} must be between 0 {unit} and {limit} {unit}."
+            raise ValueError(msg)
+
+    def _convert_gui_parameters(self) -> None:
+        """Convert the selections kept by apply_gui_parameters into the typed attributes the run uses."""
+        parameters = self.gui_parameters
+
+        self.source = str(parameters.get("SweepMode", "Voltage in V"))
+        self.channel = int(self._number("Channel", 1))
+        if self.channel not in CHANNELS:
+            msg = f"The channel {self.channel} does not exist. The miniSMU has the channels 1 and 2."
+            raise ValueError(msg)
+        self.compliance = self._number("Compliance", 0.01)
+        self.voltage_range = str(parameters.get("RangeVoltage", "Auto"))
+        self.current_range = str(parameters.get("Range", "Auto"))
+        self.oversampling = int(self._number("Oversampling", 0))
+        self.four_wire = bool(parameters.get("4wire", False))
+
+        if self.use_list_sweep:
+            self.listsweep_start = self._number("ListSweepStart", 0.0)
+            self.listsweep_end = self._number("ListSweepEnd", 1.0)
+            self.listsweep_points = int(self._number("ListSweepStepPointsValue", 100))
+            self.listsweep_dwell_ms = int(self._number("ListSweepHoldtime", 0.05) * 1000)
+
     # --- Connection management -------------------------------------------------
+
+    def apply_selectors(self, channel: int) -> None:
+        """Take over the channel a bench entry binds, so that the stages act on it (Instrument Control)."""
+        self.channel = int(channel)
 
     def connect(self) -> None:
         """Open a connection to the miniSMU and verify the device identity.
@@ -224,8 +304,11 @@ class Device(EmptyDevice):
         """
         identity = self.get_identification()
         if "miniSMU" not in identity and "MS01" not in identity:
-            msg = f"Unexpected device identity: {identity}"
-            raise Exception(msg)
+            msg = (
+                f"The instrument on this port answered {identity!r}, which is not an Undalogic miniSMU MS01. "
+                f"Please check the selected port."
+            )
+            raise ValueError(msg)
 
     # --- Standard semantic functions -------------------------------------------
 
@@ -236,29 +319,15 @@ class Device(EmptyDevice):
         Settings that the user can change during a running sequence (ranges,
         oversampling, compliance) are applied in configure() instead.
         """
+        self._convert_gui_parameters()
+
         # Validate 4-wire mode constraints
         if self.four_wire and self.channel != 1:
             msg = "4-wire mode is only available on Channel 1 (CH1 forces, CH2 senses)."
-            raise Exception(msg)
-
-        # Validate list sweep parameters
-        if self.use_list_sweep:
-            if self.source == "Current in A":
-                msg = (
-                    "The onboard hardware I-V sweep only supports voltage sourcing. "
-                    "Please use 'Voltage in V' mode with List Sweep, or switch to "
-                    "the standard SweepEditor for current sweeps."
-                )
-                raise Exception(msg)
-            if self.listsweep_points < 1 or self.listsweep_points > 1000:
-                msg = "Number of sweep points must be between 1 and 1000."
-                raise Exception(msg)
-            if self.listsweep_dwell_ms < 0 or self.listsweep_dwell_ms > 10000:
-                msg = "Sweep dwell time must be between 0 and 10000 ms."
-                raise Exception(msg)
+            raise ValueError(msg)
 
         # Set source mode
-        self.set_source_mode(self.channel, self.source_modes[self.source])
+        self.set_source_mode(self.channel, self._lookup(self.source_modes, self.source, "sweep mode"))
 
         # Enable 4-wire Kelvin mode if requested
         if self.four_wire:
@@ -272,8 +341,10 @@ class Device(EmptyDevice):
             if self.four_wire_was_enabled:
                 self.set_four_wire(False)
         finally:
-            # Re-enable autoranging even if leaving 4-wire mode failed; the error still propagates
-            self.set_current_autorange(self.channel, True)
+            # Re-enable autoranging even if leaving 4-wire mode failed; the error still propagates.
+            # Not for a channel the miniSMU does not have: the run was refused for it in the first place.
+            if self.channel in CHANNELS:
+                self.set_current_autorange(self.channel, True)
 
     def configure(self) -> None:
         """Apply the measurement settings for the current pass.
@@ -284,16 +355,41 @@ class Device(EmptyDevice):
         parameter syntax. For list sweep mode, additionally uploads the
         hardware sweep configuration to the device.
         """
+        self._convert_gui_parameters()
+
+        # Validate the list sweep parameters here, so that values changed during a run are checked too
+        if self.use_list_sweep:
+            if self.source == "Current in A":
+                msg = (
+                    "The onboard hardware I-V sweep only supports voltage sourcing. "
+                    "Please use 'Voltage in V' mode with List Sweep, or switch to "
+                    "the standard SweepEditor for current sweeps."
+                )
+                raise ValueError(msg)
+            if self.listsweep_points < 1 or self.listsweep_points > 1000:
+                msg = f"The number of sweep points must be between 1 and 1000, not {self.listsweep_points}."
+                raise ValueError(msg)
+            if self.listsweep_dwell_ms < 0 or self.listsweep_dwell_ms > 10000:
+                msg = f"The sweep dwell time must be between 0 and 10000 ms, not {self.listsweep_dwell_ms} ms."
+                raise ValueError(msg)
+
+        # Look up the selections before anything is sent, so that a wrong one stops the run without half a setup
+        voltage_range = self._lookup(self.voltage_ranges, self.voltage_range, "voltage range")
+        range_idx = self._lookup(self.current_ranges, self.current_range, "current range")
+        self._check_compliance()
+        if self.use_list_sweep:
+            self._check_source_value(self.listsweep_start, "sweep start voltage")
+            self._check_source_value(self.listsweep_end, "sweep end voltage")
+
         # Re-arm the settle pass for the first apply of this pass, and drop
         # the setpoint history so the large-step detector starts fresh.
         self._needs_first_apply_settle = True
         self._last_applied_value = None
 
         # Configure voltage range
-        self.set_voltage_range_cmd(self.channel, self.voltage_ranges[self.voltage_range])
+        self.set_voltage_range_cmd(self.channel, voltage_range)
 
         # Configure current range
-        range_idx = self.current_ranges[self.current_range]
         if range_idx == -1:
             self.set_current_autorange(self.channel, True)
         else:
@@ -317,13 +413,13 @@ class Device(EmptyDevice):
 
     def poweron(self) -> None:
         """Enable the output of the selected channel."""
-        self.enable_output(self.channel)
+        self.set_output(self.channel, True)
         self._needs_first_apply_settle = True
         self._last_applied_value = None
 
     def poweroff(self) -> None:
         """Disable the output of the selected channel."""
-        self.disable_output(self.channel)
+        self.set_output(self.channel, False)
 
     def apply(self) -> None:
         """Apply the current sweep value to the source.
@@ -345,9 +441,9 @@ class Device(EmptyDevice):
         LARGE_SETPOINT_STEP = 0.5
 
         value = float(self.value)
+        self._check_source_value(value, "sweep value")
         large_step = (
-            self._last_applied_value is not None
-            and abs(value - self._last_applied_value) >= LARGE_SETPOINT_STEP
+            self._last_applied_value is not None and abs(value - self._last_applied_value) >= LARGE_SETPOINT_STEP
         )
 
         if self.source == "Voltage in V":
@@ -460,7 +556,7 @@ class Device(EmptyDevice):
                         f"(expected ~{expected_duration_s:.1f} s). "
                         f"Device may be unresponsive."
                     )
-                    raise Exception(msg)
+                    raise TimeoutError(msg)
 
                 status_str = self.get_sweep_status(self.channel)
                 parts = status_str.split(",")
@@ -468,14 +564,14 @@ class Device(EmptyDevice):
 
                 if status == "COMPLETED":
                     break
-                elif status == "ABORTED":
+                if status == "ABORTED":
                     msg = "Hardware I-V sweep was aborted."
-                    raise Exception(msg)
-                elif status == "RUNNING":
+                    raise RuntimeError(msg)
+                if status == "RUNNING":
                     time.sleep(0.1)
                 else:
                     msg = f"Unexpected sweep status '{status}' (full response: '{status_str}')."
-                    raise Exception(msg)
+                    raise RuntimeError(msg)
         else:
             voltage, current = self.get_voltage_and_current(self.channel)
             self._measured_voltage = voltage
@@ -493,7 +589,7 @@ class Device(EmptyDevice):
         """
         if self.use_list_sweep:
             raw_data = self.get_sweep_data(self.channel)
-            
+
             timestamps: list[float] = []
             voltages: list[float] = []
             currents: list[float] = []
@@ -514,16 +610,15 @@ class Device(EmptyDevice):
                 currents.append(i)
 
             if not timestamps:
-                msg = "Sweep data response contained no parseable points."
-                raise Exception(msg)
+                msg = "The sweep data answer of the device contained no readable points."
+                raise RuntimeError(msg)
 
             self._sweep_voltages = np.array(voltages)
             self._sweep_currents = np.array(currents)
             self._sweep_timestamps = np.array(timestamps)
 
             return [self._sweep_voltages, self._sweep_currents, self._sweep_timestamps]
-        else:
-            return [self._measured_voltage, self._measured_current]
+        return [self._measured_voltage, self._measured_current]
 
     # --- Communication layer ---------------------------------------------------
 
@@ -741,45 +836,97 @@ class Device(EmptyDevice):
 
     # --- Communication commands ------------------------------------------------
 
-    def set_source_mode(self, channel: int, mode: str) -> None:
+    @command
+    def set_source_mode(self, channel: Channel, source_mode: SourceMode) -> None:
         """Set the source mode on a channel.
 
         Args:
             channel: Channel number (1 or 2).
-            mode: Source mode ("FVMI" or "FIMV").
+            source_mode: "FVMI" forces voltage and measures current, "FIMV" the reverse.
         """
-        self._send_command(f"SOUR{channel}:{mode} ENA")
+        self._send_command(f"SOUR{channel}:{source_mode} ENA")
 
+    # check_driver: ignore DC009 - set_sweep_format's warning concerns JSON; this always selects CSV
+    @command(composite=True)
     def set_sweep_parameters(
-        self, channel: int, start: float, end: float, points: int, dwell_ms: int,
+        self,
+        channel: Channel,
+        start: Volts,
+        end: Volts,
+        points: SweepPoints,
+        dwell_ms: DwellTime,
     ) -> None:
         """Configure hardware sweep parameters on a channel.
+
+        Sets start, end, points and dwell time, enables autoranging during the sweep and
+        selects the CSV format that get_sweep_data reads.
 
         Args:
             channel: Channel number (1 or 2).
             start: Start voltage in volts.
             end: End voltage in volts.
             points: Number of sweep points (1-1000).
-            dwell_ms: Dwell time per point in milliseconds.
+            dwell_ms: Dwell time per point in milliseconds (0-10000).
         """
-        self._send_command(f"SOUR{channel}:SWEEP:VOLT:START {start}")
-        self._send_command(f"SOUR{channel}:SWEEP:VOLT:END {end}")
-        self._send_command(f"SOUR{channel}:SWEEP:POINTS {points}")
-        # get_sweep_data reads exactly this many lines for this channel. The device keeps the
-        # sweep configuration per channel, so the count is kept per channel too: reading too
-        # few lines leaves the rest in the port buffer and every later answer one line behind.
-        self._sweep_points[int(channel)] = int(points)
-        self._send_command(f"SOUR{channel}:SWEEP:DWELL {dwell_ms}")
-        self._send_command(f"SOUR{channel}:SWEEP:AUTO:ENA")
+        self.set_sweep_start(channel, start)
+        self.set_sweep_end(channel, end)
+        self.set_sweep_points(channel, points)
+        self.set_sweep_dwell(channel, dwell_ms)
+        self.set_sweep_autorange(channel, True)
         # CSV (one "timestamp_us,voltage,current" line per point) instead of
         # JSON: the firmware's JSON serializer can drop bytes mid-stream on
         # large responses (observed ~23700 chars in), and the single missing
         # byte poisons the whole document. CSV is line-framed, so a damaged
         # row only loses one point. Switch back to JSON once the firmware
         # serializer is fixed.
-        self._send_command(f"SOUR{channel}:SWEEP:FORMAT CSV")
+        self.set_sweep_format(channel, "CSV")
 
-    def execute_sweep(self, channel: int) -> None:
+    @command
+    def set_sweep_start(self, channel: Channel, start: Volts) -> None:
+        """Set the start voltage of the hardware sweep on a channel.
+
+        Args:
+            channel: Channel number (1 or 2).
+            start: Start voltage in volts.
+        """
+        self._send_command(f"SOUR{channel}:SWEEP:VOLT:START {start}")
+
+    @command
+    def set_sweep_end(self, channel: Channel, end: Volts) -> None:
+        """Set the end voltage of the hardware sweep on a channel.
+
+        Args:
+            channel: Channel number (1 or 2).
+            end: End voltage in volts.
+        """
+        self._send_command(f"SOUR{channel}:SWEEP:VOLT:END {end}")
+
+    @command
+    def set_sweep_points(self, channel: Channel, points: SweepPoints) -> None:
+        """Set the number of points of the hardware sweep on a channel.
+
+        Args:
+            channel: Channel number (1 or 2).
+            points: Number of sweep points (1-1000).
+        """
+        self._send_command(f"SOUR{channel}:SWEEP:POINTS {points}")
+        # get_sweep_data reads exactly this many lines for this channel. The device keeps the
+        # sweep configuration per channel, so the count is kept per channel too: reading too
+        # few lines leaves the rest in the port buffer and every later answer one line behind.
+        self._sweep_points[int(channel)] = int(points)
+
+    @command
+    def set_sweep_dwell(self, channel: Channel, dwell_ms: DwellTime) -> None:
+        """Set the dwell time per point of the hardware sweep on a channel.
+
+        Args:
+            channel: Channel number (1 or 2).
+            dwell_ms: Dwell time per point in milliseconds (0-10000).
+        """
+        self._send_command(f"SOUR{channel}:SWEEP:DWELL {dwell_ms}")
+
+    @command
+    def execute_sweep(self, channel: Channel) -> None:
         """Start a hardware sweep on a channel.
 
         Args:
@@ -787,7 +934,8 @@ class Device(EmptyDevice):
         """
         self._send_command(f"SOUR{channel}:SWEEP:EXECUTE")
 
-    def abort_sweep(self, channel: int) -> None:
+    @command
+    def abort_sweep(self, channel: Channel) -> None:
         """Abort an in-progress hardware sweep on a channel.
 
         Args:
@@ -795,18 +943,20 @@ class Device(EmptyDevice):
         """
         self._send_command(f"SOUR{channel}:SWEEP:ABORT")
 
-    def get_sweep_status(self, channel: int) -> str:
+    @command(returns=("sweep_status",), reads="state")
+    def get_sweep_status(self, channel: Channel) -> str:
         """Query the sweep status on a channel.
 
         Args:
             channel: Channel number (1 or 2).
 
         Returns:
-            Status string (e.g. "RUNNING,50,100,..." or "COMPLETED").
+            Status string "STATE,done,total,elapsed_ms,remaining_ms" (e.g. "RUNNING,50,100,...").
         """
         return self._send_command(f"SOUR{channel}:SWEEP:STATUS?")
 
-    def get_sweep_data(self, channel: int) -> str:
+    @command(returns=("sweep_data",), reads="last")
+    def get_sweep_data(self, channel: Channel) -> str:
         """Retrieve the sweep data from a completed hardware sweep.
 
         The response is multi-line CSV with one "timestamp_us,voltage,current"
@@ -838,22 +988,35 @@ class Device(EmptyDevice):
 
         return "\n".join(lines)
 
-    def enable_output(self, channel: int) -> None:
-        """Enable the output on a channel.
+    @command(composite=True)
+    def enable_output(self, channel: Channel) -> None:
+        """Enable the output on a channel; released before set_output and kept for the scripts that call it.
 
         Args:
             channel: Channel number (1 or 2).
         """
-        self._send_command(f"OUTP{channel} ON")
+        self.set_output(channel, True)
 
-    def disable_output(self, channel: int) -> None:
-        """Disable the output on a channel.
+    @command(composite=True)
+    def disable_output(self, channel: Channel) -> None:
+        """Disable the output on a channel; released before set_output and kept for the scripts that call it.
 
         Args:
             channel: Channel number (1 or 2).
         """
-        self._send_command(f"OUTP{channel} OFF")
+        self.set_output(channel, False)
 
+    @command
+    def set_output(self, channel: Channel, output: bool) -> None:
+        """Switch the output on a channel on or off.
+
+        Args:
+            channel: Channel number (1 or 2).
+            output: True switches the output on, False switches it off.
+        """
+        self._send_command(f"OUTP{channel} {'ON' if output else 'OFF'}")
+
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Query the device identification string.
 
@@ -862,11 +1025,20 @@ class Device(EmptyDevice):
         """
         return self._send_command("*IDN?")
 
+    @command(
+        warnings=(
+            "Reboots the device: USB re-enumerates and the open port handle is lost, so commands fail until "
+            "the port is reconnected.",
+            "Afterwards the driver still believes its old configuration: set source mode, compliance and "
+            "autorange again.",
+        ),
+    )
     def reset(self) -> None:
         """Reset the device to factory defaults."""
         self._send_command("*RST")
 
-    def set_voltage(self, channel: int, voltage: float) -> None:
+    @command
+    def set_voltage(self, channel: Channel, voltage: Volts) -> None:
         """Set the output voltage on a channel.
 
         Args:
@@ -875,16 +1047,18 @@ class Device(EmptyDevice):
         """
         self._send_command(f"SOUR{channel}:VOLT {voltage}")
 
-    def set_current(self, channel: int, current: float) -> None:
+    @command
+    def set_current(self, channel: Channel, current: SourceCurrent) -> None:
         """Set the output current on a channel.
 
         Args:
             channel: Channel number (1 or 2).
-            current: Current value in amperes.
+            current: Current value in amperes (at most +/- 180 mA).
         """
         self._send_command(f"SOUR{channel}:CURR {current}")
 
-    def get_voltage_and_current(self, channel: int) -> tuple[float, float]:
+    @command(returns=("voltage", "current"))
+    def get_voltage_and_current(self, channel: Channel) -> tuple[Volts, Amperes]:
         """Query both voltage and current on a channel atomically.
 
         Args:
@@ -897,39 +1071,44 @@ class Device(EmptyDevice):
         response = self._send_command(f"MEAS{channel}:VOLT:CURR?")
         parts = response.split(",")
         if len(parts) != 2:
-            msg = (
-                f"Unexpected measurement response format: '{response}'. "
-                f"Expected 'voltage,current'."
-            )
-            raise Exception(msg)
+            msg = f"Unexpected measurement response format: '{response}'. " f"Expected 'voltage,current'."
+            raise RuntimeError(msg)
         return float(parts[0]), float(parts[1])
 
-    def set_compliance(self, channel: int, value: float, source_mode: str) -> None:
+    # check_driver: ignore DC010 - source_mode is a choice beside the value: it qualifies the compliance series
+    @command
+    def set_compliance(self, channel: Channel, compliance: float, source_mode: ComplianceMode) -> None:
         """Set the protection/compliance limit for a channel.
 
         Args:
             channel: Channel number (1 or 2).
-            value: Compliance limit value.
+            compliance: Compliance limit: a current in A when sourcing voltage, a voltage in V when sourcing current.
             source_mode: Source mode string ("Voltage in V" or "Current in A").
         """
         if source_mode == "Voltage in V":
-            self._send_command(f"SOUR{channel}:CURR:PROT {value}")
+            self._send_command(f"SOUR{channel}:CURR:PROT {compliance}")
         else:
-            self._send_command(f"SOUR{channel}:VOLT:PROT {value}")
+            self._send_command(f"SOUR{channel}:VOLT:PROT {compliance}")
 
-    def set_oversampling(self, channel: int, osr: int) -> None:
+    @command
+    def set_oversampling(self, channel: Channel, osr: OversamplingRatio) -> None:
         """Set the measurement oversampling ratio.
 
         Args:
             channel: Channel number (1 or 2).
             osr: Oversampling ratio (0-15, represents 2^osr samples averaged).
         """
-        if not 0 <= osr <= 15:
-            msg = "Oversampling ratio must be between 0 and 15."
-            raise Exception(msg)
         self._send_command(f"MEAS{channel}:OSR {osr}")
 
-    def set_voltage_range_cmd(self, channel: int, range_type: str) -> None:
+    @command(
+        warnings=(
+            "HIGH drives an applied output up to the current compliance within about 0.3 s, although the "
+            "setpoint is unchanged.",
+            "In HIGH and LOW a new set_voltage is answered OK but the output goes to about 0 V; only AUTO "
+            "followed by a fresh set_voltage recovers it. No error is returned.",
+        ),
+    )
+    def set_voltage_range_cmd(self, channel: Channel, range_type: VoltageRange) -> None:
         """Set the voltage range on a channel.
 
         Args:
@@ -938,21 +1117,20 @@ class Device(EmptyDevice):
         """
         self._send_command(f"SOUR{channel}:VOLT:RANGE {range_type}")
 
-    def set_current_range_cmd(self, channel: int, range_index: int) -> None:
+    @command
+    def set_current_range_cmd(self, channel: Channel, range_index: CurrentRangeIndex) -> None:
         """Manually set the current measurement range.
 
         Autoranging must be disabled first for this to take effect.
 
         Args:
             channel: Channel number (1 or 2).
-            range_index: Range index (0-4).
+            range_index: Range index (0-4: 1 uA, 25 uA, 650 uA, 15 mA, 180 mA).
         """
-        if not 0 <= range_index <= 4:
-            msg = "Current range index must be between 0 and 4."
-            raise Exception(msg)
         self._send_command(f"CH{channel}:IRANGE {range_index}")
 
-    def get_temperatures(self) -> tuple[float, float, float]:
+    @command(returns=("adc_temperature", "ch1_temperature", "ch2_temperature"))
+    def get_temperatures(self) -> tuple[Celsius, Celsius, Celsius]:
         """Query the device temperature sensors.
 
         Returns:
@@ -961,7 +1139,8 @@ class Device(EmptyDevice):
         response = self._send_command("SYST:TEMP?")
         return tuple(float(x) for x in response.split(","))
 
-    def get_voltage(self, channel: int) -> float:
+    @command(returns=("voltage",))
+    def get_voltage(self, channel: Channel) -> Volts:
         """Measure only the voltage on a channel.
 
         Prefer get_voltage_and_current when both quantities are needed - that is a
@@ -975,7 +1154,8 @@ class Device(EmptyDevice):
         """
         return float(self._send_command(f"MEAS{channel}:VOLT?"))
 
-    def get_current(self, channel: int) -> float:
+    @command(returns=("current",))
+    def get_current(self, channel: Channel) -> Amperes:
         """Measure only the current on a channel.
 
         Prefer get_voltage_and_current when both quantities are needed - that is a
@@ -989,7 +1169,8 @@ class Device(EmptyDevice):
         """
         return float(self._send_command(f"MEAS{channel}:CURR?"))
 
-    def set_current_autorange(self, channel: int, enabled: bool) -> None:
+    @command
+    def set_current_autorange(self, channel: Channel, current_autorange: bool) -> None:
         """Enable or disable current autoranging on a channel.
 
         Autoranging must be disabled before a range set via set_current_range_cmd
@@ -997,12 +1178,13 @@ class Device(EmptyDevice):
 
         Args:
             channel: Channel number (1 or 2).
-            enabled: True enables autoranging, False disables it.
+            current_autorange: True enables autoranging, False disables it.
         """
-        state = "ENA" if enabled else "DIS"
+        state = "ENA" if current_autorange else "DIS"
         self._send_command(f"CH{channel}:AUTORANGE:{state}")
 
-    def set_four_wire(self, enabled: bool) -> None:
+    @command
+    def set_four_wire(self, four_wire: bool) -> None:
         """Enable or disable 4-wire (Kelvin) sensing.
 
         This is a device-wide setting, not a per-channel one: channel 1 forces and
@@ -1010,14 +1192,15 @@ class Device(EmptyDevice):
         channel 1 and requires the sense leads to be connected.
 
         Args:
-            enabled: True enables 4-wire mode, False returns to 2-wire.
+            four_wire: True enables 4-wire mode, False returns to 2-wire.
         """
-        state = "ENA" if enabled else "DIS"
+        state = "ENA" if four_wire else "DIS"
         response = self._send_command(f"SYST:4WIR {state}")
         if isinstance(response, str) and response.lstrip().startswith("ERROR"):
-            msg = f"Failed to set 4-wire mode to {state}: {response}"
-            raise Exception(msg)
+            msg = f"The device refused to set 4-wire mode to {state}: {response}"
+            raise RuntimeError(msg)
 
+    @command(returns=("four_wire",), reads="setpoint")
     def get_four_wire(self) -> bool:
         """Query whether 4-wire (Kelvin) sensing is enabled.
 
@@ -1029,7 +1212,8 @@ class Device(EmptyDevice):
         response = self._send_command("SYST:4WIR?")
         return response.strip().upper() in ("1", "ENA", "ENABLED", "ON")
 
-    def set_sweep_autorange(self, channel: int, enabled: bool) -> None:
+    @command
+    def set_sweep_autorange(self, channel: Channel, sweep_autorange: bool) -> None:
         """Enable or disable autoranging during a hardware sweep.
 
         set_sweep_parameters enables it as part of the sweep configuration, so call
@@ -1037,12 +1221,18 @@ class Device(EmptyDevice):
 
         Args:
             channel: Channel number (1 or 2).
-            enabled: True enables autoranging during the sweep, False disables it.
+            sweep_autorange: True enables autoranging during the sweep, False disables it.
         """
-        state = "ENA" if enabled else "DIS"
+        state = "ENA" if sweep_autorange else "DIS"
         self._send_command(f"SOUR{channel}:SWEEP:AUTO:{state}")
 
-    def set_sweep_format(self, channel: int, data_format: str) -> None:
+    @command(
+        warnings=(
+            "JSON spans several lines, so get_sweep_data stops reading it early and the rest stays in the port "
+            "buffer: every later answer is out of step until the port is reconnected.",
+        ),
+    )
+    def set_sweep_format(self, channel: Channel, data_format: SweepFormat) -> None:
         """Set the format in which the device returns hardware sweep data.
 
         set_sweep_parameters selects CSV, which is what get_sweep_data reads: one line per
@@ -1058,6 +1248,7 @@ class Device(EmptyDevice):
         """
         self._send_command(f"SOUR{channel}:SWEEP:FORMAT {data_format}")
 
+    @command(returns=("wifi_status",), reads="state")
     def get_wifi_status(self) -> dict:
         """Query the network status of the device.
 
