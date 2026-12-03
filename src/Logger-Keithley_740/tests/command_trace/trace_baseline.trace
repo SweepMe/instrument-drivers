@@ -1,0 +1,15 @@
+# driver: Logger-Keithley_740
+# parameter: Channel = '2'
+# parameter: Unit = 'K'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'GPIB0::5::INSTR'
+# parameter: Device = 'Logger-Keithley_740'
+parameters	O	variables=['Temperature CH2']
+parameters	O	units=['K']
+initialize	W	C2X
+p1.measure	W	C2X
+p1.call	W	C2X
+p1.call	R	NTCK+0293.1500E+0
+p1.call	V	[293.15]
