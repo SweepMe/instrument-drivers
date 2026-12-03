@@ -47,10 +47,11 @@ def normalize_arguments(arguments: str) -> str:
 def drop_optional_nodes(header: str) -> str:
     """Drop the default nodes of SCPI that may be left out: SOUR:VOLT:LEV:IMM 1 is VOLT 1, OUTP:STAT ON is OUTP ON.
 
-    A leading SOUR or SENS without a number goes, and LEV, IMM, AMPL and STAT anywhere but at the start.
+    A numeric suffix 1 is the default and goes (TRIG1:MODE is TRIG:MODE). Then a leading SOUR or SENS without a
+    number goes, and LEV, IMM, AMPL and STAT anywhere but at the start.
     """
     query = header.endswith("?")
-    nodes = header.rstrip("?").split(":")
+    nodes = [re.sub(r"^([A-Z]+)1$", r"\1", node) for node in header.rstrip("?").split(":")]
     if len(nodes) > 1 and nodes[0] in LEADING_DEFAULT_NODES:
         nodes = nodes[1:]
     nodes = nodes[:1] + [node for node in nodes[1:] if node not in DEFAULT_NODES]

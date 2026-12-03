@@ -8,6 +8,7 @@ not listed returns another recording object, whose name is the call, so that cha
 
 from __future__ import annotations
 
+import enum
 import types
 from collections.abc import Callable
 from typing import Any
@@ -17,10 +18,12 @@ import numpy as np
 Recorder = Callable[[str, str], None]
 
 
-def describe(value: Any) -> str:  # noqa: ANN401 - any argument a driver passes
+def describe(value: Any) -> str:  # noqa: ANN401, PLR0911 - any argument a driver passes
     """Return a short, stable text for an argument or a return value."""
     if isinstance(value, Fake):
         return object.__getattribute__(value, "_path")
+    if isinstance(value, enum.Enum) and isinstance(value, int):
+        return str(int(value))  # an IntEnum member is its number for the library: MsoCoupling.DC is 1
     if isinstance(value, float):
         return f"{value:.10g}"
     if isinstance(value, np.ndarray):

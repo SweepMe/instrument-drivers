@@ -57,7 +57,9 @@ The comparison (`trace_diff.py`) ignores what does not change the behaviour:
 - case and whitespace;
 - the long or short form of SCPI mnemonics (`VOLTage`, `VOLT`), including short forms an instrument defines itself
   (Tektronix `DATa`);
-- the optional SCPI nodes `[SOURce:]`, `[SENSe:]`, `:LEVel`, `:IMMediate`, `:AMPLitude`, `:STATe`;
+- the optional SCPI nodes `[SOURce:]`, `[SENSe:]`, `:LEVel`, `:IMMediate`, `:AMPLitude`, `:STATe`, and the default
+  numeric suffix 1 (`TRIGger1:MODE` is `TRIGger:MODE`);
+- integer enum members passed to a library count as their number;
 - `ON`/`OFF` against `1`/`0`;
 - how numbers are written (`1`, `1.0`, `1E0`);
 - commands chained with `;` count as separate commands;
