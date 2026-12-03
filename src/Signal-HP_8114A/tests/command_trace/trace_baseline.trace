@@ -1,0 +1,60 @@
+# driver: Signal-HP_8114A
+# parameter: SweepMode = 'Frequency [Hz]'
+# parameter: Waveform = 'Pulse negative'
+# parameter: PeriodFrequency = 'Frequency [Hz]'
+# parameter: AmplitudeHiLevel = 'HiLevel [V]'
+# parameter: OffsetLoLevel = 'LoLevel [V]'
+# parameter: DelayPhase = 'Delay [s]'
+# parameter: PeriodFrequencyValue = '1000'
+# parameter: AmplitudeHiLevelValue = '2.5'
+# parameter: OffsetLoLevelValue = '0.5'
+# parameter: DelayPhaseValue = '1e-6'
+# parameter: DutyCyclePulseWidth = 'PulseWidth [s]'
+# parameter: DutyCyclePulseWidthValue = '1e-7'
+# parameter: Impedance = 'High-Z'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Trigger = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'GPIB0::14::INSTR'
+# parameter: Device = 'Signal-HP_8114A'
+parameters	O	variables=['Frequency']
+parameters	O	units=['Hz']
+initialize	W	*RST
+initialize	W	:OUTP:POS
+initialize	W	:VOLT:LIM:STAT OFF
+configure	W	OUTP:POL NEG
+configure	W	:OUTP:IMP:EXT 999KOHM
+configure	W	FREQ 1000.0
+configure	W	:HOLD VOLT
+configure	W	:VOLT:HIGH 2.5V
+configure	W	:VOLT:LOW 0.5V
+configure	W	:PULS:DEL 1e-06S
+configure	W	:PULS:WIDT 1e-07S
+poweron	W	:OUTP ON
+p1.apply	W	FREQ 1000.0
+p1.measure	W	FREQ?
+p1.measure	R	+1.000000E+03
+p1.call	V	[1000]
+p2.apply	W	FREQ 2000.0
+p2.measure	W	FREQ?
+p2.measure	R	+1.000000E+03
+p2.call	V	[1000]
+poweroff	W	:OUTP OFF
+deinitialize	W	:SYST:KEY 19
