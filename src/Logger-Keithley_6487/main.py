@@ -2,21 +2,21 @@
 # Required Third Party Libraries, which are included in the Device Class
 # package for convenience purposes, may have a different license. You can
 # find those in the corresponding folders or contact the maintainer.
-
+#
 # MIT License
-
-# Copyright (c) 2023 SweepMe! GmbH (sweep-me.net)
-
+#
+# Copyright (c) 2023-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -24,228 +24,361 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+#
 
 
 # SweepMe! driver
 # * Module: Logger
 # * Instrument: Keithley 6487
 
+"""SweepMe! Logger driver for the Keithley 6487 picoammeter with voltage source."""
 
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pysweepme.commands import Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Volts = Annotated[float, Unit("V")]
+Amperes = Annotated[float, Unit("A")]
+AverageControl = Literal["REP", "MOV"]
+
+# Integration rates -> NPLC
+RATES: dict[str, float] = {
+    "Fast": 0.1,
+    "Medium": 1.0,
+    "Slow": 5.0,
+}
+
+# Current ranges in A; None stands for autorange
+CURRENT_RANGES: dict[str, float | None] = {
+    "Auto": None,
+    "20 mA": 2e-2,
+    "2 mA": 2e-3,
+    "200 µA": 2e-4,
+    "20 µA": 2e-5,
+    "2 µA": 2e-6,
+    "200 nA": 2e-7,
+    "20 nA": 2e-8,
+    "2 nA": 2e-9,
+}
+
+# Voltage source ranges in V
+SOURCE_VOLTAGE_RANGES: dict[str, float] = {
+    "10 V": 10.0,
+    "50 V": 50.0,
+    "500 V": 500.0,
+}
+
+# Current limits of the voltage source in A
+SOURCE_CURRENT_LIMITS: dict[str, float] = {
+    "25 µA": 2.5e-5,
+    "250 µA": 2.5e-4,
+    "2.5 mA": 2.5e-3,
+    "25 mA": 2.5e-2,
+}
+
+# The 25 mA current limit is available only in the 10 V source range
+HIGH_CURRENT_LIMIT = "25 mA"
+HIGH_CURRENT_LIMIT_RANGE = "10 V"
+
+# Range of the zero check
+ZERO_CHECK_RANGE = 2e-9
+
+MIN_AVERAGE = 1
+MAX_AVERAGE = 100
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
 
 
 class Device(EmptyDevice):
-    description = """
-        <p><strong>Usage:</strong></p>
-        <ul>
-        <li>Voltage source function: Input the voltage in V and select the voltage range and the current limit. To perform a
-        voltage sweep, add a Sweep module, configure it, and copy and paste its parameter with brackets from parameter 
-        window into the Voltage in V field (rf. <a href="https://wiki.sweep-me.net/wiki/Parameter_system">
-        https://wiki.sweep-me.net/wiki/Parameter_system</a>).</li>
-        <li>Interlock connection: The Model 6487 has a built-in interlock that works in conjunction with the voltage source. 
-        The interlock prevents the voltage source from being placed in operate on the 50V and 
-        500V ranges, and optionally on the 10V range, to assure safe operation. To enable the voltage source output,
-        pins 1 and 2 of the INTERLOCK connector must be shorted together.</li>
-        <li>Autozero: Switches autozero on or off. Autozero leads to an internal correction regarding temperature shifts. However, it slows down readings.</li>
-        <li>Perform zero check: If checked, a zero check is performed in the 2 nA range that sets the value for the offset correction that can be used checking "Use zero correction".</li>
-        <li>Use zero correction: Must be checked, if the offset correction should be applied that was found using "Perform zero check".</li>
-        </ul>
-        <p><strong>Known issues:</strong></p>
-        <ul>
-        <li>A manually acquired correction value cannot be used in the measurement as the instrument is reset during initialization which overwrites the value.&nbsp;</li>
-        </ul>
-        <p><strong>Range Overflow:</strong></p>
-        <ul>
-        <li>If the measured current exceeds the manually selected range, the instrument will return a value of +9.91e37 and the message "OVERFLOW" will be shown on its display.&nbsp;</li>
-        </ul>
-        """
+    """Driver for the Keithley 6487 picoammeter with voltage source."""
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Set up device parameters."""
+        super().__init__()
 
         self.shortname = "Keithley 6487"
         self.variables = ["Current"]
         self.units = ["A"]
+        self.plottype = [True]
+        self.savetype = [True]
 
         self.port_manager = True
-
         self.port_types = ["COM", "GPIB"]
-
         self.port_properties = {
-            'timeout': 10.0,
-            'baudrate': 9600,
-            'EOL': '\r',
+            "timeout": 10.0,
+            "baudrate": 9600,
+            "EOL": "\r",
         }
 
-    def set_GUIparameter(self):
+        # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.use_voltage_source: bool = True
+        self.source_voltage: float = 0.0
+        self.source_voltage_range: float = 10.0
+        self.source_current_limit: float = 2.5e-5
+        self.nplc: float = 0.1
+        self.current_range: float | None = None
+        self.average_count: int = 1
+        self.use_autozero: bool = True
+        self.perform_zero_check: bool = True
+        self.use_zero_correction: bool = True
 
-        GUIparameter = {
+        self.current: float = float("nan")
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
+        return {
             "Use voltage source": True,
             "Source voltage in V": "0.0",
-            "Source voltage range": ['10 V', '50 V', '500 V'],
-            "Source current limit": ['25 µA', '250 µA', '2.5 mA', '25 mA'],
+            "Source voltage range": list(SOURCE_VOLTAGE_RANGES),
+            "Source current limit": list(SOURCE_CURRENT_LIMITS),
             "": None,
-            "Rate": ['Fast', 'Medium', 'Slow'],
-            "Current range": ['Auto', '20 mA', '2 mA', '200 µA', '20 µA', '2 µA', '200 nA', '20 nA', '2 nA'],
+            "Rate": list(RATES),
+            "Current range": list(CURRENT_RANGES),
             "Average": 1,
             " ": None,
             "Autozero": True,
             "Perform zero check": True,
             "Use zero correction": True,
         }
-        return GUIparameter
 
-    def get_GUIparameter(self, parameter={}):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+        self.gui_parameters = parameters
 
-        self.use_voltage_source = parameter['Use voltage source']
-        self.rate = parameter['Rate']
-        self.current_range = parameter['Current range']
+    def initialize(self) -> None:
+        """Reset the instrument."""
+        self.reset()
 
-        self.source_voltage = parameter['Source voltage in V']
-        self.source_voltage_range = parameter['Source voltage range']
-        self.source_current_limit = parameter['Source current limit']
-
-        self.average_count = int(parameter['Average'])
-
-        self.use_autozero = parameter["Autozero"]
-        self.perform_zero_check = parameter["Perform zero check"]
-        self.use_zero_correction = parameter["Use zero correction"]
-
-    def initialize(self):
-        # called only once at the start of the measurement
-
-        # self.port.write('*IDN?')
-        # result = self.port.read()
-        # print(result)
-
-        # Parameter checking
-        if self.average_count > 100:
-            self.stop_Measurement("The number of averages must be equal or below 100.")
-            return False
-
-        if self.average_count < 1:
-            self.stop_Measurement("The number of averages must be above 0.")
-            return False
-
-        self.port.write("*RST")
-        # self.port.write(':ARM:COUN 1')
-
-    def configure(self):
+    def configure(self) -> None:
+        """Check the GUI parameters, then set filters, rate, zero correction, current range and voltage source."""
+        self.convert_gui_parameters()
 
         # Filters
-        self.port.write(':SENS:MED:STAT OFF')
-        self.port.write(':SENS:AVER:ADV:STAT OFF')
+        self.set_median_filter(median_filter=False)
+        self.set_advanced_filter(advanced_filter=False)
 
         if self.average_count == 1:
-            self.port.write(':SENS:AVER:STAT OFF')
+            self.set_average(average=False)
         else:
-            self.port.write(':SENS:AVER:STAT ON')
-            self.port.write(':SENS:AVER:TCON REP')
-            self.port.write(':SENS:AVER:COUN %i' % self.average_count)
+            self.set_average(average=True)
+            self.set_average_control("REP")
+            self.set_average_count(self.average_count)
 
-        # Rate
-        if self.rate == 'Fast':
-            self.port.write('CURR:NPLC 0.1')
-        elif self.rate == 'Medium':
-            self.port.write('CURR:NPLC 1')
-        elif self.rate == 'Slow':
-            self.port.write('CURR:NPLC 5')
+        self.set_nplc(self.nplc)
 
-        # Zero check
+        # Zero check on the 2 nA range, acquiring the value of the zero correction
         if self.perform_zero_check:
-            self.port.write("CURR:RANG:AUTO OFF")
+            self.set_autorange(autorange=False)
+            self.set_current_range(ZERO_CHECK_RANGE)
+            self.set_zero_check(zero_check=True)
+            self.initiate()
+            self.acquire_zero_correction()
 
-            # step: change to 2nA range
-            self.port.write("CURR:RANG 2e-9")
+        self.set_zero_check(zero_check=False)
+        self.set_zero_correction(zero_correction=self.use_zero_correction)
+        self.set_autozero(autozero=self.use_autozero)
 
-            self.port.write(':SYST:ZCH:STAT ON')
-            self.port.write('INIT')
-            self.port.write(':SYST:ZCOR:ACQ')  # Acquire zero correct value.
-
-        self.port.write(':SYST:ZCH:STAT OFF')
-
-        # Zero correction
-        # If user needs zero correction on we have to switch it on
-        if self.use_zero_correction:
-            self.port.write(':SYST:ZCOR ON')
+        if self.current_range is None:
+            self.set_autorange(autorange=True)
         else:
-            self.port.write(':SYST:ZCOR OFF')
-
-        # Autozero
-        if self.use_autozero:
-            self.port.write("SYST:AZER ON")
-        else:
-            self.port.write("SYST:AZER OFF")
-
-        # Current range
-        if self.current_range == 'Auto':
-            self.port.write("CURR:RANG:AUTO ON")
-        elif self.current_range.replace(" ", "") == '20mA':
-            self.port.write("CURR:RANG 2e-2")
-        elif self.current_range.replace(" ", "") == '2mA':
-            self.port.write("CURR:RANG 2e-3")
-        elif self.current_range.replace(" ", "") == '200µA':
-            self.port.write("CURR:RANG 2e-4")
-        elif self.current_range.replace(" ", "") == '20µA':
-            self.port.write("CURR:RANG 2e-5")
-        elif self.current_range.replace(" ", "") == '2µA':
-            self.port.write("CURR:RANG 2e-6")
-        elif self.current_range.replace(" ", "") == '200nA':
-            self.port.write("CURR:RANG 2e-7")
-        elif self.current_range.replace(" ", "") == '20nA':
-            self.port.write("CURR:RANG 2e-8")
-        elif self.current_range.replace(" ", "") == '2nA':
-            self.port.write("CURR:RANG 2e-9")
+            self.set_current_range(self.current_range)
 
         if self.use_voltage_source:
-            # Source voltage range
-            if self.source_voltage_range == '10 V':
-                self.port.write("SOUR:VOLT:RANG 10")
-            elif self.source_voltage_range == '50 V':
-                self.port.write("SOUR:VOLT:RANG 50")
-            elif self.source_voltage_range == '500 V':
-                self.port.write("SOUR:VOLT:RANG 500")
+            self.set_source_voltage_range(self.source_voltage_range)
+            self.set_source_current_limit(self.source_current_limit)
+            self.set_source_voltage(self.source_voltage)
 
-            # Source current limit
-            if self.source_current_limit == '25 µA':
-                self.port.write("SOUR:VOLT:ILIM 2.5e-5")
-            elif self.source_current_limit == '250 µA':
-                self.port.write("SOUR:VOLT:ILIM 2.5e-4")
-            elif self.source_current_limit == '2.5 mA':
-                self.port.write("SOUR:VOLT:ILIM 2.5e-3")
-            elif self.source_current_limit == '25 mA':
-                if self.source_voltage_range == '10 V':
-                    self.port.write("SOUR:VOLT:ILIM 2.5e-2")
-                else:
-                    raise Exception("Current limit 25 mA is only available for 10 V voltage range.")
-
-            # Apply voltage
-            if self.source_voltage != "":
-                self.port.write("SOUR:VOLT %f" % float(self.source_voltage))
-            else:
-                raise Exception("No source voltage specified.")
-
-    def poweron(self):
-        if self.use_voltage_source:
-            self.port.write("SOUR:VOLT:STAT ON")
-
-    def reconfigure(self, parameters, keys):
-        # only source voltage may be reconfigured
+    def reconfigure(self, parameters: dict[str, Any], keys: list[str]) -> None:
+        """Change the source voltage during the run; the other parameters are not reconfigured."""
         if "Source voltage in V" in keys:
-            voltage_value = float(parameters["Source voltage in V"])
-            self.port.write("SOUR:VOLT %f" % voltage_value)
+            self.set_source_voltage(self.to_voltage(parameters["Source voltage in V"]))
 
-    def poweroff(self):
+    def poweron(self) -> None:
+        """Switch the voltage source on."""
         if self.use_voltage_source:
-            self.port.write("SOUR:VOLT:STAT OFF")
+            self.set_source_output(source_output=True)
 
-    def measure(self):
-        self.port.write('READ?')
+    def poweroff(self) -> None:
+        """Switch the voltage source off."""
+        if self.use_voltage_source:
+            self.set_source_output(source_output=False)
 
-    def read_result(self):
-        result = self.port.read()
-        self.current = float(result[:result.find(',') - 1])
+    # check_driver: ignore DC014 - the READ? query is split over measure and read_result, so that other instruments
+    # measure while the 6487 integrates; get_current sends it in one call
+    def measure(self) -> None:
+        """Trigger a reading."""
+        self.port.write("READ?")
 
-    def call(self):
+    def read_result(self) -> None:
+        """Read the result of the triggered reading."""
+        self.current = self.parse_current(self.port.read())
+
+    def call(self) -> list[float]:
+        """Return the measured current."""
         return [self.current]
-    
+
+    # --- Helpers ---
+
+    def convert_gui_parameters(self) -> None:
+        """Convert and check the GUI parameters."""
+        parameters = self.gui_parameters
+
+        self.use_voltage_source = bool(parameters.get("Use voltage source", True))
+        self.nplc = lookup(RATES, "Rate", parameters.get("Rate", "Fast"))
+        self.current_range = lookup(CURRENT_RANGES, "Current range", parameters.get("Current range", "Auto"))
+
+        try:
+            self.average_count = int(parameters.get("Average", 1))
+        except (TypeError, ValueError):
+            average = parameters.get("Average")
+            msg = f"Average must be a whole number from {MIN_AVERAGE} to {MAX_AVERAGE}, not '{average}'."
+            raise ValueError(msg) from None
+        if not MIN_AVERAGE <= self.average_count <= MAX_AVERAGE:
+            msg = f"Average must be from {MIN_AVERAGE} to {MAX_AVERAGE}, not {self.average_count}."
+            raise ValueError(msg)
+
+        self.use_autozero = bool(parameters.get("Autozero", True))
+        self.perform_zero_check = bool(parameters.get("Perform zero check", True))
+        self.use_zero_correction = bool(parameters.get("Use zero correction", True))
+
+        if self.use_voltage_source:
+            range_label = parameters.get("Source voltage range", "10 V")
+            limit_label = parameters.get("Source current limit", "25 µA")
+            self.source_voltage_range = lookup(SOURCE_VOLTAGE_RANGES, "Source voltage range", range_label)
+            self.source_current_limit = lookup(SOURCE_CURRENT_LIMITS, "Source current limit", limit_label)
+            if limit_label == HIGH_CURRENT_LIMIT and range_label != HIGH_CURRENT_LIMIT_RANGE:
+                msg = (
+                    f"The source current limit {HIGH_CURRENT_LIMIT} is available only in the "
+                    f"{HIGH_CURRENT_LIMIT_RANGE} source voltage range, not in the {range_label} range."
+                )
+                raise ValueError(msg)
+            self.source_voltage = self.to_voltage(parameters.get("Source voltage in V", "0.0"))
+
+    @staticmethod
+    def to_voltage(voltage: Any) -> float:  # noqa: ANN401 - a GUI value of any type
+        """Convert the source voltage of the GUI to a float."""
+        if str(voltage).strip() == "":
+            msg = "No source voltage specified. Enter the source voltage in V."
+            raise ValueError(msg)
+        try:
+            return float(voltage)
+        except (TypeError, ValueError):
+            msg = f"The source voltage must be a number in V, not '{voltage}'."
+            raise ValueError(msg) from None
+
+    @staticmethod
+    def parse_current(reading: str) -> float:
+        """Return the current of a reading like '+1.234567E-09A,+1.0E+00,+0.0E+00' (the unit 'A' is cut off)."""
+        return float(reading[: reading.find(",") - 1])
+
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument."""
+        return self.port.query("*IDN?")
+
+    @command
+    def reset(self) -> None:
+        """Reset the instrument to its default settings."""
+        self.port.write("*RST")
+
+    @command
+    def set_median_filter(self, median_filter: bool) -> None:
+        """Switch the median filter on or off."""
+        self.port.write(f":SENS:MED:STAT {'ON' if median_filter else 'OFF'}")
+
+    @command
+    def set_advanced_filter(self, advanced_filter: bool) -> None:
+        """Switch the advanced (noise window) filter of the averaging on or off."""
+        self.port.write(f":SENS:AVER:ADV:STAT {'ON' if advanced_filter else 'OFF'}")
+
+    @command
+    def set_average(self, average: bool) -> None:
+        """Switch the averaging filter on or off."""
+        self.port.write(f":SENS:AVER:STAT {'ON' if average else 'OFF'}")
+
+    @command
+    def set_average_control(self, average_control: AverageControl) -> None:
+        """Set the averaging filter to repeating (REP) or moving (MOV)."""
+        self.port.write(f":SENS:AVER:TCON {average_control}")
+
+    @command
+    def set_average_count(self, average_count: int) -> None:
+        """Set the number of readings that are averaged, from 1 to 100."""
+        self.port.write(f":SENS:AVER:COUN {int(average_count)}")
+
+    @command
+    def set_nplc(self, nplc: float) -> None:
+        """Set the integration time in number of power line cycles."""
+        self.port.write(f"CURR:NPLC {nplc:g}")
+
+    @command
+    def set_autorange(self, autorange: bool) -> None:
+        """Switch the autorange of the current measurement on or off."""
+        self.port.write(f"CURR:RANG:AUTO {'ON' if autorange else 'OFF'}")
+
+    @command
+    def set_current_range(self, current_range: Amperes) -> None:
+        """Set the current measurement range; the instrument picks the range that fits the given current."""
+        self.port.write(f"CURR:RANG {current_range:g}")
+
+    @command
+    def set_zero_check(self, zero_check: bool) -> None:
+        """Switch the zero check on or off."""
+        self.port.write(f":SYST:ZCH:STAT {'ON' if zero_check else 'OFF'}")
+
+    @command
+    def initiate(self) -> None:
+        """Start a measurement (INIT), e.g. to take the reading for the zero correction."""
+        self.port.write("INIT")
+
+    @command
+    def acquire_zero_correction(self) -> None:
+        """Acquire the value of the zero correction; the zero check must be on."""
+        self.port.write(":SYST:ZCOR:ACQ")
+
+    @command
+    def set_zero_correction(self, zero_correction: bool) -> None:
+        """Switch the zero correction on or off."""
+        self.port.write(f":SYST:ZCOR {'ON' if zero_correction else 'OFF'}")
+
+    @command
+    def set_autozero(self, autozero: bool) -> None:
+        """Switch the autozero on or off; autozero corrects temperature drifts but slows down the readings."""
+        self.port.write(f"SYST:AZER {'ON' if autozero else 'OFF'}")
+
+    @command
+    def set_source_voltage_range(self, source_voltage_range: Volts) -> None:
+        """Set the range of the voltage source: 10, 50 or 500 V."""
+        self.port.write(f"SOUR:VOLT:RANG {source_voltage_range:g}")
+
+    @command
+    def set_source_current_limit(self, source_current_limit: Amperes) -> None:
+        """Set the current limit of the voltage source: 25 µA, 250 µA, 2.5 mA, or 25 mA in the 10 V range."""
+        self.port.write(f"SOUR:VOLT:ILIM {source_current_limit:g}")
+
+    @command
+    def set_source_voltage(self, source_voltage: Volts) -> None:
+        """Set the voltage of the voltage source."""
+        self.port.write(f"SOUR:VOLT {source_voltage:f}")
+
+    @command
+    def set_source_output(self, source_output: bool) -> None:
+        """Switch the output of the voltage source on or off."""
+        self.port.write(f"SOUR:VOLT:STAT {'ON' if source_output else 'OFF'}")
+
+    @command(returns=("current",), reads="last")
+    def get_current(self) -> Amperes:
+        """Trigger a reading and return the measured current."""
+        return self.parse_current(self.port.query("READ?"))
