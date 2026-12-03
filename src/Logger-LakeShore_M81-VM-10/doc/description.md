@@ -41,3 +41,12 @@ The VM-10 contains hardware high pass and low pass filters (corner frequencies 1
 The high pass filter is only offered in AC mode, since it would remove the DC component in DC mode.
 
 Note: the datasheet also lists 30 kHz corner frequencies, but the remote interface manual only documents corner frequencies up to 10 kHz, so this driver offers up to 10 kHz.
+
+## Commands
+
+In Instrument Control the driver offers the commands it uses in a run, acting on the measure channel selected in the
+field "Channel": `get_identification`, `get_module_model`, `preset`, `set_mode`, `set_input_configuration`,
+`set_coupling`, `set_range` (0 V for autorange), `set_nplc`, `set_analog_filter`, `set_filter_optimization`,
+`set_lowpass_filter`, `set_highpass_filter`, `set_resistance_source`, `set_dark_mode`, and the readers
+`get_dc_voltage`, `get_rms_and_dc_voltage` and `get_resistance`. They take the instrument's own spellings (e.g.
+`GROund`, `F1000`, `NOISe`).
