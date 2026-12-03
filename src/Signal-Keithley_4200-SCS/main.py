@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2023-2025 SweepMe! GmbH (sweep-me.net)
-# 
+#
+# Copyright (c) 2023-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -30,254 +30,211 @@
 # * Instrument: Keithley 4200-SCS
 
 from __future__ import annotations
-from pysweepme.EmptyDeviceClass import EmptyDevice
-
-from pysweepme import FolderManager
-FolderManager.addFolderToPATH()
 
 import importlib
-import ProxyClass
-importlib.reload(ProxyClass)
+from pathlib import Path
+from typing import Annotated, Any, Literal
 
-from ProxyClass import Proxy
+import ProxyClass  # libraries/libs_common, the client of the LPTlib server on the 4200-SCS
+from pysweepme.commands import Range, Selector, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# sys.modules is shared by all drivers: reload so that this driver uses its own copy of the client
+importlib.reload(ProxyClass)
+Proxy = ProxyClass.Proxy
+
+PulseChannel = Annotated[int, Selector(), Range(1, 2)]
+Seconds = Annotated[float, Unit("s")]
+Volts = Annotated[float, Unit("V")]
+Ohms = Annotated[float, Unit("Ohm")]
+PulseMode = Literal["Burst", "Continuous", "Trigger burst"]
+
+# Pulse mode -> LPTlib pulse_trig mode
+PULSE_MODES: dict[PulseMode, int] = {"Burst": 0, "Continuous": 1, "Trigger burst": 2}
+
+CHANNELS = ["PMU1 - CH1", "PMU1 - CH2"]
+IMPEDANCES = ["50", "1e6"]
+
+LPTLIB_DLL = Path(r"C:\s4200\sys\bin\lptlib.dll")
+LPTLIB_SERVER_PORT = 8888
+HIGH_IMPEDANCE = 1e6
 
 
 class Device(EmptyDevice):
+    """Driver for the pulse measure units (PMU) of the Keithley 4200-SCS as pulse generator, through LPTlib."""
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the returned variables; the driver returns none."""
+        super().__init__()
+
+        self.shortname = "4200-SCS"
 
         self.variables = []
         self.units = []
         self.plottype = []
         self.savetype = []
 
-        # so far this driver only supports communication via lptlib
-        # if not RUNNING_ON_4200SCS:
-        #     self.port_types = ['GPIB', 'TCPIP']
-            # needed to make the code working with pysweepme where port_manager is only used from __init__
-            # self.port_manager = True
+        # Communication: the LPTlib server on the 4200-SCS, not the port manager (KXCI is not supported yet)
         self.port_manager = False
+        self.port_string: str = ""
+        self.identifier: str = "Keithley_4200-SCS_"
+        self.command_set: str = "LPTlib"
+        self.lpt: Any = None
+        self.param: Any = None
 
-        # self.port_properties = {
-        #     "EOL": "\r\n",
-        #     "timeout": 10.0,
-        #     "TCPIP_EOLwrite": "\x00",
-        #     "TCPIP_EOLread": "\x00",
-        # }
+        # GUI parameters, as given
+        self.gui_parameters: dict[str, Any] = {}
+        self.channel: str = CHANNELS[0]
+        self.card_name: str = "PMU1"
+        self.pulse_channel: int = 1
+        self.card_id: int = 0
 
-        self.pulse_modes = {
-            "Burst": 0,
-            "Continuous": 1,
-            "Trigger burst": 2,
-        }
+        # Values that configure() converts from the GUI parameters
+        self.periodfrequencyvalue: float = 2e-6
+        self.amplitudehilevelvalue: float = 1.0
+        self.offsetlolevelvalue: float = 0.0
+        self.delayphasevalue: float = 0.0
+        self.dutycyclepulsewidthvalue: float = 1e-6
+        self.rise_time: float = 100e-9
+        self.fall_time: float = 100e-9
+        self.impedance: float = 50.0
 
     @staticmethod
     def find_ports() -> list[str]:
-        """Find available ports."""
-        # If the lptlib.dll exists, the driver is probably running on the device.
-        # Exemption: If Clarius is installed on the PC running SweepMe!, the dll also exists there.
-        dll_path = r"C:\s4200\sys\bin\lptlib.dll"
-        return ["LPTlib via localhost"] if Path(dll_path).exists() else ["LPTlib via xxx.xxx.xxx.xxx"]
+        """Offer the LPTlib server on this computer if the LPTlib DLL exists, otherwise a template for its address."""
+        # The DLL also exists on a PC with Clarius installed
+        return ["LPTlib via localhost"] if LPTLIB_DLL.exists() else ["LPTlib via xxx.xxx.xxx.xxx"]
 
-    def set_GUIparameter(self) -> dict:
-        """Set initial GUI parameter in SweepMe!."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
         return {
-            "SweepMode": [None],
-            "Channel": ["PMU1 - CH1", "PMU1 - CH2"],
-
+            "SweepMode": ["None"],
+            "Channel": CHANNELS,
             "Waveform": ["Pulse"],
-            "PeriodFrequency": ["Period in s"],  # "Frequency in Hz"],
+            "PeriodFrequency": ["Period in s"],
             "PeriodFrequencyValue": 2e-6,
-            "AmplitudeHiLevel": ["High level in V"],  # "Amplitude in V"],
+            "AmplitudeHiLevel": ["High level in V"],
             "AmplitudeHiLevelValue": 1.0,
-            "OffsetLoLevel": ["Low level in V"],  # "Offset in V"],
+            "OffsetLoLevel": ["Low level in V"],
             "OffsetLoLevelValue": 0.0,
-            "DelayPhase": ["Delay in s"],  # "Phase in deg"],
+            "DelayPhase": ["Delay in s"],
             "DelayPhaseValue": 0.0,
-            "DutyCyclePulseWidth": ["Pulse width in s"],  # "Duty cycle in %",],
+            "DutyCyclePulseWidth": ["Pulse width in s"],
             "DutyCyclePulseWidthValue": 1e-6,
-
             "RiseTime": 100e-9,
             "FallTime": 100e-9,
-
-            "Impedance": ["50", "1e6"],
-
-            # "OperationMode": ["Range 20 V (slow)", "Range 5 V (fast)"]
+            "Impedance": IMPEDANCES,
         }
-        
-    def get_GUIparameter(self, parameter: dict) -> None:
-        """Update parameter from SweepMe! GUI."""
-        self.port_string = parameter['Port']
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections of the GUI; they are converted and checked in configure()."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", "")
         self.identifier = "Keithley_4200-SCS_" + self.port_string
 
-        self.waveform = parameter['Waveform']
-        self.periodfrequency = parameter['PeriodFrequency']
-        self.periodfrequencyvalue = float(parameter['PeriodFrequencyValue'])
-        self.amplitudehilevel = parameter['AmplitudeHiLevel']
-        self.amplitudehilevelvalue = float(parameter['AmplitudeHiLevelValue'])
-        self.offsetlolevel = parameter['OffsetLoLevel']
-        self.offsetlolevelvalue = float(parameter['OffsetLoLevelValue'])
-        self.dutycyclepulsewidth = parameter['DutyCyclePulseWidth']
-        self.dutycyclepulsewidthvalue = float(parameter['DutyCyclePulseWidthValue'])
-        self.delayphase = parameter['DelayPhase']
-        self.delayphasevalue = float(parameter['DelayPhaseValue'])
-        self.impedance_value = parameter['Impedance']
+        self.channel = parameters.get("Channel", CHANNELS[0])
+        self.shortname = f"4200-SCS {self.channel}"
 
-        self.rise_time = parameter['RiseTime']
-        self.fall_time = parameter['FallTime']
-
-        self.channel = parameter["Channel"]
-
+    def connect(self) -> None:
+        """Connect to the LPTlib server and look up the PMU card of the selected channel."""
+        if self.channel not in CHANNELS:
+            msg = f"Channel '{self.channel}' is not supported. Choose one of {', '.join(CHANNELS)}."
+            raise ValueError(msg)
         self.card_name = self.channel.split("-")[0].strip()
         self.pulse_channel = int(self.channel.split("-")[1][-1])
 
-        self.shortname = "4200-SCS %s" % parameter["Channel"]
-
-    def connect(self) -> None:
-        """Connect to the Keithley 4200-SCS Signal Generator."""
-        if self.port_manager:
-            self.command_set = 'US'  # "US" user mode, "LPTlib", # check manual p. 677/1510
-
-            # very important, triggers a (DCL) in KXCI, seems to be essential to read correct values
-            self.port.port.clear()
-
-        else:
-            self.command_set = "LPTlib"  # "US" user mode, "LPTlib", # check manual p. 677/1510
-            self.connect_to_lptlib_server()
-            self.card_id = self.lpt.getinstid(self.card_name)
+        self.command_set = "LPTlib"
+        self.connect_to_lptlib_server()
+        self.card_id = self.lpt.getinstid(self.card_name)
 
     def initialize(self) -> None:
-        """Initialize the Keithley 4200-SCS Signal Generator."""
+        """Stop running pulses, reset all instruments and set up standard pulses, once per port."""
         if self.identifier not in self.device_communication:
-                 
-            if self.command_set == "LPTlib":
-                self.lpt.dev_abort()
-                self.lpt.tstsel(1)
-                self.lpt.devint()  # This command resets all active instruments in the system to their default states.
+            self.lpt.dev_abort()
+            self.lpt.tstsel(1)
+            self.lpt.devint()  # resets all active instruments of the system to their default states
 
-                # setup pulses/waveform
-                self.lpt.pg2_init(self.card_id, mode_id=0)  # set to standard pulse
-                self.lpt.pulse_init(self.card_id)  # reset standard pulse settings to default
-                self.lpt.pulse_trig_source(self.card_id, source=0)  # software trigger
+            self.lpt.pg2_init(self.card_id, mode_id=0)  # standard pulse
+            self.lpt.pulse_init(self.card_id)  # standard pulse settings to default
+            self.lpt.pulse_trig_source(self.card_id, source=0)  # software trigger
 
-            elif self.command_set == "US":
-                options = self.get_options()
-                # print("Options:", options)
-
-                self.clear_buffer()
-                self.set_to_4200()
-                self.set_command_mode("US")
-                self.set_data_service()
-                self.set_resolution(7)
-
-            self.device_communication[self.identifier] = {}  # dictionary that can be filled with further information
+            self.device_communication[self.identifier] = {}
 
     def deinitialize(self) -> None:
-        """Reset device and close connection."""
+        """Reset all instruments and deselect the test station."""
         if self.identifier in self.device_communication:
-
-            if self.command_set == "LPTlib":
-                self.lpt.devint()  # restores default values
-                self.lpt.tstdsl()  # not implemented yet
-                
+            if self.lpt is not None:
+                self.lpt.devint()
+                self.lpt.tstdsl()
             del self.device_communication[self.identifier]
-                     
-    def configure(self):
 
-        self.lpt.rpm_config(self.card_id, self.pulse_channel, self.param.KI_RPM_PATHWAY, self.param.KI_RPM_PULSE)
+    def configure(self) -> None:
+        """Convert the GUI values, then set up the pulse and start the continuous pulse output."""
+        parameters = self.gui_parameters
+        self.periodfrequencyvalue = float(parameters.get("PeriodFrequencyValue", 2e-6))
+        self.amplitudehilevelvalue = float(parameters.get("AmplitudeHiLevelValue", 1.0))
+        self.offsetlolevelvalue = float(parameters.get("OffsetLoLevelValue", 0.0))
+        self.delayphasevalue = float(parameters.get("DelayPhaseValue", 0.0))
+        self.dutycyclepulsewidthvalue = float(parameters.get("DutyCyclePulseWidthValue", 1e-6))
+        self.rise_time = float(parameters.get("RiseTime", 100e-9))
+        self.fall_time = float(parameters.get("FallTime", 100e-9))
+        self.impedance = float(parameters.get("Impedance", IMPEDANCES[0]))
 
-        # needed for later implementation of burst mode
-        # pulse_count = 10
-        # self.lpt.pulse_burst_count(self.card_id, self.pulse_channel, pulse_count)
+        self.select_pulse_pathway(self.pulse_channel)
+        self.set_pulse_load(self.pulse_channel, self.impedance)
 
-        self.lpt.pulse_load(self.card_id, self.pulse_channel, float(self.impedance_value))
-
-        if float(self.impedance_value) >= 1e6:
-            voltage_range_threshold = 10.0
-        else:
-            voltage_range_threshold = 5.0
-
+        # The 5 V range reaches 10 V into a high impedance load, else 5 V
+        voltage_range_threshold = 10.0 if self.impedance >= HIGH_IMPEDANCE else 5.0
         if max(abs(self.amplitudehilevelvalue), abs(self.offsetlolevelvalue)) > voltage_range_threshold:
             voltage_range = 20.0
         else:
             voltage_range = 5.0
+        self.set_pulse_range(self.pulse_channel, voltage_range)
 
-        self.lpt.pulse_range(
-            self.card_id,
-            self.pulse_channel,
-            voltage_range,
-        )
+        self.set_pulse_delay(self.pulse_channel, self.delayphasevalue)
+        self.set_pulse_period(self.pulse_channel, self.periodfrequencyvalue)
+        self.set_pulse_width(self.pulse_channel, self.dutycyclepulsewidthvalue)
+        self.set_pulse_rise_time(self.pulse_channel, self.rise_time)
+        self.set_pulse_fall_time(self.pulse_channel, self.fall_time)
+        self.set_pulse_high_level(self.pulse_channel, self.amplitudehilevelvalue)
+        self.set_pulse_low_level(self.pulse_channel, self.offsetlolevelvalue)
 
-        self.lpt.pulse_delay(self.card_id, self.pulse_channel, float(self.delayphasevalue))
-        self.lpt.pulse_period(self.card_id, self.pulse_channel, float(self.periodfrequencyvalue))
-        self.lpt.pulse_width(self.card_id, self.pulse_channel, float(self.dutycyclepulsewidthvalue))
-        self.lpt.pulse_rise(self.card_id, self.pulse_channel, float(self.rise_time))
-        self.lpt.pulse_fall(self.card_id, self.pulse_channel, float(self.fall_time))
-        self.lpt.pulse_vhigh(self.card_id, self.pulse_channel, float(self.amplitudehilevelvalue))
-        self.lpt.pulse_vlow(self.card_id, self.pulse_channel, float(self.offsetlolevelvalue))
+        # Sets the mode and starts the pulses; a burst mode would have to be sent once by one channel only
+        self.set_pulse_mode("Continuous")
 
-        # change the mode and triggers the pulse
-        # TODO: in case of burst, it must be sent only once for the master
+    def unconfigure(self) -> None:
+        """Nothing to undo; the output is switched off in poweroff()."""
 
-        pulse_mode = self.pulse_modes["Continuous"]
-        self.lpt.pulse_trig(self.card_id, pulse_mode)
+    def poweron(self) -> None:
+        """Switch the pulse output on."""
+        self.set_pulse_output(self.pulse_channel, output=True)
 
-    def unconfigure(self):
-        pass
+    def poweroff(self) -> None:
+        """Switch the pulse output off."""
+        self.set_pulse_output(self.pulse_channel, output=False)
 
-    def poweron(self):
-
-        self.lpt.pulse_output(
-            self.card_id,
-            self.pulse_channel,
-            out_state=1
-        )
-
-    
-    def poweroff(self):
-
-        self.lpt.pulse_output(
-            self.card_id,
-            self.pulse_channel,
-            out_state=0
-        )
-
-    def apply(self):
+    def apply(self) -> None:
+        """No sweep mode is offered; the sweep value is only checked to be a number."""
         self.value = float(self.value)
 
-    def trigger_ready(self):
-        pass
-
-    def measure(self):
-        pass
-
-    def request_result(self):
-        pass
-
-    def read_result(self):
-        pass
-
-    def call(self):
+    def call(self) -> list[Any]:
+        """Return no values."""
         return []
 
-
-    # """ here, convenience functions start """
+    # ------------------------------------------------------------------------------------------------------------------
+    # Helpers
 
     def connect_to_lptlib_server(self) -> None:
-        """Connect to the LPTlib server running on the 4200-SCS device."""
+        """Connect to the LPTlib server running on the 4200-SCS."""
         if "localhost" in self.port_string.lower():
-            # SweepMe! is running on the 4200-SCS device
+            # SweepMe! runs on the 4200-SCS itself
             tcp_ip = "localhost"
-            tcp_port = 8888
-
+            tcp_port = LPTLIB_SERVER_PORT
         else:
             tcp_ip_port = self.port_string[11:].strip()  # removing "LPTlib via "
             tcp_ip_port_split = tcp_ip_port.split(":")  # in case a port is given
-
             tcp_ip = tcp_ip_port_split[0]
-            tcp_port = int(tcp_ip_port_split[1]) if len(tcp_ip_port_split) == 2 else 8888
+            tcp_port = int(tcp_ip_port_split[1]) if len(tcp_ip_port_split) == 2 else LPTLIB_SERVER_PORT  # noqa: PLR2004
 
         self.lpt = Proxy(tcp_ip, tcp_port, "lpt")
         self.param = Proxy(tcp_ip, tcp_port, "param")
@@ -285,235 +242,74 @@ class Device(EmptyDevice):
         try:
             self.lpt.initialize()
         except ConnectionRefusedError as e:
-            msg = ("Unable to connect to a lptlib server application running on the 4200-SCS. Please check your"
-                   "network settings and make sure the server application is running.")
+            msg = (
+                f"Cannot connect to the LPTlib server at {tcp_ip}:{tcp_port}. Check the network settings and that the "
+                "LPTlib server application runs on the 4200-SCS."
+            )
             raise ConnectionRefusedError(msg) from e
         except Exception as e:
-            msg = "Error during lpt.initialize"
-            raise Exception(msg) from e
+            msg = f"The LPTlib server at {tcp_ip}:{tcp_port} failed to initialize: {e}"
+            raise ConnectionError(msg) from e
 
+    # ------------------------------------------------------------------------------------------------------------------
+    # Communication commands (LPTlib functions of the PMU card)
 
-    # Wrapped Functions - Most are for US command set
+    @command
+    def select_pulse_pathway(self, channel: PulseChannel) -> None:
+        """Connect the channel to the pulse path of an RPM remote amplifier/switch, if one is installed."""
+        self.lpt.rpm_config(self.card_id, channel, self.param.KI_RPM_PATHWAY, self.param.KI_RPM_PULSE)
 
-    def _tcpip_read(self) -> str | None:
-        """Return port.read() when using TCPIP, otherwise None."""
-        if getattr(self, "port_string", "").startswith("TCPIP"):
-            try:
-                return self.port.read()
-            except Exception:
-                return None
-        return None
+    @command
+    def set_pulse_load(self, channel: PulseChannel, load: Ohms) -> None:
+        """Set the load impedance the pulse levels refer to."""
+        self.lpt.pulse_load(self.card_id, channel, load)
 
-    def set_command_mode(self, mode):
-        """
-        mode:
-            US -> user mode
-            UL -> usrlib
-        """
+    @command
+    def set_pulse_range(self, channel: PulseChannel, voltage_range: Volts) -> None:
+        """Set the voltage range of the pulse output (5 V or 20 V into a high impedance)."""
+        self.lpt.pulse_range(self.card_id, channel, voltage_range)
 
-        self.port.write(f"{mode}")
+    @command
+    def set_pulse_delay(self, channel: PulseChannel, delay: Seconds) -> None:
+        """Set the delay of the pulse within the period."""
+        self.lpt.pulse_delay(self.card_id, channel, delay)
 
-        return self._tcpip_read()
+    @command
+    def set_pulse_period(self, channel: PulseChannel, period: Seconds) -> None:
+        """Set the pulse period."""
+        self.lpt.pulse_period(self.card_id, channel, period)
 
-    def get_identifier(self):
-        self.port.write("*IDN?")
-        return self.port.read()
+    @command
+    def set_pulse_width(self, channel: PulseChannel, pulse_width: Seconds) -> None:
+        """Set the pulse width."""
+        self.lpt.pulse_width(self.card_id, channel, pulse_width)
 
-    def get_options(self):
-        self.port.write("*OPT?")
-        return self.port.read()
-    
-    def set_resolution(self, resolution):
-        if self.command_set == 'US':
-            self.port.write(f"RS {int(resolution)}")
-        return self._tcpip_read()
-        
-    def set_current_range(self, channel, current_range, compliance):
-        if self.command_set == 'US':
-            self.port.write(f"RI {channel}, {current_range}, {compliance}")
-        return self._tcpip_read()
+    @command
+    def set_pulse_rise_time(self, channel: PulseChannel, rise_time: Seconds) -> None:
+        """Set the rise time of the pulse."""
+        self.lpt.pulse_rise(self.card_id, channel, rise_time)
 
-    def set_current_range_limited(self, channel, current) -> str | None:
-        if self.command_set == 'US':
-            self.port.write(f"RG {channel}, {current}")
-        return self._tcpip_read()
+    @command
+    def set_pulse_fall_time(self, channel: PulseChannel, fall_time: Seconds) -> None:
+        """Set the fall time of the pulse."""
+        self.lpt.pulse_fall(self.card_id, channel, fall_time)
 
-    def switch_off(self, channel) -> str | None:
-        if self.command_set == 'US':
-            self.port.write(f"DV{channel}")
-        return self._tcpip_read()
+    @command
+    def set_pulse_high_level(self, channel: PulseChannel, high_level: Volts) -> None:
+        """Set the high level of the pulse."""
+        self.lpt.pulse_vhigh(self.card_id, channel, high_level)
 
-    def clear_buffer(self) -> str | None:
-        self.port.write("BC")
-        return self._tcpip_read()
+    @command
+    def set_pulse_low_level(self, channel: PulseChannel, low_level: Volts) -> None:
+        """Set the low level of the pulse."""
+        self.lpt.pulse_vlow(self.card_id, channel, low_level)
 
-    def set_to_4200(self) -> str | None:
-        self.port.write("EM 1,0")  # set to 4200 mode for this session
-        return self._tcpip_read()
+    @command
+    def set_pulse_mode(self, pulse_mode: PulseMode) -> None:
+        """Set the pulse mode of the card and start the pulses."""
+        self.lpt.pulse_trig(self.card_id, PULSE_MODES[pulse_mode])
 
-    def enable_user_mode(self) -> str | None:
-        self.port.write("US")  # user mode
-        return self._tcpip_read()
-
-    def set_data_service(self) -> str | None:
-        if self.command_set == 'US':
-            self.port.write("DR0")  # data ready service request
-        return self._tcpip_read()
-
-    def set_integration_time(self, nplc) -> str | None:
-        if self.command_set == 'US':
-            self.port.write("IT" + str(nplc))
-        return self._tcpip_read()
-
-    def set_current(self, channel, current_range, value, protection) -> str | None:
-        if self.command_set == 'US':
-            self.port.write(f"DI{channel}, {current_range}, {value}, {protection}")
-
-        return self._tcpip_read()
-
-    def set_voltage(self, channel, voltage_range, value, protection) -> str | None:
-        if self.command_set == 'US':
-            self.port.write(f"DV{channel}, {voltage_range}, {value}, {protection}")
-
-        return self._tcpip_read()
-
-    def get_voltage(self, channel):
-        if self.command_set == 'US':
-            self.port.write("TV" + str(channel))
-            answer = self.port.read()
-            voltage = float(answer[3:])
-            if voltage > 1e37:
-                voltage = float('nan')
-            return voltage
-            
-        # • N: Normal
-        # • L: Interval too short
-        # • V: Overflow reading (A/D converter saturated)
-        # • X: Oscillation
-        # • C: This channel in compliance
-        # • T: Other channel in compliance
-
-    def get_current(self, channel):
-        if self.command_set == 'US':
-            self.port.write("TI" + str(channel))
-            answer = self.port.read()
-            current = float(answer[3:])
-            if current > 1e37:
-                current = float('nan')
-            return current
-
-    def set_pulse_impedance(self, channel, impedance) -> str | None:
-    
-        impedance = float(impedance)
-        if impedance < 1.0:
-            raise ValueError(f"Impedance of {impedance} too low. Must be between 1.0 and 1e6.")
-        elif impedance > 1e6:
-            raise ValueError(f"Impedance of {impedance} too high. Must be between 1.0 and 1e6.")
-    
-        self.port.write(f"PD {channel}, {impedance}")
-        return self._tcpip_read()
-
-    def set_pulse_trigger_mode(self, channel, mode, count):
-        """
-        
-        Mode:
-            Burst mode: 0
-            Continuous: 1 (default)
-            Trigger burst: 2
-
-        Count:
-            Burst or trigger burst only: Pulse count in number of pulses: 1 to 232-1; set to 1 for
-            continuous (default 1)            
-        """
-    
-        self.port.write(f"PG {channel}, {mode}, {count}")
-        return self._tcpip_read()
-
-    def set_pulse_stop(self, channel) -> str | None:
-    
-        self.port.write(f"PH {channel}")
-        return self._tcpip_read()
-
-    def set_pulse_output(self, channel, output) -> str | None:
-        
-        self.port.write(f"PO {channel}, {output}")
-        return self._tcpip_read()
-
-    def set_pulse_reset(self, channel) -> str | None:
-    
-        self.port.write(f"PS {channel}")
-        return self._tcpip_read()
-
-    def set_pulse_timing(self, channel, period, width, rise_time, fall_time) -> str | None:
-        
-        self.port.write(f"PT {channel}, {period}, {width}, {rise_time}, {fall_time}")
-        return self._tcpip_read()
-
-    def set_pulse_levels(self, channel, pulse_high, pulse_low, range, current_limit) -> str | None:
-        """
-        This command sets pulse high, pulse low, range, and current limit independently for each channel of the selected
-        pulse card.
-        """
-        self.port.write(f"PV {channel}, {pulse_high}, {pulse_low}, {range}, {current_limit}")
-        return self._tcpip_read()
-
-    def set_pulse_output_parameters(self, channel, pulse_delay, trigger_polarity) -> str | None:
-        """
-        This command sets the trigger output parameters for pulse delay and trigger polarity.
-        """
-        self.port.write(f"TO {channel}, {pulse_delay}, {trigger_polarity}")
-        return self._tcpip_read()
-
-    def set_pulse_source(self, channel, trigger_source) -> str | None:
-        """
-        This command sets the trigger source that is used to trigger the pulse card to start its output.
-        """
-        self.port.write(f"TS {channel}, {trigger_source}")
-        return self._tcpip_read()
-
-    def kult_get_module_description(self, library, module):
-
-        """ returns a description of the Library module
-
-        Attention: only works after EX command has been used before
-        """
-        self.port.write(f"GD {library} {module}")
-        return self.port.read()
-
-    def kult_execute_module(self, library, module, *args):
-
-        arguments = ", ".join([str(x) for x in args])
-        self.port.write(f"EX {library} {module}({arguments})")
-
-        if self.port_string.startswith("TCPIP"):
-            answer = self.port.read()
-            print("EX TCPIP read:", answer)
-            # return answer
-        return self.port.read()
-
-    def kult_abort(self):
-        self.port.write("AB")
-
-    def kult_get_parameter(self, name_or_index, num_values=None):
-
-        """
-        retrieves information about the function arguments
-
-        Args:
-            name_or_index: define parameter by name using string or by index using integer
-            num_values: in case of an array, the number of values can be defined
-
-        Returns:
-
-        """
-
-        if isinstance(name_or_index, str):
-            command = f"GN {name_or_index}"
-            if num_values:
-                command += " %i" % int(num_values)
-            self.port.write(command)
-        elif isinstance(name_or_index, int):
-            command = f"GP {str(name_or_index)}"
-            if num_values:
-                command += " %i" % int(num_values)
-            self.port.write(command)
+    @command
+    def set_pulse_output(self, channel: PulseChannel, output: bool) -> None:
+        """Switch the pulse output of the channel on or off."""
+        self.lpt.pulse_output(self.card_id, channel, out_state=int(output))
