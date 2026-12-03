@@ -1,0 +1,22 @@
+# driver: Switch-Arduino_PWM
+# parameter: SweepMode = 'PWM voltage in V'
+# parameter: Idle voltage in V = '1.0'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-Arduino_PWM'
+parameters	O	variables=['PWM voltage']
+parameters	O	units=['V']
+initialize	R	Ready
+configure	W	51
+p1.apply	W	127
+p1.call	V	[2.5]
+p2.apply	W	255
+p2.call	V	[6]
+unconfigure	W	51
