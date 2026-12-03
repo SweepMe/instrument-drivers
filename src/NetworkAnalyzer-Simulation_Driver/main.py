@@ -31,8 +31,7 @@
 
 from __future__ import annotations
 
-import time
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from pysweepme.commands import Range, Unit, command
@@ -46,6 +45,13 @@ DecibelsList = list[Decibels]
 Degrees = Annotated[float, Unit("deg")]
 DegreesList = list[Degrees]
 SParameter = Literal["S11", "S12", "S21", "S22"]
+
+FREQUENCY_STEP_TYPES = ("Frequency step in Hz", "Logarithmic points")
+
+
+def parse_terminals(terminals: str) -> list[int]:
+    """Return the terminal numbers of a comma-separated text; spaces, empty and non-numeric tokens are skipped."""
+    return [int(token) for token in str(terminals).replace(" ", "").split(",") if token.isdigit()]
 
 
 class Device(EmptyDevice):
@@ -67,10 +73,12 @@ class Device(EmptyDevice):
         self.savetype = [True]
 
         # Measurement Parameters
+        self.gui_parameters: dict[str, Any] = {}
         self.frequency_start: float = 1e9
         self.frequency_end: float = 5e9
         self.frequency_type: str = "Frequency step in Hz"
         self.f_steps_points: float = 0.1e9
+        self._points: int = 51
 
         self.terminals: list[int] = []
         self.s_parameter: str = ""
@@ -78,44 +86,35 @@ class Device(EmptyDevice):
         self.power: float = 0.0  # dBm
         self.no_noise: bool = False
 
+    # check_driver: ignore DC004 - a hook of the NetworkAnalyzer module
     def find_ports(self) -> list[str]:
-        """This function is called whenever the user presses 'Find ports' button.
-
-        Return a list of strings with possible port items.
-        """
+        """Return the port items offered when the user presses the 'Find ports' button."""
         return ["Port1", "Port2"]
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
         return {
             "Terminals": "1,2",
             "Sparameters": "",
             "SourcePower": ["0", "10", "20", "-10", "-20", "No Noise"],
-
             # All frequencies in Hz
             "FrequencyStart": 1e9,
             "FrequencyEnd": 5e9,
-            "FrequencyStepPointsType": ["Frequency step in Hz", "Logarithmic points"],
+            "FrequencyStepPointsType": list(FREQUENCY_STEP_TYPES),
             "FrequencyStepPoints": 0.1e9,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.frequency_start = float(parameter["FrequencyStart"])
-        self.frequency_end = float(parameter["FrequencyEnd"])
-        self.frequency_type = parameter["FrequencyStepPointsType"]
-        self.f_steps_points = float(parameter["FrequencyStepPoints"])
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set the returned S-parameters; configure() converts the numbers."""
+        self.gui_parameters = parameters
+        self.s_parameter = parameters.get("Sparameters", "")
+        self.terminals = parse_terminals(parameters.get("Terminals", "1,2"))
 
-        # Strip spaces and drop empty tokens so blank, whitespace-only, or trailing-comma input is handled.
-        self.terminals = [int(t) for t in parameter["Terminals"].replace(" ", "").split(",") if t]
-
-        # Reset return parameters
+        # The returned variables depend on the selected S-parameters or terminals
         self.variables = ["Frequency"]
         self.units = ["Hz"]
         self.plottype = [True]
         self.savetype = [True]
-
-        self.s_parameter = parameter["Sparameters"]
 
         if self.s_parameter != "":
             self.variables += self.s_parameter.replace(" ", "").split(",")
@@ -129,20 +128,43 @@ class Device(EmptyDevice):
         self.plottype += [False] * (len(self.variables) - 1)
         self.savetype += [True] * (len(self.variables) - 1)
 
+    def configure(self) -> None:
+        """Convert and validate the GUI parameters."""
+        parameters = self.gui_parameters
+        self.frequency_start = float(parameters.get("FrequencyStart", 1e9))
+        self.frequency_end = float(parameters.get("FrequencyEnd", 5e9))
+        self.frequency_type = parameters.get("FrequencyStepPointsType", "Frequency step in Hz")
+        if self.frequency_type not in FREQUENCY_STEP_TYPES:
+            allowed = list(FREQUENCY_STEP_TYPES)
+            msg = f"Frequency step type '{self.frequency_type}' is not supported. Use one of {allowed}."
+            raise ValueError(msg)
+        self.f_steps_points = float(parameters.get("FrequencyStepPoints", 0.1e9))
+        if self.f_steps_points <= 0:
+            msg = f"Frequency step or number of points must be greater than 0, not {self.f_steps_points}."
+            raise ValueError(msg)
+
+        terminals = str(parameters.get("Terminals", "1,2"))
+        tokens = [token for token in terminals.replace(" ", "").split(",") if token]
+        if self.s_parameter == "" and not all(token.isdigit() for token in tokens):
+            msg = f"Terminals must be a comma-separated list of numbers such as '1,2', not '{terminals}'."
+            raise ValueError(msg)
+
         # SourcePower is a dropdown of dBm levels plus "No Noise"; the power sets the SNR/noise floor.
-        source_power = parameter.get("SourcePower", "0")
+        source_power = str(parameters.get("SourcePower", "0"))
         self.no_noise = source_power == "No Noise"
-        self.power = 0.0 if self.no_noise else float(source_power)
+        try:
+            self.power = 0.0 if self.no_noise else float(source_power)
+        except ValueError:
+            msg = f"Source power must be a number in dBm or 'No Noise', not '{source_power}'."
+            raise ValueError(msg) from None
 
     def call(self) -> list[float]:
         """Return the measurement results. Must return as many values as defined in self.variables."""
         # simulate frequencies
         if self.frequency_type == "Frequency step in Hz":
             frequencies = np.arange(self.frequency_start, self.frequency_end, self.f_steps_points)
-        elif self.frequency_type == "Logarithmic points":
-            frequencies = np.linspace(self.frequency_start, self.frequency_end, int(self.f_steps_points))
         else:
-            frequencies = np.arange(1E9, 5E9, 1E8)
+            frequencies = np.linspace(self.frequency_start, self.frequency_end, int(self.f_steps_points))
         results = [frequencies]
 
         # S-parameters simulation
@@ -152,42 +174,15 @@ class Device(EmptyDevice):
 
         return results
 
-    def simulate_s_parameter(self, array_length: int, phase: float) -> np.ndarray:
-        """Simulate an S-parameter trace of length *array_length*.
-
-        S-parameters are dimensionless wave ratios and do not scale with the source power.
-        A higher source power instead improves the SNR, so the additive measurement noise
-        floor shrinks as the power increases. In "No Noise" mode the clean trace is returned
-        for reproducible tests.
-        """
-        # A passive device: the magnitude stays between 0.05 and 0.95 (-26 dB to -0.4 dB) and the phase rolls off
-        # linearly over the sweep, wrapping around +/-180 deg, as for a line with a delay.
-        x = np.arange(array_length) / 5
-        magnitude = 0.05 + 0.9 * np.sin(x - phase) ** 2
-        s_param = magnitude * np.exp(-1j * (x + phase))
-
-        if self.no_noise:
-            return s_param
-
-        # Source power sets the noise floor: higher power -> higher SNR -> smaller noise.
-        noise_std = self.REFERENCE_NOISE_STD * 10 ** (-self.power / 20)
-        rng = np.random.default_rng()
-        noise = rng.normal(0.0, noise_std, array_length) + 1j * rng.normal(0.0, noise_std, array_length)
-        return s_param + noise
-
-
     # check_driver: ignore DC004 - a hook of the NetworkAnalyzer module
-    def find_calibrations(self, *args, **kwargs) -> list:
-        """Return the names of the simulated calibrations; called by the NetworkAnalyzer module, arguments are ignored."""
+    def find_calibrations(self, *args: object, **kwargs: object) -> list:  # noqa: ARG002
+        """Return the names of the simulated calibrations; called by the NetworkAnalyzer module, arguments ignored."""
         return ["Calibration1", "Calibration2", "Calibration3"]
 
-    """Communication commands, used e.g. by the SweepMe! Instrument Control.
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    # The commands do not need 'initialize' or 'configure'.
 
-    The commands do not need 'initialize' or 'configure'.
-    """
-
-    _points: int = 51
-
+    # check_driver: ignore DC012 - Range is inclusive, but 0 Hz must be refused, and start must be below stop
     @command
     def set_frequency_range(
         self,
@@ -241,3 +236,28 @@ class Device(EmptyDevice):
             (20 * np.log10(np.abs(trace) + 1e-12)).tolist(),
             np.angle(trace, deg=True).tolist(),
         )
+
+    # --- Helpers: the simulated device under test ---
+
+    def simulate_s_parameter(self, array_length: int, phase: float) -> np.ndarray:
+        """Simulate an S-parameter trace of length *array_length*.
+
+        S-parameters are dimensionless wave ratios and do not scale with the source power.
+        A higher source power instead improves the SNR, so the additive measurement noise
+        floor shrinks as the power increases. In "No Noise" mode the clean trace is returned
+        for reproducible tests.
+        """
+        # A passive device: the magnitude stays between 0.05 and 0.95 (-26 dB to -0.4 dB) and the phase rolls off
+        # linearly over the sweep, wrapping around +/-180 deg, as for a line with a delay.
+        x = np.arange(array_length) / 5
+        magnitude = 0.05 + 0.9 * np.sin(x - phase) ** 2
+        s_param = magnitude * np.exp(-1j * (x + phase))
+
+        if self.no_noise:
+            return s_param
+
+        # Source power sets the noise floor: higher power -> higher SNR -> smaller noise.
+        noise_std = self.REFERENCE_NOISE_STD * 10 ** (-self.power / 20)
+        rng = np.random.default_rng()
+        noise = rng.normal(0.0, noise_std, array_length) + 1j * rng.normal(0.0, noise_std, array_length)
+        return s_param + noise
