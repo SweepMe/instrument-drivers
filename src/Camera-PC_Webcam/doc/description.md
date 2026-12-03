@@ -10,13 +10,16 @@ The driver returns the path of each picture, so the Camera module and image widg
 ## Requirements
 
 - Windows with a camera that is not in use by another program.
-- No extra libraries: OpenCV, NumPy and Pillow ship with SweepMe!.
+- No extra libraries: OpenCV and NumPy ship with SweepMe!.
+- The communication commands need pysweepme 1.6.1.5 or newer, shipped with SweepMe! 1.6.1.9.
 
 ## Usage
 
 1. Add the Camera module and select this driver.
-2. Press *Find ports*: the port list holds the indices of the cameras that can be opened, starting at 0. With several
-   cameras, try which index belongs to which camera. An empty port uses index 0.
+2. Press *Find ports*. On Windows the list names each camera after its index, e.g.
+   `0: Integrated Camera, USB 04F2:B6EA rev 6218, serial 0001`, without opening it; elsewhere it holds the indices of
+   the cameras that can be opened, starting at 0. Only the index in front is used to open the camera, so a port of
+   earlier versions (`0`) still works. An empty port uses index 0.
 3. Choose the **FileFormat** `jpg` or `png`.
 
 Several cameras can be used at the same time with one Camera module each.
@@ -35,7 +38,24 @@ Several cameras can be used at the same time with one Camera module each.
 - At the start of the run a first picture `temp_Webcam<index>_before_start.<format>` is taken and discarded, as the
   first frames of many webcams are dark or not yet focused.
 - The run stops with an error if the camera cannot be opened or delivers no image.
+- Resolution, exposure and gain are not set: OpenCV's defaults apply.
+- Which camera has which index decides Windows; unplugging a camera can shift the indices of the others. On Windows
+  the driver opens the cameras through Media Foundation, whose order `get_identification` reads.
+- On Windows, *Find ports* also lists a camera that another program uses; it cannot be opened then.
 
 ## Communication commands
 
-- `take_picture(path)`: take a picture and save it at `path`; the extension decides the file format.
+- `take_picture(path)`: take a picture and save it at `path`; the extension (`.jpg`, `.jpeg` or `.png`) decides the
+  file format.
+- `get_image()`: take a picture and return its pixels as an array of height x width x 3 color values (RGB) from 0 to
+  255.
+- `get_identification()`: return the camera's name, USB vendor and product id, revision and serial number as Windows
+  lists them, e.g. `Integrated Camera, USB 04F2:B6EA rev 6218, serial 0001`. It takes no picture. Many webcams report
+  no serial number (then it says `no serial number`), and integrated cameras often report a placeholder such as
+  `0001`. Windows only.
+
+Further functions for scripts (pysweepme):
+
+- `get_picture_bytes(file_format)`: take a picture and return the bytes of a JPEG or PNG file, e.g. to show the camera
+  live in a program. It is no communication command, because commands answer no bytes.
+- `makePicture(pic_path)`: the name of earlier versions; it calls `take_picture`.
