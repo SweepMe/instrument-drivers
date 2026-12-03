@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2022 SweepMe! GmbH (sweep-me.net)
-# 
+#
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,168 +25,131 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Keysight 815xxA
 
-# SweepMe! device class
-# Type: Switch
-# Device: Keysight 815xxA
+from __future__ import annotations
 
-from ErrorMessage import error, debug
+from typing import Annotated, Any
 
-from EmptyDeviceClass import EmptyDevice  # Class comes with SweepMe!
+from pysweepme.commands import Selector, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# the slot of the attenuator module in the mainframe
+Slot = Annotated[int, Selector()]
+# the channel of the attenuator module
+Channel = Annotated[int, Selector()]
+Decibels = Annotated[float, Unit("dB")]
+Meters = Annotated[float, Unit("m")]
 
 
 class Device(EmptyDevice):
+    """Driver for the Keysight 815xxA optical attenuator modules."""
 
-    description = """
-                  """
+    def __init__(self) -> None:
+        """Define the port and the returned variable."""
+        super().__init__()
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
         self.shortname = "Keysight 815xxA"  # short name will be shown in the sequencer
-        self.variables = ["Attenuation"]  # define as many variables you need
-        self.units = ["dB"]  # make sure that you have as many units as you have variables
-        self.plottype = [True]  # True to plot data, corresponding to self.variables
-        self.savetype = [True]  # True to save data, corresponding to self.variables
+        self.variables = ["Attenuation"]
+        self.units = ["dB"]
+        self.plottype = [True]
+        self.savetype = [True]
 
         self.port_manager = True
         self.port_types = ["GPIB", "TCPIP"]
         self.port_properties = {
-                                  "timeout": 5,
-                                }
+            "timeout": 5,
+        }
 
-        self._last_attenuation = float('nan')
+        self.gui_parameters: dict[str, Any] = {}
+        self.sweepmode: str = "None"
+        self.input_slot: int = 1
+        self.channel: int = 1
+        self.attenuation: float = 0.0
 
-    def set_GUIparameter(self):
-    
-        gui_parameter = {
-                        "SweepMode": ["None", "Attenuation in dB"],
-                        "Channel": ["1", "2"],
-                        "Slot": "1",
-                        "Attenuation in dB": "0",
-                        }
-        
-        return gui_parameter
+        self._last_attenuation = float("nan")
 
-    def get_GUIparameter(self, parameter):
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": ["None", "Attenuation in dB"],
+            "Channel": ["1", "2"],
+            "Slot": "1",
+            "Attenuation in dB": "0",
+        }
 
-        self.sweepmode = parameter["SweepMode"]
-        self.input_slot = parameter["Slot"]
-        self.attenuation = float(parameter["Attenuation in dB"])
-        self.channel = int(parameter["Channel"])
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts them."""
+        self.gui_parameters = parameters
+        self.sweepmode = parameters.get("SweepMode", "None")
 
-    """ here, semantic standard functions start that are called by SweepMe! during a measurement """
-        
-    def initialize(self):
-
-        # identification = self.get_identification()
-        # print("Identification:", identification)
-
+    def initialize(self) -> None:
+        """Reset the instrument."""
         self.reset()
-        
-    def deinitialize(self):
-        pass
 
-    def configure(self):
+    def configure(self) -> None:
+        """Convert the GUI parameters and set the attenuation if it is not swept."""
+        self.input_slot = int(self.gui_parameters.get("Slot", 1))
+        self.channel = int(self.gui_parameters.get("Channel", 1))
+        self.attenuation = float(self.gui_parameters.get("Attenuation in dB", 0))
+
         if self.sweepmode == "None":
-            self.set_attenuation(self.attenuation)
+            self.set_attenuation(self.input_slot, self.channel, self.attenuation)
 
-    def unconfigure(self):
-        pass
+    def apply(self) -> None:
+        """Set the attenuation given as sweep value."""
+        self.set_attenuation(self.input_slot, self.channel, float(self.value))
 
-    def apply(self):
-        self.set_attenuation(self.value)
-                        
-    def measure(self):
-        pass
-                  
-    def call(self):  
+    def call(self) -> list[float]:
+        """Return the last set attenuation."""
         return [self._last_attenuation]
 
-    """ here, python functions start that wrap the SCPI communication commands """
+    # --- Communication commands ---
 
-    def get_identification(self):
-        
-        self.port.write("*IDN?")
-        answer = self.port.read()
-        return answer
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
 
-    def reset(self):
+    @command
+    def reset(self) -> None:
+        """Reset the instrument (*RST)."""
         self.port.write("*RST")
-        
-    def set_attenuation(self, value, channel=None, slot=None):
-        """ set the attenuation in dB """
-        
-        if slot is None:
-            slot = self.input_slot
 
-        if channel is None:
-            channel = self.channel
+    @command(returns=("error",), reads="state")
+    def get_error_message(self) -> str:
+        """Return the next entry of the error queue."""
+        return self.port.query("SYST:ERR?")
 
-        self._last_attenuation = float(value)
-        self.port.write("INP%i:CHAN%i:ATT %1.3fdB" % (int(slot), int(channel), self._last_attenuation))
+    @command
+    def set_attenuation(self, slot: Slot, channel: Channel, attenuation: Decibels) -> None:
+        """Set the attenuation in dB."""
+        self._last_attenuation = float(attenuation)
+        self.port.write(f"INP{int(slot)}:CHAN{int(channel)}:ATT {self._last_attenuation:1.3f}dB")
 
-    def get_attenuation(self, channel=None, slot=None):
-        """ get the attenuation in dB """
-        
-        if slot is None:
-            slot = self.input_slot
+    @command(returns=("attenuation",), reads="setpoint")
+    def get_attenuation(self, slot: Slot, channel: Channel) -> Decibels:
+        """Get the attenuation in dB."""
+        return float(self.port.query(f"INP{int(slot)}:CHAN{int(channel)}:ATT?"))
 
-        if channel is None:
-            channel = self.channel
-    
-        self.port.write("INP%i:CHAN%i:ATT?" % (int(slot), int(channel)))
-        return float(self.port.read())
+    @command
+    def set_offset(self, slot: Slot, channel: Channel, offset: Decibels) -> None:
+        """Set the attenuation offset in dB."""
+        self.port.write(f":INP{int(slot)}:CHAN{int(channel)}:OFFS {float(offset):1.3f}dB")
 
-    def set_offset(self, value, channel=None, slot=None):
-        """ set the offset in dB """
-        
-        if slot is None:
-            slot = self.input_slot
+    @command(returns=("offset",), reads="setpoint")
+    def get_offset(self, slot: Slot, channel: Channel) -> Decibels:
+        """Get the attenuation offset in dB."""
+        return float(self.port.query(f":INP{int(slot)}:CHAN{int(channel)}:OFFS?"))
 
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":INP%i:CHAN%i:OFFS %1.3fdB" % (int(slot), int(channel), float(value)))
-        
-    def get_offset(self, channel=None, slot=None):
-        """ get the offset in dB """
-        
-        if slot is None:
-            slot = self.input_slot
+    @command
+    def set_wavelength(self, slot: Slot, channel: Channel, wavelength: Meters) -> None:
+        """Set the operating wavelength in m."""
+        self.port.write(f":INP{int(slot)}:CHAN{int(channel)}:WAV {float(wavelength):1.3e}")
 
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":INP%i:CHAN%i:OFFS?" % (int(slot), int(channel)))
-        return float(self.port.read())
-        
-    def set_wavelength(self, value, channel=None, slot=None):
-        """ set the operating wavelength """ 
-        
-        if slot is None:
-            slot = self.input_slot
-
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":INP%i:CHAN%i:WAV %1.3e" % (int(slot), int(channel), float(value)))
-        
-    def get_wavelength(self, channel=None, slot=None):
-        """ get the operating wavelength """
-        
-        if slot is None:
-            slot = self.input_slot
-
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":INP%i:CHAN%i:WAV?" % (int(slot), int(channel)))
-        return float(self.port.read())
-        
-    def get_error_message(self):
-    
-        self.port.write("SYST:ERR?")
-        return self.port.read()
-        
+    @command(returns=("wavelength",), reads="setpoint")
+    def get_wavelength(self, slot: Slot, channel: Channel) -> Meters:
+        """Get the operating wavelength in m."""
+        return float(self.port.query(f":INP{int(slot)}:CHAN{int(channel)}:WAV?"))
