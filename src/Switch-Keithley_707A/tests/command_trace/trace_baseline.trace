@@ -1,0 +1,25 @@
+# driver: Switch-Keithley_707A
+# parameter: SweepMode = 'Channels'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::31::INSTR'
+# parameter: Device = 'Switch-Keithley_707A'
+parameters	O	variables=['Channels']
+parameters	O	units=['#']
+port	P	EOL='\\r'
+port	P	timeout=5
+initialize	W	T4X
+configure	W	P0X
+p1.apply	W	P0X
+p1.apply	W	CA1,C12X
+p1.call	V	['A1;C12']
+p2.apply	W	P0X
+p2.apply	W	CB3X
+p2.call	V	['B3']
+unconfigure	W	P0X
