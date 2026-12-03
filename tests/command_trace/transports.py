@@ -147,9 +147,11 @@ class FakePortMixin:
         self.channel.clear()
 
     def write_internal(self, cmd: str | bytes) -> None:
-        """Record a text command; bytes, which pysweepme ports send with the terminator, are recorded as bytes."""
+        """Record a text command; bytes are recorded as bytes with the terminator, as the COM port sends them."""
         if isinstance(cmd, (bytes, bytearray)):
-            self.channel.write_bytes(bytes(cmd))
+            properties = self.port_properties
+            eol = properties.get("EOLwrite") or properties.get("EOL") or ""
+            self.channel.write_bytes(bytes(cmd) + eol.encode(properties.get("encoding") or "latin-1"))
         else:
             self.channel.write_text(cmd)
 
