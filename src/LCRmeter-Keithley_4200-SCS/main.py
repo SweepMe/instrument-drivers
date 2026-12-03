@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -31,234 +31,206 @@
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
+from typing import Annotated, Any, Literal
 
-from pysweepme import FolderManager
+import ProxyClass  # libraries/libs_common, the client of the LPTlib server on the 4200-SCS
+from pysweepme.commands import Label, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
-FolderManager.addFolderToPATH()
-
-import importlib
-import ProxyClass
-
+# sys.modules is shared by all drivers: reload so that this driver uses its own copy of the client
 importlib.reload(ProxyClass)
+Proxy = ProxyClass.Proxy
 
-from ProxyClass import Proxy
+Ohms = Annotated[float, Unit("Ohm")]
+Hertz = Annotated[float, Unit("Hz"), Label("Frequency")]
+Seconds = Annotated[float, Unit("s")]
+DcBias = Annotated[float, Unit("V"), Label("DC bias")]
+AcVoltage = Annotated[float, Unit("V"), Label("AC voltage")]
+MeasureRange = Literal["Auto"]
+
+# GUI label -> LPTlib measure range; only auto range is supported so far
+MEASURE_RANGES: dict[str, MeasureRange] = {"Auto": "Auto"}
+
+# GUI label -> LPTlib speed (KI_CVU_SPEED_FAST, _NORMAL, _QUIET)
+SPEEDS: dict[str, int] = {"Fast": 0, "Normal": 1, "Quiet": 2}
+
+# LPTlib measurement models (KI_CVU_TYPE_...); the driver measures RjX only
+OPERATING_MODES: dict[str, int] = {"ZTH": 0, "RjX": 1, "CpGp": 2, "CsRs": 3, "CpD": 4, "CsD": 5, "YTH": 7}
+
+SWEEP_MODES = ["None", "Frequency in Hz", "Voltage bias in V"]
+
+LPTLIB_DLL = Path(r"C:\s4200\sys\bin\lptlib.dll")
+LPTLIB_SERVER_PORT = 8888
+MIN_FREQUENCY = 1000
 
 
 class Device(EmptyDevice):
-    """Device class for the Keithley 4200-SCS used as LCRmeter."""
-
-    description = "This driver supports two CVU card models: 4210-CVU and 4215-CVU"
+    """Driver for the CVU cards (4210-CVU, 4215-CVU) of the Keithley 4200-SCS, through the LPTlib server."""
 
     def __init__(self) -> None:
-        """Initializes the device class."""
+        """Define the returned variables."""
         super().__init__()
+
+        self.shortname = "Keithley 4200-SCS"
 
         self.variables = ["R", "X", "Frequency", "Voltage bias"]
         self.units = ["Ohm", "Ohm", "Hz", "V"]
         self.plottype = [True, True, True, True]
         self.savetype = [True, True, True, True]
 
-        # Communication Parameter
-        self.port_string: str = "192.168.0.1"
-        self.identifier: str = "Keithley_4200-SCS_" + self.port_string
+        # Communication: the LPTlib server on the 4200-SCS, not the port manager (KXCI is not supported yet)
+        self.port_string: str = ""
+        self.identifier: str = "Keithley_4200-SCS_"
         self.command_set: str = "LPTlib"
+        self.lpt: Any = None
+        self.param: Any = None
 
-        self.lpt: Proxy | None = None
-        self.param: Proxy | None = None
+        # A second CVU card would need the Channel key, which the LCRmeter module does not offer yet
+        self.card_name: str = "CVU1"
+        self.card_id: int = 0
 
-        # Currently, only auto range is used
-        self.measure_range: str = ""
-        self.current_ranges = {
-            "Auto": 0,
-        }
-
-        self.operating_mode: str = ""
-        self.operating_modes = {
-            "ZTH": 0,  # "KI_CVU_TYPE_ZTH"
-            "RjX": 1,  # "KI_CVU_TYPE_RJX"
-            "CpGp": 2,  # "KI_CVU_TYPE_CPGP"
-            "CsRs": 3,  # "KI_CVU_TYPE_CSRS"
-            "CpD": 4,  # "KI_CVU_TYPE_CPD"
-            "CsD": 5,  # "KI_CVU_TYPE_CSD"
-            "YTH": 7,  # "KI_CVU_TYPE_YTH"
-        }
-
-        self.speed: str = ""
-        self.speeds = {
-            "Fast": 0,  # "KI_CVU_SPEED_FAST"
-            "Normal": 1,  # "KI_CVU_SPEED_NORMAL",
-            "Quiet": 2,  # "KI_CVU_SPEED_QUIET",
-        }
-
-        # Device specific properties
-        self.frequency: int = 0
-
-        # in case there is more than one CVU card possible, we need to use the option "Channel" which however
-        # does not yet exist for the LCRmeter module and needs to be added in this case
-        self.card_name = "CVU1"
-        self.card_id: int = 0  # placeholder value
-
-        self.measured_dc_bias: float = 0.0
-        self.measured_frequency: float = 0.0
-        self.resistance: float = 0.0
-        self.reactance: float = 0.0
-
-        self.bias_mode: str = ""
-        self.value_level_rms: float = 0.0
-        self.value_bias: float = 0.0
+        # GUI parameters, as given
+        self.gui_parameters: dict[str, Any] = {}
+        self.sweepmode: str = "None"
+        self.stepmode: str = "None"
+        self.measure_range: str = "Auto"
         self.trigger_type: str = "Internal"
 
-        self.trigger_delay: float = 0.0
-        self.integration: int = 0  # fast
-        self.stepmode: str = "None"
-        self.sweepmode: str = "None"
-        self.shortname = "Keithley 4200-SCS"
+        # Values that configure() converts from the GUI parameters
+        self.value_level_rms: float = 0.02
+        self.value_bias: float = 0.0
+        self.frequency: float = 1000.0
+        self.integration: int = 0
+        self.trigger_delay: float = 0.1
+        self.operating_mode: str = "RjX"
+
+        # Measured values
+        self.resistance: float = float("nan")
+        self.reactance: float = float("nan")
+        self.measured_frequency: float = float("nan")
+        self.measured_dc_bias: float = float("nan")
 
     @staticmethod
     def find_ports() -> list[str]:
-        """Find available ports."""
-        # If the lptlib.dll exists, the driver is probably running on the device.
-        # Exemption: If Clarius is installed on the PC running SweepMe!, the dll also exists there.
-        dll_path = r"C:\s4200\sys\bin\lptlib.dll"
-        return ["LPTlib via localhost"] if Path(dll_path).exists() else ["LPTlib via xxx.xxx.xxx.xxx"]
+        """Offer the LPTlib server on this computer if the LPTlib DLL exists, otherwise a template for its address."""
+        # The DLL also exists on a PC with Clarius installed
+        return ["LPTlib via localhost"] if LPTLIB_DLL.exists() else ["LPTlib via xxx.xxx.xxx.xxx"]
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Set initial GUI parameter in SweepMe!."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
         return {
-            "SweepMode": ["None", "Frequency in Hz", "Voltage bias in V"],
-            "StepMode": ["None", "Frequency in Hz", "Voltage bias in V"],
+            "SweepMode": SWEEP_MODES,
+            "StepMode": SWEEP_MODES,
             "ValueRMS": 0.02,
             "ValueBias": 0.0,
             "Frequency": 1000.0,
-            "Integration": list(self.speeds),
+            "Integration": list(SPEEDS),
             "Trigger": ["Internal"],
             "TriggerDelay": "0.1",
-            "Range": list(self.current_ranges),
+            "Range": list(MEASURE_RANGES),
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Update parameter from SweepMe! GUI."""
-        self.port_string = parameter["Port"]
-
-        self.sweepmode = parameter["SweepMode"]
-        self.stepmode = parameter["StepMode"]
-
-        self.value_level_rms = float(parameter["ValueRMS"])
-        self.value_bias = float(parameter["ValueBias"])
-        self.frequency = float(parameter["Frequency"])
-        self.integration = self.speeds[parameter["Integration"]]
-
-        self.trigger_type = parameter["Trigger"]  # currently unused
-        self.trigger_delay = float(parameter["TriggerDelay"])
-        self.measure_range = parameter["Range"]
-
-        # Only use Resistance and reactance measurement
-        self.operating_mode = "RjX"
-
-    def connect(self) -> None:
-        """Connect to the Keithley 4200-SCS LCRmeter."""
-        if self.port_manager:
-            pass  # not used at the moment because KXCI communication is not supported yet
-            # self.command_set = "US"  # "US" user mode, "LPTlib", # check manual p. 677/1510
-            #
-            # # very important, triggers a (DCL) in KXCI, seems to be essential to read correct values
-            # self.port.port.clear()
-
-        else:
-            self.command_set = "LPTlib"  # "US" user mode, "LPTlib", # check manual p. 677/1510
-            self.connect_to_lptlib_server()
-            self.card_id = self.lpt.getinstid(self.card_name)
-
-    def initialize(self) -> None:
-        """Initialize the Keithley 4200-SCS LCRmeter."""
-        # check for correct use of sweep mode and step mode
-        if self.stepmode != "None" and self.sweepmode == self.stepmode:
-            msg = "Sweep and step mode cannot be the same."
-            raise Exception(msg)
-
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections of the GUI; they are converted and checked in configure()."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", "")
         self.identifier = "Keithley_4200-SCS_" + self.port_string
 
+        self.sweepmode = parameters.get("SweepMode", "None")
+        self.stepmode = parameters.get("StepMode", "None")
+        self.trigger_type = parameters.get("Trigger", "Internal")  # only the internal trigger so far
+        self.measure_range = parameters.get("Range", "Auto")
+
+    def connect(self) -> None:
+        """Connect to the LPTlib server and look up the CVU card."""
+        self.command_set = "LPTlib"
+        self.connect_to_lptlib_server()
+        self.card_id = self.lpt.getinstid(self.card_name)
+
+    def initialize(self) -> None:
+        """Select the test station and reset all instruments, once per port."""
         if self.identifier not in self.device_communication:
-            if self.command_set == "LPTlib":
-                self.lpt.tstsel(1)
-                self.lpt.devint()  # This command resets all active instruments in the system to their default states.
-
-            elif self.command_set == "US":
-                pass  # not used at the moment because KXCI communication is not supported yet
-                # if self.current_range != "Auto":
-                #     msg = "When using KXCI only Auto current range is supported."
-                #     raise Exception(msg)
-                #
-                # self.clear_buffer()
-                # self.set_to_4200()
-                # self.set_command_mode("US")
-                # self.set_data_service()
-                # self.set_resolution(7)
-
-            self.device_communication[self.identifier] = {}  # dictionary that can be filled with further information
+            self.lpt.tstsel(1)
+            self.lpt.devint()  # resets all active instruments of the system to their default states
+            self.device_communication[self.identifier] = {}
 
     def deinitialize(self) -> None:
-        """Reset device and close connection."""
+        """Reset all instruments and deselect the test station."""
         if self.identifier in self.device_communication:
-            if self.command_set == "LPTlib":
-                self.lpt.devint()  # restores default values
-                self.lpt.tstdsl()  # deselects test station
-
+            if self.lpt is not None:
+                self.lpt.devint()
+                self.lpt.tstdsl()
             del self.device_communication[self.identifier]
 
     def configure(self) -> None:
-        """Set bias and measurement parameters with start values from GUI."""
+        """Convert and check the GUI values, then set bias and measurement parameters."""
+        parameters = self.gui_parameters
+        if self.stepmode != "None" and self.sweepmode == self.stepmode:
+            msg = f"Sweep mode and step mode cannot both be '{self.sweepmode}'."
+            raise ValueError(msg)
+
+        self.value_level_rms = float(parameters.get("ValueRMS", 0.02))
+        self.value_bias = float(parameters.get("ValueBias", 0.0))
+        self.frequency = float(parameters.get("Frequency", 1000.0))
+        self.trigger_delay = float(parameters.get("TriggerDelay", "0.1"))
+
+        speed = parameters.get("Integration", "Fast")
+        if speed not in SPEEDS:
+            msg = f"Integration '{speed}' is not supported. Choose one of {', '.join(SPEEDS)}."
+            raise ValueError(msg)
+        self.integration = SPEEDS[speed]
+
+        if self.measure_range not in MEASURE_RANGES:
+            msg = f"Range '{self.measure_range}' is not supported. Choose one of {', '.join(MEASURE_RANGES)}."
+            raise ValueError(msg)
+
+        # The driver measures resistance and reactance only
+        self.operating_mode = "RjX"
+
         self.set_frequency(self.frequency)
         self.set_delay(self.trigger_delay)
-
         self.set_dc_bias(self.value_bias)
         self.set_ac_voltage(self.value_level_rms)
-
-        self.set_measure_range(self.measure_range)
+        self.set_measure_range(MEASURE_RANGES[self.measure_range])
 
     def unconfigure(self) -> None:
-        """Reset device."""
+        """Reset the CVU."""
         self.reset_cvu()
 
     def apply(self) -> None:
-        """Apply settings."""
+        """Set the sweep and the step value."""
         if self.sweepmode != "None":
-            sweep_value = float(self.value)
-            self.handle_set_value(self.sweepmode, sweep_value)
+            self.handle_set_value(self.sweepmode, float(self.value))
 
         if self.stepmode != "None":
-            step_value = float(self.stepvalue)
-            self.handle_set_value(self.stepmode, step_value)
+            self.handle_set_value(self.stepmode, float(self.stepvalue))
 
     def measure(self) -> None:
-        """Retrieve Impedance results from device."""
-        # Only measurement mode RjX is used
+        """Measure resistance and reactance, then the frequency and the DC bias of that measurement."""
         self.resistance, self.reactance = self.measure_impedance()
-
         self.measured_frequency = self.measure_frequency()
         self.measured_dc_bias = self.measure_dc_bias()
 
     def call(self) -> list[float]:
-        """Return ["R", "X", "Frequency", "Voltage bias" or "Voltage level"]."""
+        """Return resistance, reactance, frequency and DC bias."""
         return [self.resistance, self.reactance, self.measured_frequency, self.measured_dc_bias]
 
-    """ here, convenience functions start """
+    # ------------------------------------------------------------------------------------------------------------------
+    # Helpers
 
     def connect_to_lptlib_server(self) -> None:
-        """Connect to the LPTlib server running on the 4200-SCS device."""
+        """Connect to the LPTlib server running on the 4200-SCS."""
         if "localhost" in self.port_string.lower():
-            # SweepMe! is running on the 4200-SCS device
+            # SweepMe! runs on the 4200-SCS itself
             tcp_ip = "localhost"
-            tcp_port = 8888
-
+            tcp_port = LPTLIB_SERVER_PORT
         else:
             tcp_ip_port = self.port_string[11:].strip()  # removing "LPTlib via "
             tcp_ip_port_split = tcp_ip_port.split(":")  # in case a port is given
-
             tcp_ip = tcp_ip_port_split[0]
-            tcp_port = int(tcp_ip_port_split[1]) if len(tcp_ip_port_split) == 2 else 8888
+            tcp_port = int(tcp_ip_port_split[1]) if len(tcp_ip_port_split) == 2 else LPTLIB_SERVER_PORT  # noqa: PLR2004
 
         self.lpt = Proxy(tcp_ip, tcp_port, "lpt")
         self.param = Proxy(tcp_ip, tcp_port, "param")
@@ -266,70 +238,77 @@ class Device(EmptyDevice):
         try:
             self.lpt.initialize()
         except ConnectionRefusedError as e:
-            msg = ("Unable to connect to a lptlib server application running on the 4200-SCS. Please check your"
-                   "network settings and make sure the server application is running.")
+            msg = (
+                f"Cannot connect to the LPTlib server at {tcp_ip}:{tcp_port}. Check the network settings and that the "
+                "LPTlib server application runs on the 4200-SCS."
+            )
             raise ConnectionRefusedError(msg) from e
         except Exception as e:
-            msg = "Error during lpt.initialize"
-            raise Exception(msg) from e
+            msg = f"The LPTlib server at {tcp_ip}:{tcp_port} failed to initialize: {e}"
+            raise ConnectionError(msg) from e
 
     def handle_set_value(self, mode: str, value: float) -> None:
-        """Set value for sweep or step mode."""
+        """Set the value of the sweep or step mode."""
         if mode == "Voltage bias in V":
             self.set_dc_bias(value)
-
         elif mode == "Voltage level in V":
             self.set_ac_voltage(value)
-
         elif mode == "Frequency in Hz":
             self.set_frequency(value)
 
-    """ here wrapped functions start """
+    # ------------------------------------------------------------------------------------------------------------------
+    # Communication commands (LPTlib functions of the CVU card)
 
-    def set_dc_bias(self, dc_bias: float) -> None:
-        """Set DC bias in Volt."""
+    @command
+    def set_dc_bias(self, dc_bias: DcBias) -> None:
+        """Set the DC bias voltage."""
         self.lpt.forcev(self.card_id, dc_bias)
 
-    def set_ac_voltage(self, ac_voltage: float) -> None:
-        """Set AC voltage in Volt."""
+    @command
+    def set_ac_voltage(self, ac_voltage: AcVoltage) -> None:
+        """Set the RMS level of the AC voltage."""
         self.lpt.setlevel(self.card_id, ac_voltage)
 
-    def set_frequency(self, frequency: float) -> None:
-        """Set AC frequency in Hz."""
-        min_frequency = 1000
-        if round(frequency, 0) == min_frequency:
+    @command
+    def set_frequency(self, frequency: Hertz) -> None:
+        """Set the AC frequency, 1 kHz or more."""
+        if round(frequency, 0) == MIN_FREQUENCY:
             # Handle rounding errors like 999.999 Hz
-            frequency = min_frequency
-        elif frequency < min_frequency:
-            msg = f"Unsupported frequency value of {frequency}. Frequency must be greater than 1 kHz."
+            frequency = MIN_FREQUENCY
+        elif frequency < MIN_FREQUENCY:
+            msg = f"Frequency {frequency} Hz is not supported. It must be at least {MIN_FREQUENCY} Hz."
             raise ValueError(msg)
 
         self.lpt.setfreq(self.card_id, frequency)
 
-    def set_delay(self, delay: float) -> None:
-        """Set delay in seconds."""
+    @command
+    def set_delay(self, delay: Seconds) -> None:
+        """Set the delay before a measurement."""
         self.lpt.rdelay(delay)
 
-    def set_measure_range(self, measure_range: str) -> None:
-        """Set measure range."""
-        # Currently, only auto range is supported
-        if measure_range in ("Auto", ""):
-            self.lpt.setauto(self.card_id)
+    @command
+    def set_measure_range(self, measure_range: MeasureRange) -> None:  # noqa: ARG002 - only auto range so far
+        """Set the measure range; only auto range is supported."""
+        self.lpt.setauto(self.card_id)
 
-    def measure_impedance(self) -> list[float]:
-        """Measure impedance."""
-        _mode = self.operating_modes[self.operating_mode]
-        result1, result2 = self.lpt.measz(self.card_id, _mode, self.integration)
-        return [result1, result2]
+    @command(returns=("resistance", "reactance"))
+    def measure_impedance(self) -> tuple[Ohms, Ohms]:
+        """Measure the impedance as resistance and reactance."""
+        operating_mode = OPERATING_MODES[self.operating_mode]
+        resistance, reactance = self.lpt.measz(self.card_id, operating_mode, self.integration)
+        return float(resistance), float(reactance)
 
-    def measure_frequency(self) -> float:
-        """Measure frequency sourced during single measurement."""
-        return self.lpt.measf(self.card_id)
+    @command(returns=("frequency",), reads="last")
+    def measure_frequency(self) -> Hertz:
+        """Return the frequency sourced during the last measurement."""
+        return float(self.lpt.measf(self.card_id))
 
-    def measure_dc_bias(self) -> float:
-        """Measure DC bias sourced during single measurement."""
-        return self.lpt.measv(self.card_id)
+    @command(returns=("dc_bias",), reads="last")
+    def measure_dc_bias(self) -> DcBias:
+        """Return the DC bias sourced during the last measurement."""
+        return float(self.lpt.measv(self.card_id))
 
+    @command
     def reset_cvu(self) -> None:
-        """Reset CVU."""
+        """Reset all instruments of the 4200-SCS to their default states."""
         self.lpt.devint()
