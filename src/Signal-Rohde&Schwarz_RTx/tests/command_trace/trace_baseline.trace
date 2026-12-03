@@ -1,0 +1,48 @@
+# driver: Signal-Rohde&Schwarz_RTx
+# parameter: SweepMode = 'None'
+# parameter: PeriodFrequency = 'Period in s'
+# parameter: PeriodFrequencyValue = 0.002
+# parameter: AmplitudeHiLevel = 'Amplitude in V'
+# parameter: AmplitudeHiLevelValue = 1.5
+# parameter: OffsetLoLevel = 'Offset in V'
+# parameter: OffsetLoLevelValue = -0.25
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = 30.0
+# parameter: Waveform = 'Square'
+# parameter: Impedance = 'High-Z'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: DelayPhase = 'Phase in deg'
+# parameter: DelayPhaseValue = '0'
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Trigger = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'TCPIP0::rta4004::inst0::INSTR'
+# parameter: Device = 'Signal-Rohde&Schwarz_RTx'
+parameters	O	variables=[]
+parameters	O	units=[]
+initialize	W	*CLS
+configure	W	WGEN:OUTP:LOAD HIGH
+configure	W	WGEN:FUNC SQU
+configure	W	WGEN:VOLT 1.5
+configure	W	WGEN:VOLT:OFFS -0.25
+configure	W	WGEN:FREQ 500.0
+configure	W	WGEN:FUNC:PULS:DCYC 30.0
+poweron	W	WGEN:OUTP ON
+p1.call	V	[]
+poweroff	W	WGEN:OUTP OFF
