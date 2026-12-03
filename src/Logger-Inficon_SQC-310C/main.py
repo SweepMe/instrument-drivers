@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2020-2023 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2020-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,531 +25,328 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Inficon SQC-310C
 
-# SweepMe! device class
-# Type: Logger
-# Device: Inficon SQC-310C
+# Concept for a future support of tooling, density and z-factor (not used yet; only rate, thickness and crystal life
+# are read):
+# - For each sensor a tooling is set
+# - For each sensor a material is defined with density and z-factor
+# - For each sensor a film is created
+# - To use each sensor independently, the sensors, the films and the materials are connected:
+#   Sensor 1 - Film 1 - Material 1, ..., Sensor 4 - Film 4 - Material 4
+
+from __future__ import annotations
 
 import time
-from collections import OrderedDict
+from typing import Annotated, Any
 
-from EmptyDeviceClass import EmptyDevice
+from pysweepme.commands import Selector, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# the sensor input of the controller, 1 to 4 (1 and 2 for a SQC-310)
+Sensor = Annotated[int, Selector()]
+# a material, film or process of the controller, by its number
+Material = Annotated[int, Selector()]
+Film = Annotated[int, Selector()]
+Process = Annotated[int, Selector()]
+Nanometers = Annotated[float, Unit("nm")]
+AngstromPerSecond = Annotated[float, Unit("A/s")]
+Hertz = Annotated[float, Unit("Hz")]
+Percent = Annotated[float, Unit("%")]
+GramsPerCubicCentimeter = Annotated[float, Unit("g/cm^3")]
+
+SENSORS = [1, 2, 3, 4]
+# a SQC-310 has two channels and can only read sensor 1 and 2
+TWO_CHANNELS = 2
+SYNC_CHARACTER = "!"
+# testing mode: the CRC characters are sent as chr(0), which makes the SQC-310C ignore the checksum
+CRC_IGNORED = (chr(0), chr(0))
+RESPONSE_CHARACTERS = {
+    "A": "Command understood, normal response",
+    "C": "Invalid command",
+    "D": "Problem with data in command",
+    "E": "SQC-310 in wrong mode for this command",
+    "F": "Invalid CRC",
+    "G": "Response length exceeds 221 characters",
+}
+
+
+def calculate_crc(message: str) -> tuple[str, str]:
+    """Return the two CRC characters of a message (length character and command); currently not sent."""
+    crc = 0x3FFF  # crc always starts with 0x3fff
+    for char in message:
+        crc ^= ord(char)  # exclusive OR with crc
+        for _ in range(8):
+            if crc % 2 == 1:  # if bit position 0 has a value of 1
+                crc >>= 1  # 1 bit shifted to the right
+                crc ^= 0x2001  # OR'd with 0x2001
+            else:
+                crc >>= 1  # 1 bit shifted to the right
+    crc &= 0x3FFF  # the final crc is masked with 0x3fff using logical AND
+
+    bits = f"{crc:014b}"  # string of the 14 significant bits
+    crc1 = int(bits[7:14], 2)  # crc1 are the first seven bits
+    crc2 = int(bits[0:7], 2)  # crc2 are the last seven bits
+
+    # 34 is added to make sure the synchronization character "!" is not returned
+    return chr(crc1 + 34), chr(crc2 + 34)
+
 
 class Device(EmptyDevice):
+    """Driver for the Inficon SQC-310C deposition controller, read out like a rate monitor with up to 4 sensors."""
 
-    description = '''
-                    <h3>Inficon SQC-310C</h3>
-                    <p>Device class for a 4-channel deposition controller. Supported is the readout of 4 channels that can be individually selected. In case of a SQC-310, only sensor 1 and sensor 2 can be readout.</p>
-                    <p>Basically, this device classes treats the instrument like a rate monitor and does not support the deposition features.<br />&nbsp;</p>
-                    <p><strong>Setup:</strong></p>
-                    <ul>
-                    <li>Default baudrate is 19200. Please make sure your instruments works at this baudrate or use the port manager of SweepMe! to change the baudrate.</li>
-                    </ul>
-                    <p><strong>Known issues:</strong></p>
-                    <ul>
-                    <li>Checksums are not supported or checked yet.&nbsp;</li>
-                    </ul>
-                    <p><strong>Return variables:</strong></p>
-                    <ul>
-                    <li>Rate in A/s</li>
-                    <li>Thickness in nm</li>
-                    <li>Xtal life: 100 % = new, 0% = dead</li>
-                    </ul>
-                  '''
-                  
-    
-    ## not supported yet: changing tooling, density or z-factor must still be implemented
-    ## at the moment one can just readout the current rate, thickness, xtal life     
-    """
-    Concept: 
-    - For each sensor a tooling is set
-    - For each sensor a material is defined with density and z-factor 
-    - For each sensor a film is created
-    - To use each sensor independently, the sensors, the films and the materials are connected:
-     
-    Sensor 1 - Film 1 - Material 1 
-    Sensor 2 - Film 2 - Material 2 
-    Sensor 3 - Film 3 - Material 3
-    Sensor 4 - Film 4 - Material 4
-    
-    """
-    
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-    
+    def __init__(self) -> None:
+        """Define the port and the default variables."""
+        super().__init__()
+
+        self.shortname = "SQC-310C"
+
         self.port_manager = True
         self.port_types = ["COM"]
-        self.port_properties = {    "timeout": 2,
-                                    "baudrate": 19200, # 19200 (default), 115200
-                                    "bytesize": 8,
-                                    "stopbits": 1,
-                                    "xonxoff": True,
-                                    "raw_read": True,
-                                    "raw_write": True,
-                                    }
-
-        self.variables = ["Thickness", "Rate", "XTAL used"]
-        self.units = ["nm", "Ang/s", "%"]
-        
-        self.sync_character = "!"
-        
-        self.response_characters = {
-            "A": "Command understood, normal response",
-            "C": "Invalid command",
-            "D": "Problem with data in command",
-            "E": "SQC-310 in wrong mode for this command",
-            "F": "Invalid CRC",
-            "G": "Response length exceeds 221 characters",
+        self.port_properties = {
+            "timeout": 2,
+            "baudrate": 19200,  # 19200 (default), 115200
+            "bytesize": 8,
+            "stopbits": 1,
+            "xonxoff": True,
+            "raw_read": True,
+            "raw_write": True,
         }
-                                
+
+        self.sync_character = SYNC_CHARACTER
+        self.response_characters = RESPONSE_CHARACTERS
         self.reading_timeout = 2
-    
-    def set_GUIparameter(self):
-    
-        gui_parameter = {
-                        # "Channel": ["1", "2", "3", "4"],
-                        
-                        "Reset thickness": False,
-                        # "Film" : "1",
-                        
-                        "": None, # Empty line
-                        
-                        "Sensor1": True,
-                        # "Film1" : [ "15", "14", "13", "12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1", "As is"],
-                        # "Set Density1": False,
-                        # "Density1 in g/cm^3" : "1.3",
-                        # "Set Tooling1" : False,
-                        # "Tooling1 in %" : "100.0",
-                        
-                        " ": None, # Empty line
-                        
-                        "Sensor2": False,
-                        # "Film2" : [ "15", "14", "13", "12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1", "As is"],
-                        # "Set Density2": False,
-                        # "Density2 in g/cm^3" : "1.3",
-                        # "Set Tooling2" : False,
-                        # "Tooling2 in %" : "100.0",
-                        
-                        "  ": None, # Empty line
-                        
-                        "Sensor3": False,
-                        # "Film3" : [ "15", "14", "13", "12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1", "As is"],
-                        # "Set Density3": False,
-                        # "Density3 in g/cm^3" : "1.3",
-                        # "Set Tooling3" : False,
-                        # "Tooling3 in %" : "100.0",
-                        
-                        "   ": None, # Empty line
-                        
-                        "Sensor4": False,
-                        # "Film4" : [ "15", "14", "13", "12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1", "As is"],
-                        # "Reset thickness4" : False,  # To avoid accidental resetting when recording 
-                        # "Set Density4": False,
-                        # "Density4 in g/cm^3" : "1.3",
-                        # "Set Tooling4" : False,
-                        # "Tooling4 in %" : "100.0",
-                        }
-        
-        return gui_parameter
-        
-    def get_GUIparameter(self, parameter={}):
-    
-        # As there are many parameters, we just make the dictionary available in the entire class
-        self.parameter = parameter
-    
-        # some empty lists that we can fill whenever a sensor is selected
+
+        self.variables = ["Thickness1", "Rate1", "Xtal1 life"]
+        self.units = ["nm", "A/s", "%"]
+        self.plottype = [True, True, True]
+        self.savetype = [True, True, True]
+
+        self.sensors: list[int] = [1]
+        self.init_reset_thickness: bool = False
+        self.last_message: str = ""
+        self.return_values: list[float] = []
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the reset option and one check box per sensor."""
+        return {
+            "Reset thickness": False,
+            "": None,  # Empty line
+            "Sensor1": True,
+            " ": None,  # Empty line
+            "Sensor2": False,
+            "  ": None,  # Empty line
+            "Sensor3": False,
+            "   ": None,  # Empty line
+            "Sensor4": False,
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Set thickness, rate and crystal life per selected sensor."""
+        self.init_reset_thickness = bool(parameters.get("Reset thickness", False))
+        self.sensors = [i for i in SENSORS if parameters.get(f"Sensor{i}", i == 1)]
+
         self.variables = []
         self.units = []
-        self.plottype = []
-        self.savetype = []
-        
-        for i in range(1, 5, 1):
-            if self.parameter["Sensor%i" % i]:
-            
-                self.variables += ["Thickness%i" % i, "Rate%i" % i, "Xtal%i life" % i]
-                self.units += ["nm", "A/s", "%"]
-                self.plottype += [True, True, True]
-                self.savetype += [True, True, True]
+        for i in self.sensors:
+            self.variables += [f"Thickness{i}", f"Rate{i}", f"Xtal{i} life"]
+            self.units += ["nm", "A/s", "%"]
+        self.plottype = [True] * len(self.variables)
+        self.savetype = [True] * len(self.variables)
 
-    def initialize(self):
-        
-        # Request version
-        self.send_message("@")
-        answer = self.receive_message()
-        # print("Version:", answer)
-        
-        # check whether it is a SQC-310 (2 channels) or a SQC-310C (4 channels)
-        number_channels = self.get_number_channels()
+    def initialize(self) -> None:
+        """Read the identification and check that the selected sensors exist."""
+        self.get_identification()
 
-        # if sensor 3 or 4 is used, but only two sensors are available (it is then a SQC-310),
-        # we have to stop the measurement
-        if number_channels == 2:
-            for i in [3,4]:
-                if self.parameter["Sensor%i" % i]:
-                    self.stop_Measurement("Sensor %i cannot be used as the SQC-310 can only readout 2 sensors" % i)
-                    return False
-                
-    def configure(self):
-    
-        if self.parameter["Reset thickness"]:
+        if self.get_channel_count() == TWO_CHANNELS:
+            for i in self.sensors:
+                if i > TWO_CHANNELS:
+                    msg = f"Sensor {i} cannot be used as the SQC-310 can only readout 2 sensors."
+                    raise ValueError(msg)
+
+    def configure(self) -> None:
+        """Reset the thickness if selected."""
+        if self.init_reset_thickness:
             self.reset_thickness()
 
-        """
-        # 1. empty process or delete and create process
-        self.delete_all_layer_in_process(100)
-        
-        # 2. set active process
-        self.set_active_process(100)
-
-        ## not used yet: changing tooling, density or z-factor must still be implemented
-        ## at the moment one can just readout the current rate, thickness, xtal life
-        
-
-        for i in range(1,5,1):
-            if self.parameter["Sensor%i" % i]:
-            
-                ## set material name
-                self.set_material_name(95+i, "Material Sensor%i" % (95+i))
-            
-                ## set tooling
-                if self.parameter["Set Tooling%i" % i]:
-                    self.set_sensor_tooling(i, self.parameter["Tooling%i in %%" % i])            
-                    
-                ## set density
-                if self.parameter["Set Density%i" % i]:
-                    self.set_material_density(95+i, self.parameter["Density%i in g/cm^3" % i])
-                    
-                ## set z-factor
-                # not supported yet
-                
-                ## link film and material
-                self.set_film_material(45+i,95+i) # we use identical numbers for film and material
-
-                ## Add codep layers to process for each sensor/material/film to be processed
-                self.add_layer_to_process(100, 1, 45+i, codep = True)
-                
-                
-        # 100 Materials
-        # 50 Films
-        # 1000 Layers
-        # 100 Processes
-        """
-
-    def measure(self):
-    
+    def measure(self) -> None:
+        """Read thickness, rate and crystal life of the selected sensors."""
         self.return_values = []
-        
-        for i in range(1 ,5, 1):
-            if self.parameter["Sensor%i" % i]:
+        for i in self.sensors:
+            thickness = self.get_thickness(i)
+            rate = self.get_rate(i)
+            try:
+                _, _, crystal_life = self.get_crystal_life(i)
+            except ValueError:
+                crystal_life = float("nan")
+            self.return_values += [thickness, rate, crystal_life]
 
-                # Empty line to separate all channels
-                print()
-                
-                #Request thickness
-                self.send_message("N%i" % i)
-                #Get thickness
-                answer = self.receive_message()
-                thickness = float(answer) * 100 # in nm
-                # print("Thickness%i:" % i, thickness)
-                
-                #Request rate
-                self.send_message("L%i" % i)            
-                #Get rate
-                answer = self.receive_message()
-                rate = float(answer)
-                # print("Rate%i:" % i, rate)
-                
-
-                # Request crystal live
-                status, frequency, xtal_life = self.get_crystal_life(i)
-
-                # adding the values for each sensor
-                self.return_values += [thickness, rate, xtal_life]
-
-    def read_result(self):
-        pass
-        
-    def call(self):
+    def call(self) -> list[float]:
+        """Return thickness, rate and crystal life of the selected sensors."""
         return self.return_values
 
-    # commands that are introduced by the device class #
+    # --- Helpers ---
 
-    def get_number_channels(self):
-        
-        # Request number_channels
-        self.send_message("J")
-        # Get number_channels
-        answer = self.receive_message()
-        number_channels = int(answer)
-        # print("Number channels:", number_channels)
-        
-        return number_channels
+    @staticmethod
+    def _length_character(message: str, *, received: bool = False) -> str:
+        """Return the length character of a message: 34 (sent) or 35 (received) is added to its length."""
+        # 34 is always added to be not accidentally the sync character "!"
+        return chr(len(message) + (35 if received else 34))
 
-    def reset_thickness(self):
-        # reset thickness
-        self.send_message("U32")
-        answer = self.receive_message()
-       
-    def reset_time(self):
-        # reset time
-        self.send_message("U33")
-        answer = self.receive_message()
-    
-    def set_sensor_tooling(self, sensor, tooling):
-        # set sensor tooling
-        self.send_message("HA%s 1 %s" % (str(sensor), str(tooling)))
-        answer = self.receive_message()
-        
-    def get_sensor_tooling(self, sensor):
-        
-        # Request tooling
-        self.send_message("HA%s? 1" % str(sensor))
-        # Get tooling
-        answer = self.receive_message()
-        tooling = float(answer)
-        # print("Tooling%s:" % str(sensor), tooling)
-        
-        return tooling
-        
-    def get_crystal_life(self, sensor):
-        """ """
-        self.send_message("PA%i" % (int(sensor)))
-        answer = self.receive_message()
-        
-        try:
-            answer = answer.split(' ') 
+    def _send_message(self, message: str) -> None:
+        """Send a message framed with sync character, length character and CRC."""
+        message = message.replace(".", "").replace(",", "")  # decimal points are removed
+        crc1, crc2 = CRC_IGNORED
+        frame = self.sync_character + self._length_character(message) + message + crc1 + crc2
+        self.port.write(frame.encode("latin1"))
+        self.last_message = message
 
-            try:
-                status = answer[0]
-            except:
-                status = "Status fail"
-                
-            try:
-                frequency = float(answer[1])
-            except:
-                frequency = float('nan')
-                
-            try:
-                xtal_life = float(answer[2]) 
-            except:
-                xtal_life = float('nan')
-
-        except:
-            status = "Error"
-            frequency = float('nan')
-            xtal_life = float('nan')
-            
-        return status, frequency, xtal_life
-    
-    def set_film_name(self, film, name):
-    
-        self.send_message("A2 %i %i" % (int(film), int(material)))
-        answer = self.receive_message()
-    
-    def set_film_material(self, film, material):
-        """ set which material is used for a certain film """
-    
-        self.send_message("A2 %i 4 %i" % (int(film), int(material)))
-        answer = self.receive_message()
-
-    def set_material_name(self, material_number, name):
-        """ set a name for a given material number, maximum 16 characters """
-    
-        self.send_message("F%i 1 %s" % (int(material_number), str(name)[0:16] ))
-        answer = self.receive_message()
-
-    def get_material_name(self, material_number):
-        """ get the name for a given material number """
-        
-        self.send_message("F%i? 1" % (int(material_number)))
-        answer = self.receive_message()
-        name = str(answer)
-        
-        return name
-
-    def set_material_density(self, material_number, density):
-        """ set a density for a given material number """
-        
-        self.send_message("F%i 2 %s" % (int(material_number), str(density)))
-        answer = self.receive_message()
-        
-    def get_material_density(self, material_number):
-        """ get the density for a given material number """
-        
-        self.send_message("F%i? 2" % (int(material_number)))
-        answer = self.receive_message()
-        density = float(answer)
-        
-        return density
-
-    def set_material_zfactor(self, material_number, zfactor):
-        """ set a z-factor for a given material number """
-        
-        self.send_message("F%i 3 %i" % (int(material_number), int(zfactor)))
-        answer = self.receive_message()
-        
-    def get_material_zfactor(self, material_number):
-        """ get the z-factor for a given material number """
-        
-        self.send_message("F%i? 3" % (int(material_number)))
-        
-        answer = self.receive_message()
-        zfactor = float(answer)
-        
-        return zfactor
-
-    def set_active_process(self, process_number):
-        """ set the active process number """
-        
-        self.send_message("T%i" % (int(process_number)))
-        answer = self.receive_message()
-        
-    def stop_active_process(self):
-    
-        self.send_message("U1")
-        answer = self.receive_message()
-
-    def delete_process(self, process_number):
-        
-        self.send_message("CA%i? 2" % (int(process_number)))
-        answer = self.receive_message()
-    
-    def delete_all_layer_in_process(self, process_number):
-    
-        self.send_message("CA%i? 3" % (int(process_number)))
-        answer = self.receive_message()
-        
-    def add_layer_to_process(self, process_number, layer_number, film_number, codep = False):
-        
-        self.send_message("CC%i %i %i? %i" % (int(process_number), int(layer_number), int(film_number), int(codep)+1))
-        answer = self.receive_message()
-
-    # additional convenience functions #
-   
-    def send_message(self, cmd):
-    
-        # print()
-        # print("Command sent", cmd)
-    
-        cmd = cmd.replace(".", "").replace(",", "")  # decimal points are removed
-        length_character = self.get_lengthcharacter(cmd)
-        
-        crc = self.calculate_crc(length_character + cmd)
-        command = self.sync_character + length_character + cmd + crc[0] + crc[1]
-        b = bytearray()
-        b.extend(command.encode('latin1'))
-        self.port.write(b)
-
-        # self.port.write(command.encode())
-        # self.port.write(command)
-        
-        self.last_message = cmd
-        
-    def receive_message(self):
-       
+    def _receive_message(self) -> str:
+        """Read a framed answer and return its text; raise if the controller does not accept the message."""
         # 1. read until sync_character !
-        starttime = time.perf_counter()
-        while True:
-            if self.port.read(1) == self.sync_character.encode():
-                # print("sync character found")
-                break
-               
-            if time.perf_counter() - starttime > self.reading_timeout:
-                # print("Timeout reached")
-                return False
-               
-        # 2. read length_character
-        length_character = self.port.read(1).decode()
-        
-        # 3. calculate length 
-        length_message = ord(length_character) - 35  # including response character and message
-        
-        # 4. read message completely
+        start_time = time.perf_counter()
+        while self.port.read(1) != self.sync_character.encode():
+            if time.perf_counter() - start_time > self.reading_timeout:
+                msg = f"{self.shortname}: no answer to '{self.last_message}'."
+                raise TimeoutError(msg)
+
+        # 2. read the length character; the length includes the response character and the message
+        length_message = ord(self.port.read(1)) - 35  # a byte, can be 128 or above for long replies
+
+        # 3. read the message: response character and reply
         message = self.port.read(length_message)
-        
-        # print("Message:", message)
-        
-        # 5. read response character
         response_character = chr(message[0])
-               
-        # 6. read real message
         reply = message[1:]
-        
-        # 7. read crc1 and crc2 
-        crc1_read = self.port.read(1)
-        crc2_read = self.port.read(1)
-        
-        # 8. evaluate response character
-        if response_character in self.response_characters:
-            if response_character != "A":
-                print()
-                print("Last message:", self.last_message)
-                print(self.response_characters[response_character])
-                return True
-                
-            else:
-                pass
-                # print("Message received successfully.")
-           
-        else:
-            print("Unknown response character:", response_character)
 
-        # 9. convert reply
-        reply = reply.decode()
-        # print("Reply:", reply)
+        # 4. read crc1 and crc2; checksums are not checked yet
+        self.port.read(1)
+        self.port.read(1)
 
-        # 10. check crc 
-        length_character = self.get_lengthcharacter(reply, write_or_read="read")
-        
-        #crc1_calc, crc2_calc = self.calculate_crc(length_character + reply)
-        #if crc1_read == crc1_calc and crc2_read == crc2_calc:
-        #    pass
-        #else:
-        #    print("Received checksums:", crc1_read, crc2_read)
-        #    print("Calculated checksums:", crc1_calc, crc2_calc)
-        #    print("Warning: Checksum for message '%s' does not match" % reply)
-            
-        return reply
-        
-    def get_lengthcharacter(self, cmd, write_or_read="write"):
-    
-        if write_or_read == "write":
-            return chr(len(cmd) + 34) # 34 is always added to be not accidentally the sync character "!"
-        else:
-            return chr(len(cmd) + 35) # 35 is added to returning messages
+        if response_character != "A":
+            meaning = self.response_characters.get(response_character, "Unknown response character")
+            msg = f"{self.shortname}: answer '{response_character}' to '{self.last_message}': {meaning}."
+            raise ValueError(msg)
 
-    def calculate_crc(self, cmd): 
-    
-        # return "00" # can be used for testing, the SQC-310C will ignore checksums in this case
-        
-        crc = 0x3fff               # crc always starts with 0x3fff
-        chars = [ord(x) for x in cmd]
-        for char in chars:
-            crc ^= char            # exclusive OR with crc
-            
-            for i in range(8):        
-                if crc % 2 == 1:   # if bit position 0 has a valeu of 1
-                    crc >>= 1      # 1 bit shifted to the right
-                    crc ^= 0x2001  # OR'd with 0x2001 
-                else:
-                    crc >>= 1      # 1 bit shifted to the right 
-                    
-        crc &= 0x3fff              # the final crc is masked with 0x3fff using logical AND
-        
-        bits = '{0:014b}'.format(crc) # string of the 14 significant bits
-        
-        crc1 = int(bits[7:14], 2)  # crc1 are the first seven bits  
-        crc2 = int(bits[0:7], 2)   # crc2 are thelast seven bits  
-        
-        crc1 = chr(crc1 + 34)      # 34 has be added to make sure the synchronization character "!" is not returned
-        crc2 = chr(crc2 + 34)      # 34 has be added to make sure the synchronization character "!" is not returned
-        
-        # print(ord(crc1), ord(crc2))
-        
-        # testing mode: The crcs are overwritten with chr(0)
-        # The SQC-160 ignores the crc in this case
-        crc1 = chr(0)
-        crc2 = chr(0)
-        
-        return crc1, crc2    
+        return reply.decode()
+
+    def _query(self, message: str) -> str:
+        """Send a message and return the answer."""
+        self._send_message(message)
+        return self._receive_message()
+
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the version of the controller."""
+        return self._query("@")
+
+    @command(returns=("channel_count",), reads="state")
+    def get_channel_count(self) -> int:
+        """Return the number of sensor channels: 2 for a SQC-310, 4 for a SQC-310C."""
+        return int(self._query("J"))
+
+    @command(kind="run")
+    def reset_thickness(self) -> None:
+        """Reset the thickness to zero."""
+        self._query("U32")
+
+    @command(kind="run")
+    def reset_time(self) -> None:
+        """Reset the time to zero."""
+        self._query("U33")
+
+    @command(returns=("thickness",), reads="measurement")
+    def get_thickness(self, sensor: Sensor) -> Nanometers:
+        """Return the thickness of a sensor in nm (the controller returns kÅ)."""
+        return float(self._query(f"N{sensor}")) * 100
+
+    @command(returns=("rate",), reads="measurement")
+    def get_rate(self, sensor: Sensor) -> AngstromPerSecond:
+        """Return the deposition rate of a sensor in Å/s."""
+        return float(self._query(f"L{sensor}"))
+
+    @command(returns=("status", "frequency", "crystal_life"), reads="measurement")
+    def get_crystal_life(self, sensor: Sensor) -> tuple[str, Hertz, Percent]:
+        """Return status, frequency and crystal life of a sensor; the life is 100 % for a new crystal, 0 % if dead."""
+        answer = self._query(f"PA{sensor}").split(" ")
+        status = answer[0] if answer else "Status fail"
+        values = []
+        for index in [1, 2]:
+            try:
+                values.append(float(answer[index]))
+            except (IndexError, ValueError):
+                values.append(float("nan"))
+        return status, values[0], values[1]
+
+    @command
+    def set_sensor_tooling(self, sensor: Sensor, tooling: Percent) -> None:
+        """Set the tooling of a sensor in %."""
+        self._query(f"HA{sensor} 1 {tooling}")
+
+    @command(returns=("tooling",), reads="setpoint")
+    def get_sensor_tooling(self, sensor: Sensor) -> Percent:
+        """Return the tooling of a sensor in %."""
+        return float(self._query(f"HA{sensor}? 1"))
+
+    @command
+    def set_film_material(self, film: Film, material_number: int) -> None:
+        """Set which material is used for a film."""
+        self._query(f"A2 {film} 4 {material_number}")
+
+    @command
+    def set_material_name(self, material: Material, name: str) -> None:
+        """Set the name of a material, at most 16 characters."""
+        self._query(f"F{material} 1 {name[0:16]}")
+
+    @command(returns=("name",), reads="setpoint")
+    def get_material_name(self, material: Material) -> str:
+        """Return the name of a material."""
+        return self._query(f"F{material}? 1")
+
+    @command
+    def set_material_density(self, material: Material, density: GramsPerCubicCentimeter) -> None:
+        """Set the density of a material in g/cm³."""
+        self._query(f"F{material} 2 {density}")
+
+    @command(returns=("density",), reads="setpoint")
+    def get_material_density(self, material: Material) -> GramsPerCubicCentimeter:
+        """Return the density of a material in g/cm³."""
+        return float(self._query(f"F{material}? 2"))
+
+    @command
+    def set_material_zfactor(self, material: Material, zfactor: int) -> None:
+        """Set the z-factor of a material."""
+        self._query(f"F{material} 3 {zfactor}")
+
+    @command(returns=("zfactor",), reads="setpoint")
+    def get_material_zfactor(self, material: Material) -> float:
+        """Return the z-factor of a material."""
+        return float(self._query(f"F{material}? 3"))
+
+    @command
+    def set_active_process(self, active_process: int) -> None:
+        """Set the active process by its number."""
+        self._query(f"T{active_process}")
+
+    @command(kind="run")
+    def stop_active_process(self) -> None:
+        """Stop the active process."""
+        self._query("U1")
+
+    @command(kind="run")
+    def delete_process(self, process: Process) -> None:
+        """Delete a process."""
+        self._query(f"CA{process}? 2")
+
+    @command(kind="run")
+    def delete_all_layer_in_process(self, process: Process) -> None:
+        """Delete all layers of a process."""
+        self._query(f"CA{process}? 3")
+
+    @command(kind="run")
+    def add_layer_to_process(self, process: Process, layer_number: int, film_number: int, codep: bool) -> None:
+        """Add a layer with a film to a process, as codeposition layer or not."""
+        self._query(f"CC{process} {layer_number} {film_number}? {int(codep) + 1}")
