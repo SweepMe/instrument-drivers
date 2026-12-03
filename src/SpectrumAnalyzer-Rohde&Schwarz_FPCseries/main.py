@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,6 +25,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+
 # SweepMe! driver
 # * Module: SpectrumAnalyzer
 # * Instrument: Rohde&Schwarz FPC Series
@@ -32,21 +33,84 @@
 from __future__ import annotations
 
 import math
+from typing import Annotated, Any, Literal
 
 import numpy as np
 import pyvisa.errors
-from pysweepme import debug
+from pysweepme.commands import Elements, Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+Hertz = Annotated[float, Unit("Hz")]
+Decibels = Annotated[int, Unit("dB"), Range(0, 40)]
+Seconds = Annotated[float, Unit("s"), Range(0, None)]
+SweepTime = Annotated[float, Unit("s")]
+TraceNumber = Annotated[int, Range(1, 6)]
+DecibelMilliwatts = Annotated[float, Unit("dBm")]
+Powers = Annotated[np.ndarray, Elements(DecibelMilliwatts)]
+
+# Remote names of the applications
+Application = Literal["SAN", "ADEM", "DDEM", "REC"]
+# Detectors of the spectrum application
+Detector = Literal["APE", "NEG", "POS", "SAMP", "RMS", "AVER"]
+
+# GUI label -> bandwidth in Hz; 0 means automatic
+BANDWIDTHS: dict[str, float] = {
+    "Auto": 0,
+    "1 Hz": 1,
+    "3 Hz": 3,
+    "10 Hz": 10,
+    "30 Hz": 30,
+    "100 Hz": 100,
+    "300 Hz": 300,
+    "1 kHz": 1e3,
+    "3 kHz": 3e3,
+    "10 kHz": 10e3,
+    "30 kHz": 30e3,
+    "100 kHz": 100e3,
+    "200 kHz": 200e3,  # only for resolution, not for video
+    "300 kHz": 300e3,
+    "1 MHz": 1e6,
+    "3 MHz": 3e6,
+}
+
+# GUI label -> attenuation in dB; 0 means automatic, also for "0 dB" as in earlier versions
+ATTENUATIONS: dict[str, int] = {
+    "Auto": 0,
+    "0 dB": 0,
+    "5 dB": 5,
+    "10 dB": 10,
+    "15 dB": 15,
+    "20 dB": 20,
+    "25 dB": 25,
+    "30 dB": 30,
+    "35 dB": 35,
+    "40 dB": 40,
+}
+
+# GUI label -> remote name of the application; the Mode field is not offered yet
+APPLICATIONS: dict[str, str] = {
+    "Spectrum": "SAN",
+    "Analog Demodulation": "ADEM",
+    "Digital Demodulation": "DDEM",
+    "Receiver": "REC",
+}
+
+CENTER_FREQUENCY_LABEL = "Center frequency in Hz:"
+MIN_FREQUENCY_LABEL = "Min frequency in Hz:"
+SPAN_LABEL = "Frequency span in Hz:"
+MAX_FREQUENCY_LABEL = "Max frequency in Hz:"
+
+MAX_SWEEP_COUNT = 999
+# Longest sweep in s the driver waits for
+MAX_SWEEP_TIME = 15
 
 
 class Device(EmptyDevice):
-    """Device class for the spectrum analyzer functions of Rohde&Schwarz FPC1000 and FPC1500."""
-
-    description = """
-    """
+    """Driver for the spectrum analyzer function of the Rohde&Schwarz FPC1000 and FPC1500."""
 
     def __init__(self) -> None:
-        """Initialize the Device Class and measurement parameters."""
+        """Define the returned variables and the port."""
         super().__init__()
 
         self.shortname = "FPC Series"  # Works for 1500 and 1000 as well
@@ -63,302 +127,335 @@ class Device(EmptyDevice):
         self.plottype = [True, True]
         self.savetype = [True, True]
 
-        # Measurement Parameters
+        # GUI parameters, as given; configure() converts and checks them
+        self.gui_parameters: dict[str, Any] = {}
+
+        # Frequencies sent to the instrument. The GUI frequencies are calculated into frequency_center etc., but as in
+        # earlier versions these fixed values are sent (see Known limitations in the description).
         self.center_frequency: float = 850e6
         self.span: float = 20e6
+
+        # Calculated from the GUI frequencies
+        self.frequency_center: float = 0.0
+        self.frequency_span: float = 0.0
+        self.frequency_min: float = 0.0
+        self.frequency_max: float = 0.0
+
+        # Read from the instrument
         self.frequency_start: float = 1e6
         self.frequency_stop: float = 10e6
+        self.sweep_time: float = 0.0
 
         self.power_values: np.ndarray = np.array([0] * 1183)  # 1183 is the default number of points
-        self.frequency_values: np.ndarray = np.array([0] * 1183)  # 1183 is the default number of points
+        self.frequency_values: np.ndarray = np.array([0] * 1183)
 
         self.mode: str = "SAN"
-        self.preamp: str = "OFF"
-        self.attenuation: float = 0
+        self.preamplifier: bool = False
+        self.attenuation: int = 0
         self.sweep_count: int = 1
         self.trace_number: int = 1
-
         self.bandwidth_resolution: float = 100e3
         self.bandwidth_video: float = 100e3
-        self.bandwidth_resolution_values: dict[str, float] = {
-            "Auto": 0,
-            "1 Hz": 1,
-            "3 Hz": 3,
-            "10 Hz": 10,
-            "30 Hz": 30,
-            "100 Hz": 100,
-            "300 Hz": 300,
-            "1 kHz": 1e3,
-            "3 kHz": 3e3,
-            "10 kHz": 10e3,
-            "30 kHz": 30e3,
-            "100 kHz": 100e3,
-            "200 kHz": 200e3,  # only for resolution, not for video
-            "300 kHz": 300e3,
-            "1 MHz": 1e6,
-            "3 MHz": 3e6,
-        }
 
-        self.attenuation_values: dict[str, float] = {
-            "Auto": 0,
-            "0 dB": 0,
-            "5 dB": 5,
-            "10 dB": 10,
-            "15 dB": 15,
-            "20 dB": 20,
-            "25 dB": 25,
-            "30 dB": 30,
-            "35 dB": 35,
-            "40 dB": 40,
-        }
-
-        self.remote_modes: dict[str, str] = {
-            "Spectrum": "SAN",  # why not SPEC???
-            "Analog Demodulation": "ADEM",
-            "Digital Demodulation": "DDEM",
-            "Receiver": "REC",
-            # NAN -> Wählt die VNA-Anwendung aus???
-        }
-
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
         return {
-            "Frequency label 1": ["Center frequency in Hz:", "Min frequency in Hz:"],
+            "Frequency label 1": [CENTER_FREQUENCY_LABEL, MIN_FREQUENCY_LABEL],
             "Frequency value 1": 5000,
-            "Frequency label 2": ["Frequency span in Hz:", "Max frequency in Hz:"],
+            "Frequency label 2": [SPAN_LABEL, MAX_FREQUENCY_LABEL],
             "Frequency value 2": 1000,
-            "Resolution bandwidth": list(self.bandwidth_resolution_values),
-            "Video bandwidth": [bandwidth for bandwidth in self.bandwidth_resolution_values if bandwidth != "200 kHz"],
+            "Resolution bandwidth": list(BANDWIDTHS),
+            "Video bandwidth": [bandwidth for bandwidth in BANDWIDTHS if bandwidth != "200 kHz"],
             "Trace mode integration type": ["Sweep count:"],
             "Trace mode integration": 1,
-            # "Mode": list(self.remote_modes),  # Currently not implemented
-            "Attenuation": list(self.attenuation_values),
+            "Attenuation": list(ATTENUATIONS),
             "Preamplifier": ["On", "Off"],
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.handle_frequency_input(parameter)
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections of the GUI; configure() converts and checks them."""
+        self.gui_parameters = parameters
 
-        self.bandwidth_resolution = self.bandwidth_resolution_values[parameter["Resolution bandwidth"]]
-        self.bandwidth_video = self.bandwidth_resolution_values[parameter["Video bandwidth"]]
+    def initialize(self) -> None:
+        """Clear the status and select binary data for traces."""
+        self.clear_status()
+        self.set_binary_data_format()
 
-        self.attenuation = self.attenuation_values[parameter["Attenuation"]]
-        self.preamp = parameter["Preamplifier"].upper()  # ON or OFF
+    def configure(self) -> None:
+        """Convert and check the GUI values, then set up a single sweep with frequency, bandwidths and attenuation."""
+        self._convert_gui_parameters()
 
-        self.sweep_count = int(parameter["Trace mode integration"])
-        max_sweep_count = 999
-        if self.sweep_count < 0 or self.sweep_count > max_sweep_count:
-            msg = f"Sweep count must be between 1 and {max_sweep_count}."
+        # Display on, can be switched off for faster operation
+        self.set_display_update(True)
+        self.set_detector("SAMP")
+        self.set_application(self.mode)
+
+        self.set_continuous_sweep(False)
+        self.abort_sweep()
+        self.wait_until_complete(self.port_timeout)
+
+        self.set_center_frequency(self.center_frequency)
+        if self.span == 0:
+            debug("Span is 0, device will measure in time domain!")
+        self.set_span(self.span)
+
+        self.frequency_start = self.get_start_frequency()
+        self.frequency_stop = self.get_stop_frequency()
+
+        if self.bandwidth_resolution > 0:
+            self.set_resolution_bandwidth(self.bandwidth_resolution)
+        else:
+            self.set_resolution_bandwidth_auto()
+        if self.bandwidth_video > 0:
+            self.set_video_bandwidth(self.bandwidth_video)
+        else:
+            self.set_video_bandwidth_auto()
+        if self.attenuation > 0:
+            self.set_attenuation(self.attenuation)
+        else:
+            self.set_attenuation_auto()
+
+        self.set_preamplifier(self.preamplifier)
+
+        # The sweep count only works in the average trace mode and is not sent
+
+    def unconfigure(self) -> None:
+        """Turn the display back on after the measurement."""
+        self.set_display_update(True)
+
+    def measure(self) -> None:
+        """Check the sweep time and start a single sweep."""
+        self.sweep_time = self.get_sweep_time()
+
+        if self.sweep_time > self.port_timeout:
+            debug(f"Long Sweep time detected: {self.sweep_time}s")
+            if self.sweep_time > MAX_SWEEP_TIME:
+                msg = (
+                    f"Sweep time {self.sweep_time} is longer than max sweep time of {MAX_SWEEP_TIME}, "
+                    "please adjust settings."
+                )
+                raise ValueError(msg)
+
+        self.start_sweep()
+
+    def request_result(self) -> None:
+        """Wait for the sweep to end, with 50 % more time than the sweep time."""
+        self.wait_until_complete(self.sweep_time * 1.5)
+
+    def read_result(self) -> None:
+        """Read the trace and calculate its frequencies."""
+        self.power_values = self.get_trace(self.trace_number)
+
+        # Spread evenly from start to stop frequency; not yet checked against the instrument
+        self.frequency_values = np.linspace(
+            self.frequency_start,
+            self.frequency_stop,
+            len(self.power_values),
+            endpoint=True,
+        )
+
+    def call(self) -> list[np.ndarray]:
+        """Return frequencies and powers of the trace."""
+        return [self.frequency_values, self.power_values]
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Helpers
+
+    def _convert_gui_parameters(self) -> None:
+        """Convert and check the values of the GUI."""
+        parameters = self.gui_parameters
+        self._calculate_frequencies(parameters)
+
+        resolution_label = parameters.get("Resolution bandwidth", "Auto")
+        video_label = parameters.get("Video bandwidth", "Auto")
+        attenuation_label = parameters.get("Attenuation", "Auto")
+        for name, label, options in (
+            ("Resolution bandwidth", resolution_label, BANDWIDTHS),
+            ("Video bandwidth", video_label, BANDWIDTHS),
+            ("Attenuation", attenuation_label, ATTENUATIONS),
+        ):
+            if label not in options:
+                msg = f"{name} '{label}' is not supported. Choose one of {', '.join(options)}."
+                raise ValueError(msg)
+        self.bandwidth_resolution = BANDWIDTHS[resolution_label]
+        self.bandwidth_video = BANDWIDTHS[video_label]
+        self.attenuation = ATTENUATIONS[attenuation_label]
+        self.preamplifier = str(parameters.get("Preamplifier", "On")).upper() == "ON"
+
+        try:
+            self.sweep_count = int(parameters.get("Trace mode integration", 1))
+        except (TypeError, ValueError) as e:
+            msg = "Trace mode integration must be an integer."
+            raise ValueError(msg) from e
+        if self.sweep_count < 0 or self.sweep_count > MAX_SWEEP_COUNT:
+            msg = f"Sweep count must be between 1 and {MAX_SWEEP_COUNT}."
             raise ValueError(msg)
 
         self.trace_number = 1
 
-    def handle_frequency_input(self, parameter: dict) -> None:
-        """Calculate the frequency center, span, min, and max from the input values."""
-        input_1_type = parameter["Frequency label 1"]
-        input_1_value = float(parameter["Frequency value 1"])
-        input_2_type = parameter["Frequency label 2"]
-        input_2_value = float(parameter["Frequency value 2"])
+    def _calculate_frequencies(self, parameters: dict[str, Any]) -> None:
+        """Calculate center, span, min and max frequency from the two frequency inputs."""
+        input_1_type = parameters.get("Frequency label 1", CENTER_FREQUENCY_LABEL)
+        input_2_type = parameters.get("Frequency label 2", SPAN_LABEL)
+        try:
+            input_1_value = float(parameters.get("Frequency value 1", 5000))
+            input_2_value = float(parameters.get("Frequency value 2", 1000))
+        except (TypeError, ValueError) as e:
+            msg = "Frequency value 1 and Frequency value 2 must be numbers."
+            raise ValueError(msg) from e
 
-        if input_1_type == "Center frequency in Hz:":
+        if input_1_type == CENTER_FREQUENCY_LABEL:
             self.frequency_center = input_1_value
-            if input_2_type == "Frequency span in Hz:":
+            if input_2_type == SPAN_LABEL:
                 self.frequency_span = input_2_value
                 self.frequency_min = self.frequency_center - self.frequency_span / 2
                 self.frequency_max = self.frequency_center + self.frequency_span / 2
-            elif input_2_type == "Max frequency in Hz:":
+            elif input_2_type == MAX_FREQUENCY_LABEL:
                 self.frequency_max = input_2_value
                 self.frequency_span = (self.frequency_max - self.frequency_center) * 2
                 self.frequency_min = self.frequency_center - self.frequency_span / 2
 
-        elif input_1_type == "Min frequency in Hz:":
+        elif input_1_type == MIN_FREQUENCY_LABEL:
             self.frequency_min = input_1_value
-            if input_2_type == "Frequency span in Hz:":
+            if input_2_type == SPAN_LABEL:
                 self.frequency_span = input_2_value
                 self.frequency_max = self.frequency_min + self.frequency_span
                 self.frequency_center = (self.frequency_min + self.frequency_max) / 2
-            elif input_2_type == "Max frequency in Hz:":
+            elif input_2_type == MAX_FREQUENCY_LABEL:
                 self.frequency_max = input_2_value
                 self.frequency_center = (self.frequency_min + self.frequency_max) / 2
                 self.frequency_span = self.frequency_max - self.frequency_min
 
-    def initialize(self) -> None:
-        """Initialize the device."""
-        self.port.write("*CLS")  # clear
-        self.port.write("FORMAT:DATA REAL,32")  # data format, binary
+    # ------------------------------------------------------------------------------------------------------------------
+    # Communication commands
 
-    def configure(self) -> None:
-        """Configure the device."""
-        # Display on, can be switched off for faster operation
-        self.port.write("SYST:DISP:UPD ON")
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument."""
+        return self.port.query("*IDN?")
 
-        self.port.write("DET SAMP")  # sampling mode
+    @command
+    def clear_status(self) -> None:
+        """Clear the status registers and the error queue."""
+        self.port.write("*CLS")
 
-        # Set measurement mode
-        self.port.write(f"INST {self.mode}")
+    @command
+    def set_binary_data_format(self) -> None:
+        """Transfer traces as binary 32-bit floats."""
+        self.port.write("FORMAT:DATA REAL,32")
 
-        self.port.write("INIT:CONT OFF")  # switching off continuous trigger
+    @command
+    def set_display_update(self, display_update: bool) -> None:
+        """Switch the display update on or off; off is faster."""
+        self.port.write(f"SYST:DISP:UPD {'ON' if display_update else 'OFF'}")
+
+    @command
+    def set_detector(self, detector: Detector) -> None:
+        """Set the detector of the trace."""
+        self.port.write(f"DET {detector}")
+
+    @command
+    def set_application(self, application: Application) -> None:
+        """Select the application by its remote name, e.g. SAN for the spectrum analyzer."""
+        self.port.write(f"INST {application}")
+
+    @command
+    def set_continuous_sweep(self, continuous_sweep: bool) -> None:
+        """Switch between continuous and single sweep."""
+        self.port.write(f"INIT:CONT {'ON' if continuous_sweep else 'OFF'}")
+
+    @command
+    def abort_sweep(self) -> None:
+        """Abort a running sweep."""
         self.port.write("ABORT")
-        self.port.write("*OPC?")
-        self.port.read()
 
-        # Set Frequency
-        self.port.write(f"FREQ:CENT {self.center_frequency}HZ")
-
-        if self.span == 0:
-            debug("Span is 0, device will measure in time domain!")
-        self.port.write(f"FREQ:SPAN {self.span}HZ")
-
-        self.port.write("SENS:FREQ:START?")
-        self.frequency_start = float(self.port.read())
-
-        self.port.write("SENS:FREQ:STOP?")
-        self.frequency_stop = float(self.port.read())
-
-        self.set_bandwidth_resolution(self.bandwidth_resolution)
-        self.set_video_bandwidth(self.bandwidth_video)
-        self.set_attenuation(self.attenuation)
-
-        # Set Preamplifier
-        self.port.write(f"INP:GAIN:STAT {self.preamp}")
-
-        # Set sweep count
-        # only works in average trace mode
-        # self.port.write(f"SWE:COUN {self.sweep_count}")
-
-    def unconfigure(self) -> None:
-        """Turn the display back on after the measurement."""
-        self.port.write("SYST:DISP:UPD ON")
-
-    def measure(self) -> None:
-        """Start the measurement."""
-        # Get sweep time to adjust port timeout
-        self.port.write("SWE:TIME?")
-        self.sweep_time = float(self.port.read())
-
-        if self.sweep_time > self.port_timeout:
-            debug(f"Long Sweep time detected: {self.sweep_time}s")
-            max_sweep_time = 15
-            if self.sweep_time > max_sweep_time:
-                msg = f"Sweep time {self.sweep_time} is longer than max sweep time of {max_sweep_time}, please adjust settings."
-                raise Exception(msg)
-
+    @command
+    def start_sweep(self) -> None:
+        """Start a single sweep."""
         self.port.write("INIT:IMM")
 
-    def request_result(self) -> None:
-        """Wait for the measurement to be complete."""
-        self.port.write("*OPC?")  # This command will return "1" when the measurement is complete
+    @command
+    def wait_until_complete(self, timeout: Seconds) -> None:
+        """Wait until all operations are complete, reading the answer to *OPC? for up to the timeout."""
+        self.port.write("*OPC?")  # answers "1" when all operations are complete
 
-        # Give 50% bonus to calculated sweep time and always round up number of tries
-        number_of_tries = math.ceil(self.sweep_time * 1.5 / self.port_timeout)
-
+        # Always round up the number of reads, at least one
+        number_of_tries = max(1, math.ceil(timeout / self.port_timeout))
         for _ in range(number_of_tries):
             try:
                 self.port.read()
             except (TimeoutError, pyvisa.errors.VisaIOError):
                 continue
+            return
+        msg = f"The operations did not complete within {timeout} s."
+        raise TimeoutError(msg)
 
-    def read_result(self) -> None:
-        """Read the measurement results and set them as self.power_values."""
-        cmd = f"TRAC:DATA? TRACE{self.trace_number}"
-        number_of_pixels = 1183
+    @command
+    def set_center_frequency(self, center_frequency: Hertz) -> None:
+        """Set the center frequency in Hz."""
+        self.port.write(f"FREQ:CENT {center_frequency}HZ")
 
-        # There are three options to retrieve trace data
-        # Option 1 works, but uses slow ASCII data format
-        # Option 2 would be best option, but there are still problems with reading the bytes correctly.
-        # Option 3 works with binary data format, but uses pyisa function instead of functions from PortManager
+    @command
+    def set_span(self, span: Hertz) -> None:
+        """Set the frequency span in Hz; 0 measures in the time domain."""
+        self.port.write(f"FREQ:SPAN {span}HZ")
 
-        # Option 1: works!
-        # self.port.write("FORMAT:DATA ASCII")  # data format, binary
-        # self.port.write(cmd)
-        # answer = self.port.read()
-        # results = answer.split(",")
-        # results = map(float, results)
-        # results = list(results)
-        # results = np.array(results)
+    @command(returns=("start_frequency",), reads="state")
+    def get_start_frequency(self) -> Hertz:
+        """Return the start frequency in Hz."""
+        return float(self.port.query("SENS:FREQ:START?"))
 
-        # Option 2: does not work yet, problems with byte conversion when reading digits
-        # The pysweepme port manager does not support reading bytes yet
-        # self.port.write(cmd)
-        # digits = self.port.read_raw()
-        # # print(digits)
-        # digits = 1183
-        # n_bytes = int(self.port.read(digits))
-        # print(n_bytes)
-        # answer = self.port.read_raw(n_bytes)
-        # print(answer)
-        # results = np.array(struct.unpack("f", answer))
+    @command(returns=("stop_frequency",), reads="state")
+    def get_stop_frequency(self) -> Hertz:
+        """Return the stop frequency in Hz."""
+        return float(self.port.query("SENS:FREQ:STOP?"))
 
-        # Option 3: works!
-        results = self.port.port.query_binary_values(cmd, datatype="f", container=np.ndarray)
-        self.power_values = results
+    @command
+    def set_resolution_bandwidth(self, resolution_bandwidth: Hertz) -> None:
+        """Set the resolution bandwidth in Hz."""
+        self.port.write(f"BAND {resolution_bandwidth}HZ")
 
-        points = len(self.power_values)
+    @command
+    def set_resolution_bandwidth_auto(self) -> None:
+        """Couple the resolution bandwidth to the span."""
+        self.port.write("BAND:AUTO ON")
 
-        # TODO: Check if frequency values are correct
-        self.frequency_values = np.linspace(self.frequency_start, self.frequency_stop, points, endpoint=True)
+    @command
+    def set_video_bandwidth(self, video_bandwidth: Hertz) -> None:
+        """Set the video bandwidth in Hz."""
+        self.port.write(f"BAND:VID {video_bandwidth}HZ")
 
-    def call(self) -> list:
-        """Return the measurement results."""
-        return [self.frequency_values, self.power_values]
+    @command
+    def set_video_bandwidth_auto(self) -> None:
+        """Couple the video bandwidth to the resolution bandwidth."""
+        self.port.write("BAND:VID:AUTO ON")
 
-    """ Wrapped Functions """
+    @command
+    def set_attenuation(self, attenuation: Decibels) -> None:
+        """Set the RF attenuation in dB."""
+        self.port.write(f"INP:ATT {attenuation}dB")
 
-    def set_bandwidth_resolution(self, resolution: float) -> None:
-        """Set the bandwidth resolution of the device."""
-        if resolution > 0:
-            self.port.write(f"BAND {resolution}HZ")
-        else:
-            self.port.write("BAND:AUTO ON")
+    @command
+    def set_attenuation_auto(self) -> None:
+        """Couple the RF attenuation to the reference level."""
+        self.port.write("INP:ATT:AUTO ON")
 
-    def set_video_bandwidth(self, bandwidth: float) -> None:
-        """Set the video bandwidth of the device."""
-        if bandwidth > 0:
-            self.port.write(f"BAND:VID {bandwidth}HZ")
-        else:
-            self.port.write("BAND:VID:AUTO ON")
+    @command
+    def set_preamplifier(self, preamplifier: bool) -> None:
+        """Switch the preamplifier on or off."""
+        self.port.write(f"INP:GAIN:STAT {'ON' if preamplifier else 'OFF'}")
 
-    def set_attenuation(self, attenuation: float) -> None:
-        """Set the attenuation of the device."""
-        if attenuation > 0:
-            self.port.write(f"INP:ATT {attenuation}dB")
-        else:
-            self.port.write("INP:ATT:AUTO ON")
+    @command(returns=("sweep_time",), reads="state")
+    def get_sweep_time(self) -> SweepTime:
+        """Return the sweep time in s."""
+        return float(self.port.query("SWE:TIME?"))
 
-    """
-        Currently not used functions
-
-        # self.port.write("*IDN?")
-        # identifier = self.port.read()
-        # print("Identification:", identifier)
-
-        # Get current mode
-        self.port.write("INST?")
-        mode = self.port.read()
-
-        self.port.write("SWE:COUN?")
-        sweep_count = int(self.port.read())
-        print("Sweep count:", sweep_count)
-
-        self.port.write("SWE:TIME?")
-        sweep_time = float(self.port.read())
-        print("Sweep time:", sweep_time)
-
-        self.port.write(":UNIT:POWer?")
-        power_unit = self.port.read()
-        print("Power unit:", power_unit)
-
-        self.port.write(":BWIDth:RESolution?")
-        bandwidth_resolution = float(self.port.read())
-        print("Bandwidth resolution:", bandwidth_resolution)
-
-        self.port.write("BANDwidth:VIDeo?")
-        bandwidth_video = float(self.port.read())
-        print("Bandwidth video:", bandwidth_video)
-
-        self.port.write("SYSTem:ERRor:ALL?")
-        errors = self.port.read()
-        print("Errors:")
-        print(errors)
-    """
+    @command(returns=("power",), reads="last")
+    def get_trace(self, trace_number: TraceNumber) -> Powers:
+        """Return the power values of a trace of the last sweep in dBm, read as binary block of 32-bit floats."""
+        self.port.write(f"TRAC:DATA? TRACE{trace_number}")
+        header = self.port.read_bytes(2)  # b"#<number of digits>"
+        length = int(self.port.read_bytes(int(header[1:2])))
+        payload = self.port.read_bytes(length)
+        self.port.read_bytes(1)  # the terminator
+        return np.frombuffer(payload, dtype="<f4")
