@@ -1,0 +1,57 @@
+# driver: Signal-Keysight_81150A
+# parameter: SweepMode = 'Frequency in Hz'
+# parameter: PeriodFrequency = 'Frequency in Hz'
+# parameter: PeriodFrequencyValue = 1000
+# parameter: AmplitudeHiLevel = 'Amplitude in V'
+# parameter: AmplitudeHiLevelValue = 1.0
+# parameter: OffsetLoLevel = 'Offset in V'
+# parameter: OffsetLoLevelValue = 0.0
+# parameter: DelayPhase = 'Phase in deg'
+# parameter: DelayPhaseValue = 0
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = 50
+# parameter: Waveform = 'Sine'
+# parameter: Impedance = 'High-Z'
+# parameter: Channel = 'Ch1'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Trigger = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'GPIB0::10::INSTR'
+# parameter: Device = 'Signal-Keysight_81150A'
+parameters	O	variables=['Frequency in']
+parameters	O	units=['Hz']
+port	P	timeout=1
+configure	W	OUTP1:LOAD MAX
+configure	W	SOUR1:VOLT:RANG:AUTO ON
+configure	W	SOUR1:APPL:SIN 1000.0, 1.0, 0.0
+configure	W	SOUR1:PHAS 0.0 DEG
+poweron	W	OUTP1 ON
+p1.apply	W	SOUR1:FREQ 1000.0
+p1.apply	W	SOUR1:VOLT 1.0
+p1.apply	W	SOUR1:VOLT:OFFS 0.0
+p1.call	W	SOUR1:APPL?
+p1.call	R	"SIN +1.000000000000000E+03,+1.000000000000000E+00,+0.000000000000000E+00"
+p1.call	V	[1000]
+p2.apply	W	SOUR1:FREQ 2000.0
+p2.apply	W	SOUR1:VOLT 1.0
+p2.apply	W	SOUR1:VOLT:OFFS 0.0
+p2.call	W	SOUR1:APPL?
+p2.call	R	"SIN +1.000000000000000E+03,+1.000000000000000E+00,+0.000000000000000E+00"
+p2.call	V	[1000]
+poweroff	W	OUTP1 OFF
