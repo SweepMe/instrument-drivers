@@ -132,6 +132,7 @@ answers. Add answers until the trace shows no `E` events, except errors the driv
 | Field | Use |
 |---|---|
 | `store=False` | switch off the SCPI store, e.g. when queries must get the case's answers only |
+| `terminator` | appended to text answers on a connection the driver opens itself (`serial.Serial`, sockets), e.g. `"\n"` for a driver that reads until a line break; pysweepme ports strip it, so it is not used there |
 | `libraries` | a function returning fake modules for `sys.modules`, for vendor libraries (see `library_fakes.py`) |
 | `prepare` | a function called with the driver folder before loading, e.g. to create a file the driver expects |
 | `not_covered` | a reason why the driver is not traced; the test skips it |

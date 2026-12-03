@@ -205,7 +205,9 @@ def record_error(exc: BaseException) -> None:
 def run(src: Path, driver_name: str, parameters: dict[str, Any] | None) -> dict[str, Any]:  # noqa: C901, PLR0915
     """Load a driver from src, run the lifecycle and return the trace."""
     case = load_case(driver_name)
-    responder = Responder(case.answers, idn=case.idn, default=case.default, store=case.store)
+    responder = Responder(
+        case.answers, idn=case.idn, default=case.default, store=case.store, terminator=case.terminator,
+    )
 
     alias_sweepme_modules()
     install_fake_clock()

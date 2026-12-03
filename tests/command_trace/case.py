@@ -29,6 +29,8 @@ class Case:
         idn: The answer to *IDN?.
         default: The answer to any other read.
         store: Whether written SCPI values are read back by the matching query.
+        terminator: Appended to text answers on connections the driver opens itself (serial.Serial, sockets), e.g.
+            a line feed for a driver that reads until a line break. Not used for pysweepme ports.
         libraries: Returns the fake modules to put into sys.modules, for drivers that use a vendor library.
         prepare: Called with the driver folder before the driver is loaded, e.g. to create a file the driver needs.
         not_covered: Why the driver is not traced; the tests skip it with this reason.
@@ -41,6 +43,7 @@ class Case:
     idn: str = DEFAULT_IDN
     default: str | bytes = "1"
     store: bool = True
+    terminator: str = ""
     libraries: Callable[[], dict[str, Any]] | None = None
     prepare: Callable[[Path], None] | None = None
     not_covered: str = ""

@@ -28,8 +28,9 @@ VOLATILE_PORT_PROPERTIES = {"open", "active", "Name", "NrDevices", "debug", "ID"
 class Channel:
     """The instrument end of one connection: records what is written and hands out the answer byte by byte."""
 
-    def __init__(self, responder: Responder) -> None:
+    def __init__(self, responder: Responder, *, raw: bool = False) -> None:
         self.responder = responder
+        self.raw = raw  # a connection of its own (serial, socket): text answers end with the case's terminator
         self.pending: str | bytes | None = None
         self.buffer = b""
 
@@ -63,6 +64,8 @@ class Channel:
                 text = as_text(pending)
                 pending = text.strip("\r\n") if text is not None else pending
             answer = self.responder.answer(pending)
+            if self.raw and isinstance(answer, str):
+                answer += self.responder.terminator
             self.pending = None
             self.buffer = answer.encode("latin-1") if isinstance(answer, str) else bytes(answer)
 
@@ -338,7 +341,7 @@ class FakeSerial(Recording):
         exclusive: bool | None = None,
         **kwargs: Any,  # noqa: ANN401
     ) -> None:
-        super().__init__(Channel(RESPONDER[0]))
+        super().__init__(Channel(RESPONDER[0], raw=True))
         arguments = given_arguments(FakeSerial.__init__, (), locals_of(locals()))
         TRACE.add("P", call_text("serial.Serial", (), arguments))
         object.__setattr__(self, "is_open", port is not None)
@@ -414,18 +417,44 @@ def locals_of(values: dict[str, Any]) -> dict[str, Any]:
 
 
 class FakeSocket(Recording):
-    """Stands in for socket.socket."""
+    """Stands in for socket.socket.
+
+    Recording starts with connect (or sendto): libraries probe sockets when they are imported (urllib3 binds '::1' to
+    see whether IPv6 works), which says nothing about the driver.
+    """
 
     _name = "socket"
 
     def __init__(self, family: int = -1, type: int = -1, proto: int = -1, fileno: int | None = None) -> None:  # noqa: A002
-        super().__init__(Channel(RESPONDER[0]))
+        super().__init__(Channel(RESPONDER[0], raw=True))
         kind = {(-1, -1): "", (2, 1): "", (2, 2): "UDP"}.get((int(family), int(type)), f"{family}, {type}")
-        TRACE.add("P", f"socket({kind})")
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "connected", False)
+
+    def __setattr__(self, name: str, value: Any) -> None:  # noqa: ANN401
+        if self.connected:
+            TRACE.add("P", f"socket.{name}={value!r}")
+        object.__setattr__(self, name, value)
+
+    def __getattr__(self, name: str) -> Any:  # noqa: ANN401 - only called for names the fake does not define
+        if name.startswith("__"):
+            raise AttributeError(name)
+
+        def method(*args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+            if object.__getattribute__(self, "connected"):
+                TRACE.add("C", call_text(f"socket.{name}", args, kwargs))
+
+        return method
+
+    def close(self) -> None:
+        """Record closing the connection, if it was connected."""
+        if self.connected:
+            TRACE.add("C", "socket.close()")
 
     def connect(self, address: Any) -> None:  # noqa: ANN401
         """Record where the driver connects to."""
-        TRACE.add("P", f"socket.connect({address!r})")
+        object.__setattr__(self, "connected", True)
+        TRACE.add("P", f"socket({self.kind}).connect({address!r})")
 
     def connect_ex(self, address: Any) -> int:  # noqa: ANN401
         """Record where the driver connects to; success."""
@@ -451,7 +480,8 @@ class FakeSocket(Recording):
 
     def sendto(self, data: bytes, address: Any) -> int:  # noqa: ANN401
         """Send bytes to an address (UDP)."""
-        TRACE.add("P", f"socket.sendto({address!r})")
+        object.__setattr__(self, "connected", True)
+        TRACE.add("P", f"socket({self.kind}).sendto({address!r})")
         return self.send(data)
 
     def recv(self, bufsize: int, flags: int = 0) -> bytes:
@@ -601,7 +631,19 @@ def install_transports(responder: Responder, resource: str) -> None:
 
     RESPONDER[:] = [responder]
     RESOURCE[0] = resource
+    real_socket = socket.socket
+    real_socketpair = socket.socketpair
+
+    def socketpair(*args: Any, **kwargs: Any) -> tuple[Any, Any]:  # noqa: ANN401
+        """Real sockets for socketpair, which asyncio needs for its event loop."""
+        socket.socket = real_socket
+        try:
+            return real_socketpair(*args, **kwargs)
+        finally:
+            socket.socket = FakeSocket
+
     socket.socket = FakeSocket
+    socket.socketpair = socketpair
     socket.create_connection = create_connection
     try:
         import serial  # noqa: PLC0415
