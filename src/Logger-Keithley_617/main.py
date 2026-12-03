@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2021-2022 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,355 +25,290 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Keithley 617
 
-# SweepMe! device class
-# Type: Logger
-# Device: Keithley 617
+from __future__ import annotations
 
+from typing import Annotated, Any, Literal
 
-from EmptyDeviceClass import EmptyDevice
+from pysweepme.commands import Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Mode = Literal["Volts", "Amps", "Ohms", "Coulombs", "External feedback", "V/I Ohms"]
+MeasureRange = Literal["R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12", "R13", "R14"]
+TriggerMode = Literal["Internal", "External"]
+DisplayMode = Literal["Electrometer", "Voltage source"]
+Volts = Annotated[float, Unit("V")]
+
+# Mode -> function command F, the variable and its unit
+MODES: dict[str, str] = {
+    "Volts": "F0",
+    "Amps": "F1",
+    "Ohms": "F2",
+    "Coulombs": "F3",
+    "External feedback": "F4",
+    "V/I Ohms": "F5",
+}
+MODE_VARIABLES: dict[str, str] = {
+    "Volts": "Voltage",
+    "Amps": "Current",
+    "Ohms": "Resistance",
+    "Coulombs": "Charge",
+    "External feedback": "Voltage",
+    "V/I Ohms": "Resistance V/I",
+}
+MODE_UNITS: dict[str, str] = {
+    "Volts": "V",
+    "Amps": "A",
+    "Ohms": "Ohm",
+    "Coulombs": "C",
+    "External feedback": "V",
+    "V/I Ohms": "Ohm",
+}
+
+# The range commands R0 to R14; the meaning of each depends on the mode (see doc/description.md)
+RANGES: tuple[str, ...] = tuple(f"R{index}" for index in range(15))
+
+# Trigger -> trigger command T
+TRIGGER_MODES: dict[str, str] = {
+    "Internal": "T2",  # continuous, triggered by GET
+    "External": "T6",  # continuous, triggered by the external trigger
+}
+
+# Display mode -> display command D
+DISPLAY_MODES: dict[str, str] = {
+    "Electrometer": "D0",
+    "Voltage source": "D1",
+}
+
+AUTO_ZERO_OPTIONS: tuple[str, ...] = ("Off", "On")
+ZERO_CORRECT_OPTIONS: tuple[str, ...] = ("Disabled", "Enabled", "As is")
+
+# Baseline suppression -> on or off; None leaves the instrument as it is
+BASELINE_SUPPRESSIONS: dict[str, bool | None] = {
+    "Disabled": False,
+    "Enabled": True,
+    "As is": None,
+}
+
 
 class Device(EmptyDevice):
+    """Driver for the Keithley 617 programmable electrometer."""
 
-    actions = ["auto_zero"]
+    actions = ["auto_zero"]  # noqa: RUF012 - read by SweepMe!'s ActionManager
 
-    description = """
-                  <table>
-<tbody>
-  <tr>
-<td>Command</td>
-<td>Volts</td>
-<td>Amps</td>
-<td>Ohms</td>
-<td>Coulombs</td>
-<td>External feedback</td>
-<td>V/I Ohms</td>
-</tr>
-<tr>
-<td>R0</td>
-<td>Auto</td>
-<td>Auto</td>
-<td>Auto</td>
-<td>Auto</td>
-<td>Auto</td>
-<td>Auto</td>
-</tr>
-<tr>
-<td>R1</td>
-<td>200mV</td>
-<td>2pA</td>
-<td>2kOhm</td>
-<td>200pC</td>
-<td>200mV</td>
-<td>&nbsp;</td>
-</tr>
-<tr>
-<td>R2</td>
-<td>2V</td>
-<td>20pA</td>
-<td>20kOhm</td>
-<td>2nC</td>
-<td>2V</td>
-<td>&nbsp;</td>
-</tr>
-<tr>
-<td>R3</td>
-<td>20V</td>
-<td>200pA</td>
-<td>200kOhm</td>
-<td>20nC</td>
-<td>20V</td>
-<td>&nbsp;</td>
-</tr>
-<tr>
-<td>R4</td>
-<td>200V</td>
-<td>2nA</td>
-<td>2MOhm</td>
-<td>20nC</td>
-<td>200V</td>
-<td>&nbsp;</td>
-</tr>
-<tr>
-<td>R5</td>
-<td>200V</td>
-<td>20nA</td>
-<td>20MOhm</td>
-<td>20nC</td>
-<td>200V</td>
-<td>&nbsp;</td>
-</tr>
-<tr>
-<td>R6</td>
-<td>200V</td>
-<td>200nA</td>
-<td>200MOhm</td>
-<td>20nC</td>
-<td>200V</td>
-<td>&nbsp;</td>
-</tr>
-<tr>
-<td>R7</td>
-<td>200V</td>
-<td>2µA</td>
-<td>2GOhm</td>
-<td>20nC</td>
-<td>200V</td>
-<td>&nbsp;</td>
-</tr>
-<tr>
-<td>R8</td>
-<td>200V</td>
-<td>20µA</td>
-<td>20GOhm</td>
-<td>20nC</td>
-<td>200V</td>
-<td>&nbsp;</td>
-</tr>
-<tr>
-<td>R9</td>
-<td>200V</td>
-<td>200µA</td>
-<td>200GOhm</td>
-<td>20nC</td>
-<td>200V</td>
-<td>&nbsp;</td>
-</tr>
-  <tr>
-<td>R10</td>
-<td>200V</td>
-<td>2mA</td>
-<td>200GOhm</td>
-<td>20nC</td>
-<td>200V</td>
-<td>&nbsp;</td>
-</tr>
-  <tr>
-<td>R11</td>
-<td>200V</td>
-<td>20mA</td>
-<td>200GOhm</td>
-<td>20nC</td>
-<td>200V</td>
-<td>&nbsp;</td>
-</tr>
-  <tr>
-<td>R12</td>
-<td>Cancel</td>
-<td>Cancel</td>
-<td>Cancel</td>
-<td>Cancel</td>
-<td>Cancel</td>
-<td>Cancel</td>
+    def __init__(self) -> None:
+        """Define the port; the variable depends on the mode and is set in apply_gui_parameters."""
+        super().__init__()
 
-</tr>
-</tbody>
-</table>
-                  """
-                  
-    
-
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
         self.shortname = "Keithley617"
-        
+
+        # Variable of the default mode; apply_gui_parameters sets the one of the selected mode
+        self.variables = ["Voltage"]
+        self.units = ["V"]
+        self.plottype = [True]
+        self.savetype = [True]
+
         self.port_manager = True
-        self.port_types = ["GPIB"] 
-                                         
+        self.port_types = ["GPIB"]
+
         self.port_properties = {
-                                "timeout": 3.0,
-                                "delay": 0.1,
-                                }
-        
-        # this dictionary connects modes to commands. The modes will be displayed to the user in the field 'Mode'
-        self.modes = {
-                        "Volts":             "F0",
-                        "Amps":              "F1",           
-                        "Ohms":              "F2",      
-                        "Coulombs":          "F3",         
-                        "External feedback": "F4",    
-                        "V/I Ohms":          "F5",          
-                        }
-                        
-        self.mode_variables = {
-                                "Volts":             "Voltage",
-                                "Amps":              "Current",           
-                                "Ohms":              "Resistance",      
-                                "Coulombs":          "Charge",         
-                                "External feedback": "Voltage",    
-                                "V/I Ohms":          "Resistance V/I",  
-                                }
-                                                                    
-        # this dictionary sets the unit of each mode
-        self.mode_units = {
-                        "Volts":             "V", 
-                        "Amps":              "A", 
-                        "Ohms":              "Ohm", 
-                        "Coulombs":          "C", 
-                        "External feedback": "V", 
-                        "V/I Ohms":          "Ohm", 
-                        }
-                 
-                               
-                                                                 
-    def set_GUIparameter(self):
-        
-        GUIparameter = {
-                
-                        "Mode": list(self.modes.keys()),
-                        "Range": ["R%i" %i for i in range(15)],
+            "timeout": 3.0,
+            "delay": 0.1,
+        }
 
-                        "Voltage source in V": "0.0",
-                        
-                        "Auto zero": ["Off", "On"],
-                        # "Zero check": ["Off", "On", "As is"],
-                        "Zero correct": ["Disabled", "Enabled", "As is"],
-                        "Baseline suppression": ["Disabled", "Enabled", "As is"],
-                        
-                        "Display mode": ["Electrometer", "Voltage source"],
-                        
-                        "Trigger": ["Internal", "External"],
-                        
-                        }
-                        
-        return GUIparameter
-                                 
-    def get_GUIparameter(self, parameter = {}):
-    
-        self.mode = parameter["Mode"]
-            
-        self.range = parameter['Range']
+        # GUI parameters, as given; configure() checks and converts them
+        self.mode: str = "Volts"
+        self.range: str = "R0"
+        self.port_string: str = ""
+        self.voltage_source_value: str = "0.0"
+        self.zero_auto: str = "Off"  # not auto_zero, which is the action
+        self.zero_correct: str = "Disabled"
+        self.baseline_suppression: str = "Disabled"
+        self.display_mode: str = "Electrometer"
+        self.trigger_mode: str = "Internal"
 
-        self.port_string = parameter["Port"]
-        
-        self.voltage_source_value = parameter["Voltage source in V"]
-        
-        self.zero_auto = parameter["Auto zero"] # to not mix up with function auto_zero
-        
-        # self.zero_check = parameter["Zero check"]
-        
-        self.zero_correct = parameter["Zero correct"]
-        
-        self.baseline_suppression = parameter["Baseline suppression"]
-        
-        self.display_mode = parameter["Display mode"]
+        # the converted voltage of the voltage source, set by configure
+        self.source_voltage: float = 0.0
 
-        self.trigger_mode = parameter['Trigger']
-        
-        # here, the variables and units are defined, based on the selection of the user
-        # we have as many variables as channels are selected
-        self.variables = [self.mode_variables[self.mode]]
-        self.units = [self.mode_units[self.mode]]  
-        self.plottype = [True] # True to plot data
-        self.savetype = [True] # True to save data
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
+            "Mode": list(MODES),
+            "Range": list(RANGES),
+            "Voltage source in V": "0.0",
+            "Auto zero": list(AUTO_ZERO_OPTIONS),
+            "Zero correct": list(ZERO_CORRECT_OPTIONS),
+            "Baseline suppression": list(BASELINE_SUPPRESSIONS),
+            "Display mode": list(DISPLAY_MODES),
+            "Trigger": list(TRIGGER_MODES),
+        }
 
-                
-    def initialize(self):
-        pass
-        # self.port.write("DCL")
-        # self.port.write("LLO")
-        
-    def deinitialize(self):
-        
-        pass
-        # self.port.write("GTL")
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections of the GUI and set the variable of the selected mode."""
+        self.mode = parameters.get("Mode", "Volts")
+        self.range = parameters.get("Range", "R0")
+        self.port_string = parameters.get("Port", "")
+        self.voltage_source_value = parameters.get("Voltage source in V", "0.0")
+        self.zero_auto = parameters.get("Auto zero", "Off")
+        self.zero_correct = parameters.get("Zero correct", "Disabled")
+        self.baseline_suppression = parameters.get("Baseline suppression", "Disabled")
+        self.display_mode = parameters.get("Display mode", "Electrometer")
+        self.trigger_mode = parameters.get("Trigger", "Internal")
 
-    def configure(self):
-    
-        # Mode
-        self.port.write(self.modes[self.mode] + "X")
+        self.variables = [MODE_VARIABLES.get(self.mode, "Voltage")]
+        self.units = [MODE_UNITS.get(self.mode, "V")]
+        self.plottype = [True]
+        self.savetype = [True]
 
-        
-        # Trigger
-        if self.trigger_mode == "Internal":
-            self.port.write("T2X")  # Continuous Mode, Triggered by GET
-        elif self.trigger_mode == "External":
-            self.port.write("T6X")  # Continuous Mode, Triggered with External Trigger
-            
-        # Range
-        self.port.write(self.range + "X")
-      
-        # automatic zero at the beginning
+    def configure(self) -> None:
+        """Check the GUI values, then set mode, trigger, range, zero, display, data format and voltage source."""
+        for key, value, choices in (
+            ("Mode", self.mode, MODES),
+            ("Range", self.range, RANGES),
+            ("Auto zero", self.zero_auto, AUTO_ZERO_OPTIONS),
+            ("Zero correct", self.zero_correct, ZERO_CORRECT_OPTIONS),
+            ("Baseline suppression", self.baseline_suppression, BASELINE_SUPPRESSIONS),
+            ("Display mode", self.display_mode, DISPLAY_MODES),
+            ("Trigger", self.trigger_mode, TRIGGER_MODES),
+        ):
+            if value not in choices:
+                msg = f"{key} '{value}' is not supported. Choose one of {', '.join(choices)}."
+                raise ValueError(msg)
+        self.source_voltage = self._convert_source_voltage(self.voltage_source_value)
+
+        self.set_measurement_mode(self.mode)
+        self.set_trigger_mode(self.trigger_mode)
+        self.set_measure_range(self.range)
+
         if self.zero_auto == "On":
-            self.port.write("C1XZ1XC0X") # as proposed in the manual
-        
-    
-        # if self.zero_check == "Off":
-            # self.port.write("C0X")
-        # elif self.zero_check == "On":
-            # self.port.write("C1X")
-             
+            self.auto_zero()
+
+        # "Enabled" sends nothing, as in earlier versions of the driver (see Known limitations)
         if self.zero_correct == "Disabled":
-            self.port.write("Z0X")
-        elif self.zero_correct == "Enabeld":
-            self.port.write("Z1X")
-            
-        if self.baseline_suppression == "Disabled":
-            self.port.write("N0X")
-        elif self.baseline_suppression == "Enabled":
-            self.port.write("N1X")
-            
-        # Reading mode    
-        self.port.write("B0X") # Electrometer
-        
-        # Display mode
-        if self.display_mode == "Electrometer":
-            self.port.write("D0X")
-        elif self.display_mode == "Voltage source":
-            self.port.write("D1X")
-          
-        # Data store
-        self.port.write("Q7X")  # disabled
-        
-        # Data format
-        self.port.write("G0X") # Reading with prefix (NDCV-1.23456E+00)
- 
-        # Voltage source
-        val = round(float(self.voltage_source_value) * 2.0,1) / 2.0 # this way we round to 50 mV steps
-        self.port.write("V%1.4fX" % val)
-        
-        # Voltage source operate
-        if float(self.voltage_source_value) == 0.0:
-            self.port.write("O0X")
-        else:
-            self.port.write("O1X")
-        
-        
-    def reconfigure(self, parameters, keys):
-        """ This function is called if a parameter of GUI changes during the run by using the parameter syntax """
-    
-        # print(parameters, keys)
-        
+            self.set_zero_correct(False)
+
+        baseline_suppression = BASELINE_SUPPRESSIONS[self.baseline_suppression]
+        if baseline_suppression is not None:
+            self.set_baseline_suppression(baseline_suppression)
+
+        self.set_reading_mode(0)  # electrometer readings
+        self.set_display_mode(self.display_mode)
+        self.set_data_store(7)  # data store disabled
+        self.set_data_format(0)  # reading with prefix, e.g. NDCV-1.23456E+00
+
+        self.set_source_voltage(self._round_source_voltage(self.source_voltage))
+        self.set_source_output(self.source_voltage != 0.0)
+
+    def reconfigure(self, parameters: dict[str, Any], keys: list[str]) -> None:
+        """Send a new voltage of the voltage source when it changed during the run; other changes are not sent."""
         if "Voltage source in V" in keys:
-        
-            self.voltage_source_value = parameters["Voltage source in V"]
-            val = round(float(self.voltage_source_value) * 2.0,1) / 2.0 # this way we round to 50 mV steps
-            self.port.write("V%1.4fX" % val)
- 
- 
-    def deinitialize(self):
-        pass
-            
-            
-    def measure(self):    
+            self.voltage_source_value = parameters.get("Voltage source in V", "0.0")
+            self.source_voltage = self._convert_source_voltage(self.voltage_source_value)
+            self.set_source_voltage(self._round_source_voltage(self.source_voltage))
+
+    def measure(self) -> None:
+        """Trigger a reading if the trigger is internal."""
         if self.trigger_mode == "Internal":
-            self.port.write("GET")  # triggers a new measurement                                
+            self.trigger_reading()
 
-    def call(self):
-    
-        answer = self.port.read()  # here we read the response from the "READ?" request in 'measure'
-        # print("Response to Get command:", answer)
+    def call(self) -> list[float]:
+        """Read and return the reading."""
+        return [self.read_reading()]
 
-        val = float(answer[4:])
-        
-        return [val]  # an arbitrary value that needs to be replaced by the real measurement value
+    # ------------------------------------------------------------------------------------------------------------------
+    # Communication commands. Each command ends with X, which makes the instrument execute the commands it received.
 
-        
-        
-    def auto_zero(self):
-        self.port.write("C1XZ1XC0X") # as proposed in the manual
-       
-    """
-    """
+    @command(composite=True)
+    def auto_zero(self) -> None:
+        """Correct the zero: zero check on, zero correct enabled, zero check off (C1, Z1, C0)."""
+        if self.port is None:
+            msg = "The Keithley 617 is not connected. Start a run or connect the instrument first."
+            raise RuntimeError(msg)
+        # One write with three commands, as proposed in the manual
+        self.port.write("C1XZ1XC0X")
+
+    @command
+    def set_measurement_mode(self, measurement_mode: Mode) -> None:
+        """Set the measurement function (F0 to F5)."""
+        self.port.write(f"{MODES[measurement_mode]}X")
+
+    @command
+    def set_trigger_mode(self, trigger_mode: TriggerMode) -> None:
+        """Set the trigger: Internal is continuous, triggered by GET (T2), External by the external trigger (T6)."""
+        self.port.write(f"{TRIGGER_MODES[trigger_mode]}X")
+
+    @command
+    def set_measure_range(self, measure_range: MeasureRange) -> None:
+        """Set the range (R0 auto, R1 to R11 fixed, R12 cancel); its meaning depends on the mode."""
+        self.port.write(f"{measure_range}X")
+
+    @command
+    def set_zero_correct(self, zero_correct: bool) -> None:
+        """Enable or disable zero correct (Z1 or Z0)."""
+        self.port.write(f"Z{int(zero_correct)}X")
+
+    @command
+    def set_baseline_suppression(self, baseline_suppression: bool) -> None:
+        """Enable or disable baseline suppression (N1 or N0)."""
+        self.port.write(f"N{int(baseline_suppression)}X")
+
+    @command
+    def set_reading_mode(self, reading_mode: int) -> None:
+        """Set the reading mode B; the driver uses B0, the electrometer readings."""
+        self.port.write(f"B{reading_mode}X")
+
+    @command
+    def set_display_mode(self, display_mode: DisplayMode) -> None:
+        """Show the electrometer reading (D0) or the voltage source value (D1) on the display."""
+        self.port.write(f"{DISPLAY_MODES[display_mode]}X")
+
+    @command
+    def set_data_store(self, data_store: int) -> None:
+        """Set the data store Q; the driver uses Q7, which disables it."""
+        self.port.write(f"Q{data_store}X")
+
+    @command
+    def set_data_format(self, data_format: int) -> None:
+        """Set the data format G; the driver uses G0, the reading with prefix (NDCV-1.23456E+00)."""
+        self.port.write(f"G{data_format}X")
+
+    @command
+    def set_source_voltage(self, source_voltage: Volts) -> None:
+        """Set the voltage of the built-in voltage source (V)."""
+        self.port.write(f"V{source_voltage:1.4f}X")
+
+    @command
+    def set_source_output(self, source_output: bool) -> None:
+        """Switch the output of the voltage source on or off (O1 or O0)."""
+        self.port.write(f"O{int(source_output)}X")
+
+    @command
+    def trigger_reading(self) -> None:
+        """Trigger a reading; sent as the text GET, read it with read_reading."""
+        self.port.write("GET")
+
+    @command(returns=("reading",), reads="last")
+    def read_reading(self) -> float:
+        """Read the reading in the unit of the mode, without its four-character prefix."""
+        answer = self.port.read()
+        return float(answer[4:])
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Helpers
+
+    @staticmethod
+    def _convert_source_voltage(voltage_source_value: str) -> float:
+        """Convert the GUI value of the voltage source to a float."""
+        try:
+            return float(voltage_source_value)
+        except (TypeError, ValueError):
+            msg = f"Voltage source in V must be a number, not '{voltage_source_value}'."
+            raise ValueError(msg) from None
+
+    @staticmethod
+    def _round_source_voltage(source_voltage: float) -> float:
+        """Round the voltage to steps of 50 mV."""
+        return round(source_voltage * 2.0, 1) / 2.0
