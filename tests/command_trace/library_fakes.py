@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import types
 from typing import Any
 
@@ -59,6 +60,7 @@ def virtualbench(samples: int = 8) -> dict[str, Any]:
     library = FakeLibrary(
         "pyvirtualbench",
         exports=("PyVirtualBench", "PyVirtualBenchException", "Waveform"),
+        objects={"MsoCoupling": enum.IntEnum("MsoCoupling", {"AC": 0, "DC": 1})},  # as in pyvirtualbench
     )
     root = library.root
     library.returns.update({
