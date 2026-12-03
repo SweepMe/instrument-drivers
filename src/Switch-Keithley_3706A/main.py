@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2021 SweepMe! GmbH
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,124 +25,165 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Contribution: We like to thank GRIP Molecular Technologies, Inc/John Myers-Bangsund, Ph.D. for providing the initial version of this driver.
+# Contribution: We like to thank GRIP Molecular Technologies, Inc/John Myers-Bangsund, Ph.D. for providing the
+# initial version of this driver.
 
-# SweepMe! device class
-# Type: Switch
-# Device: Keithley 3706A
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Keithley 3706A
 
+from __future__ import annotations
 
-# See sequencer procedure here: https://wiki.sweep-me.net/wiki/Sequencer_procedure
-
-from collections import OrderedDict
-
-from ErrorMessage import error
-
-from EmptyDeviceClass import EmptyDevice
+import re
 import time
-import re # For regex / string validation
+from typing import Annotated, Any
+
+from pysweepme.commands import Selector, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# GUI label -> TSP function: exclusiveclose opens all other channels of the system, exclusiveslotclose only the other
+# channels of the slots used in the channel list
+CLOSING_FUNCTIONS = {
+    "exclusiveclose": "exclusiveclose",
+    "exclusiveslotclose": "exclusiveslotclose",
+}
+
+CHANNEL_DIGITS = 4
+
+# a channel or a channel list of the system, e.g. "1101" or "1101,1201" or "1101:1105"
+ChannelList = Annotated[str, Selector()]
+
 
 class Device(EmptyDevice):
+    """Driver for the switch matrix of the Keithley 3706A: the sweep value is the channel list to close."""
 
-    description = """
-                    <p><strong>Usage:</strong></p>
-                    <ul>
-                    <li>Enter comma separated configurations, e.g "1101, 1201, 1301".</li>
-                    <li>The driver will send this list to the tsp command <code>channel.exclusiveclose(channel_list)</code>, which will close the listed channels and open every channel in the system that is not included in this list. Alternatively, the list will be sent to <code>channel.exclusiveslotclose(channel_list)</code>, which will close the listed slots and open only the channels in the slots used in the channel list (a slot is one matrix card in the system). &nbsp;</li>
-                    <li>The "Closing function" parameter allows the user to select between the <code>channel.exclusiveclose(channel_list)</code> and <code>channel.exclusiveslotclose(channel_list)</code> functions.&nbsp;</li>
-                    <li>Set a "Switch settling time" based on the type of switch in your card, in addition to any response time of your device. For example, the 3730 card has latching electromechanical relays with a switching time of 4 ms. The 3731 card has high speed reed relays with a switching time of 1 ms.</li>
-                    <li>For typical matrix cards, the channel format is: Slot#Row#Column##<br />e.g. to connect row 3 to column 2 on a card in slot 4, close channel 4302. See the card reference manual for details about your specific card.</li>
-                    <li>The analog backplane relay format is: Slot# 9 Bank# Backplane Relay#<br />e.g. to connect the analog backplane 2 to a card in slot 4, close channel 4912</li>
-                    <li>Only certain cards have a bank. For cards without a bank, just put 1 for the bank number.</li>
-                    <li>Open means the relay is open/disconnected. No current will flow through. Closed means the relay is closed/connected, and current will flow through.</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Known issues:</strong></p>
-                    <p>In case SweepBox is used as Sweep value, comma-separated configurations can not be used at the moment as the comma is already used by the SweepBox to split the values to be set.</p>
-                """
+    def __init__(self) -> None:
+        """Define the port and the returned variable."""
+        super().__init__()
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
         self.shortname = "K3706"
-        
+
         self.port_manager = True
-        self.port_types = ['GPIB', 'USB', 'TCPIP']
-        self.port_properties = {    
-                                    "timeout": 10,
-                                }
-        self.port_identifications = ['Keithley Instruments,37', 'Keithley Instruments Inc., Model 37']
-        self.switch_settling_time_s = 0.004                   
+        self.port_types = ["GPIB", "USB", "TCPIP"]
+        self.port_properties = {
+            "timeout": 10,
+        }
+        self.port_identifications = ["Keithley Instruments,37", "Keithley Instruments Inc., Model 37"]
 
         self.variables = ["Channels"]
         self.units = ["#"]
-        #self.plottype = [True]
-        #self.savetype = [True]
+        self.plottype = [True]
+        self.savetype = [True]
 
+        self.gui_parameters: dict[str, Any] = {}
+        self.sweepmode: str = "Channels"
+        self.switch_settling_time_s: float = 0.004
+        self.closed_backplane_relays: str = ""
+        self.closing_function: str = "exclusiveclose"
 
-    def set_GUIparameter(self):
-        
-        GUIparameter =  {
-                        "SweepMode" : ["Channels"],
-                        "Switch settling time in ms" : 20, # 4 ms switching time for the 3730 latching electromechanical relays
-                        "Closed backplane relays": "", # Comma-separated list of backplane relays to always close, e.g. 1911
-                        "Closing function": ["exclusiveclose","exclusiveslotclose"] # exclusiveclose opens all other channels in the system, exclusiveslotclose only open channels in the same slot
-                        }
-        
-        return GUIparameter
-        
-    def get_GUIparameter(self, parameter = {}):
-        self.device = parameter['Device']
-        self.switch_settling_time_s = float(parameter["Switch settling time in ms"])/1000
-        self.closed_backplane_relays = parameter["Closed backplane relays"]
-        self.sweepmode = parameter["SweepMode"]
-        self.closing_function = parameter["Closing function"]
-        # self.sweepvalue = parameter["SweepValue"]
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": ["Channels"],
+            # 4 ms switching time for the 3730 latching electromechanical relays
+            "Switch settling time in ms": 20,
+            # comma-separated list of backplane relays to always close, e.g. 1911
+            "Closed backplane relays": "",
+            "Closing function": list(CLOSING_FUNCTIONS),
+        }
 
-    
-    def initialize(self):
-        # Open all channels (the exlusive close on an empty string opens everything)
-        self.port.write('channel.exclusiveclose("")')
-        #self.port.write("channel.reset()") # optional reset to default settings
-        
-    def connect(self):
-        pass
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts and validates them."""
+        self.gui_parameters = parameters
+        self.sweepmode = parameters.get("SweepMode", "Channels")
 
-    def configure(self):
-        pass
-                            
-    def unconfigure(self):
-        # Open all channels (the exlusive close on an empty string opens everything)
-        self.port.write('channel.exclusiveclose("")')
+    def initialize(self) -> None:
+        """Open all channels."""
+        self.open_all_channels()
 
-    def apply(self):
+    def configure(self) -> None:
+        """Convert and validate the GUI parameters."""
+        settling_time_ms = float(self.gui_parameters.get("Switch settling time in ms", 20))
+        if settling_time_ms < 0:
+            msg = f"Switch settling time in ms must be 0 or more, not {settling_time_ms}."
+            raise ValueError(msg)
+        self.switch_settling_time_s = settling_time_ms / 1000
+
+        self.closed_backplane_relays = str(self.gui_parameters.get("Closed backplane relays", ""))
+
+        closing_function = self.gui_parameters.get("Closing function", "exclusiveclose")
+        if closing_function not in CLOSING_FUNCTIONS:
+            msg = f"Closing function '{closing_function}' is not supported. Use one of {list(CLOSING_FUNCTIONS)}."
+            raise ValueError(msg)
+        self.closing_function = CLOSING_FUNCTIONS[closing_function]
+
+    def unconfigure(self) -> None:
+        """Open all channels."""
+        self.open_all_channels()
+
+    def apply(self) -> None:
+        """Close the channels given as sweep value, together with the backplane relays to close."""
         self.value = str(self.value)
-        # Check that string contains only digits, commas, semi-colons, spaces, or letters (used with some cards)
-        if bool(re.compile(r'[^a-zA-Z0-9\,\;\:\ ]').search(self.value)):
-            raise ValueError('Channel list contains unallowed characters. '+
-                             'Only digits, commas, semicolons, colons, or spaces are allowed. Some cards use letters.')
-        # If the channel configuration is a comma- or semicolon-separated list, check that every element has length==4
-        if any([x in self.value for x in [',',';',':']]):
-            if not all([len(x)==4 for x in re.split('; |, |,|;|:',self.value)]):
-                raise ValueError('All channels must have four digits')
-        # Otherwise check that the single channel is the right length
-        else:
-            # Strip spaces off front or back
-            if not len(self.value.strip(' '))==4:
-                raise ValueError('Channel must have four digits')
-            
+        validate_channel_list(self.value)
+
         # If there are backplane relays to be closed, append them to the sweep value
-        if not self.closed_backplane_relays == "":
-            channels_to_close = self.value +  ', ' + self.closed_backplane_relays
+        if self.closed_backplane_relays != "":
+            channels_to_close = self.value + ", " + self.closed_backplane_relays
         else:
             channels_to_close = self.value
-        # Close the channel(s) of interest, as well as the specified backplane relays
-        self.port.write('channel.' + self.closing_function + '("' + channels_to_close + '")')
 
-    def reach(self):
+        if self.closing_function == "exclusiveslotclose":
+            self.exclusive_slot_close(channels_to_close)
+        else:
+            self.exclusive_close(channels_to_close)
+
+    def reach(self) -> None:
+        """Wait the switch settling time."""
         time.sleep(self.switch_settling_time_s)
-        
-    def call(self):
+
+    def call(self) -> str:
+        """Return the closed channels."""
         return self.value
-        
+
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
+
+    @command
+    def open_all_channels(self) -> None:
+        """Open all channels of the system (an exclusive close of an empty channel list)."""
+        self.port.write('channel.exclusiveclose("")')
+
+    @command
+    def exclusive_close(self, channel_list: ChannelList) -> None:
+        """Close the given channels and open all other channels of the system."""
+        self.port.write('channel.exclusiveclose("' + channel_list + '")')
+
+    @command
+    def exclusive_slot_close(self, channel_list: ChannelList) -> None:
+        """Close the given channels and open the other channels of the slots used in the channel list."""
+        self.port.write('channel.exclusiveslotclose("' + channel_list + '")')
+
+
+def validate_channel_list(channels: str) -> None:
+    """Raise a ValueError if the channel list has other characters or channels without four digits."""
+    # Only digits, commas, semicolons, colons, spaces, or letters (used with some cards) are allowed
+    if re.search(r"[^a-zA-Z0-9,;: ]", channels):
+        msg = (
+            "Channel list contains unallowed characters. "
+            "Only digits, commas, semicolons, colons, or spaces are allowed. Some cards use letters."
+        )
+        raise ValueError(msg)
+
+    # In a comma-, semicolon- or colon-separated list, every element must have four digits
+    if any(separator in channels for separator in ",;:"):
+        if not all(len(x) == CHANNEL_DIGITS for x in re.split("; |, |,|;|:", channels)):
+            msg = "All channels must have four digits"
+            raise ValueError(msg)
+    # Otherwise the single channel, without spaces in front or at the end, must have four digits
+    elif len(channels.strip(" ")) != CHANNEL_DIGITS:
+        msg = "Channel must have four digits"
+        raise ValueError(msg)
