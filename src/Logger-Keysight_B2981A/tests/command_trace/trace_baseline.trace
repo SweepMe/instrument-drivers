@@ -1,0 +1,37 @@
+# driver: Logger-Keysight_B2981A
+# parameter: NPLC = 'Medium (1.0)'
+# parameter: Range = '2 nA'
+# parameter: Zero Correction = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::23::INSTR'
+# parameter: Device = 'Logger-Keysight_B2981A'
+parameters	O	variables=['Current DC']
+parameters	O	units=['A']
+port	P	EOL='\\r\\n'
+port	P	TCPIP_EOLread='\\r\\n'
+port	P	TCPIP_EOLwrite='\\r\\n'
+port	P	baudrate=57600
+port	P	timeout=30
+initialize	W	*RST
+initialize	W	*CLS
+initialize	W	:SYST:BEEP:STAT OFF
+configure	W	:SENS:FUNC "CURR"
+configure	W	:SENS:CURR:DC:NPLC 1.0
+configure	W	:SENS:CURR:DC:RANG:AUTO OFF
+configure	W	:SENS:CURR:DC:RANG 2e-09
+configure	W	INP:ZCOR ON
+configure	W	INP OFF
+configure	W	INP:ZCOR:ACQ
+configure	W	INP ON
+configure	W	:FORM:ELEM:SENS CURR
+configure	W	INP ON
+p1.measure	W	:READ?
+p1.read_result	R	+1.234000E-10
+p1.call	V	[1.234e-10]
+p2.measure	W	:READ?
+p2.read_result	R	+1.234000E-10
+p2.call	V	[1.234e-10]
+deinitialize	W	:SYST:BEEP:STAT ON
