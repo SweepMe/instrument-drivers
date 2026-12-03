@@ -85,8 +85,13 @@ def report(results: list[dict[str, Any]], old_revision: str, new_revision: str |
         differences: list[Difference] = result.get("differences", [])
         if differences:
             lines += ["", f"## {result['driver']}", ""]
-            lines += [f"- {difference}" for difference in differences]
+            lines += [f"- {shorten(str(difference))}" for difference in differences]
     return "\n".join(lines) + "\n"
+
+
+def shorten(text: str, limit: int = 400) -> str:
+    """Cut a long difference (e.g. a list of 400 values) for the report; the trace files keep everything."""
+    return text if len(text) <= limit else f"{text[:limit]} ... ({len(text) - limit} more characters)"
 
 
 def main(

@@ -23,6 +23,7 @@ from typing import Any
 from recorder import TRACE
 from responder import Responder
 
+IDN_PORT_TYPES = ("GPIB", "PXI", "USBTMC", "TCPIP", "SOCKET")  # their get_identification() queries *IDN?
 VOLATILE_PORT_PROPERTIES = {"open", "active", "Name", "NrDevices", "debug", "ID", "type", "identification", "resource"}
 
 
@@ -199,6 +200,13 @@ class FakePortMixin:
     def read_internal(self, digits: int = 0) -> str:
         """Read the rest of the answer as text."""
         return self.channel.read_text()
+
+    def get_identification(self) -> str:
+        """Query *IDN? like pysweepme's instrument ports; a COM port's identification describes the port, no I/O."""
+        if type(self).__name__.removesuffix("port") in IDN_PORT_TYPES:
+            self.write("*IDN?")
+            return self.read()
+        return "not available"
 
     def read_raw_internal(self) -> bytes:
         """Read the rest of the answer as bytes."""
