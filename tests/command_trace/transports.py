@@ -143,9 +143,12 @@ class FakePortMixin:
         """Clearing drops an unanswered query and unread bytes, like a device clear."""
         self.channel.clear()
 
-    def write_internal(self, cmd: str) -> None:
-        """Record a text command."""
-        self.channel.write_text(cmd)
+    def write_internal(self, cmd: str | bytes) -> None:
+        """Record a text command; bytes, which pysweepme ports send with the terminator, are recorded as bytes."""
+        if isinstance(cmd, (bytes, bytearray)):
+            self.channel.write_bytes(bytes(cmd))
+        else:
+            self.channel.write_text(cmd)
 
     def write_raw_internal(self, cmd: bytes) -> None:
         """Record bytes."""
