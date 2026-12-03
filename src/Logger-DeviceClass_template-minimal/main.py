@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -30,18 +30,16 @@
 # * Module: Logger
 # * Instrument: Template
 
+from __future__ import annotations
 
 from pysweepme.EmptyDeviceClass import EmptyDevice
-from pysweepme.ErrorMessage import debug, error
 
 
 class Device(EmptyDevice):
-    description = """
-        <h3>Template for a Logger Device Class</h3>
-        <p>---Modify this description text later to guide your users---</p>
-    """
+    """Minimal template of a Logger driver: it returns one value per measurement point."""
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Define the returned variables."""
         super().__init__()
 
         self.shortname = "Template"
@@ -50,8 +48,9 @@ class Device(EmptyDevice):
         self.plottype = [True]  # define if it can be plotted
         self.savetype = [True]  # define if it can be saved
 
-    def measure(self):
-        pass
+    def measure(self) -> None:
+        """Trigger the measurement and read its result."""
 
-    def call(self):
+    def call(self) -> list[float]:
+        """Return one value per entry of self.variables."""
         return [1]
