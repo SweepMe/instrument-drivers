@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2022 SweepMe! GmbH
-# 
+#
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,330 +25,294 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Keysight 819xxA
 
-# SweepMe! device class
-# Type: Switch
-# Device: Keysight 819xxA
+from __future__ import annotations
 
+from typing import Annotated, Any, Literal
 
-from ErrorMessage import error, debug
+from pysweepme import debug
+from pysweepme.commands import Selector, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
 
-from EmptyDeviceClass import EmptyDevice  # Class comes with SweepMe!
+# GUI power unit -> power unit of the programming commands; there are only DBM and W, so mW sets W as well
+POWER_UNITS = {
+    "dBm": "DBM",  # default
+    "W": "W",
+    "mW": "W",
+}
+
+# GUI wavelength unit -> unit of the programming commands
+WAVELENGTH_UNITS = {
+    "nm": "NM",
+    "µm": "UM",
+    "mm": "MM",
+    "m": "M",
+    "pm": "PM",
+}
+
+# GUI wavelength unit -> conversion factor to m
+WAVELENGTH_CONVERSION = {
+    "nm": 1e-9,
+    "µm": 1e-6,
+    "mm": 1e-3,
+    "m": 1e0,
+    "pm": 1e-12,
+}
+
+# the slot of the laser module in the mainframe, starting from 1
+Slot = Annotated[int, Selector()]
+PowerUnit = Literal["DBM", "W"]
+WavelengthUnit = Literal["NM", "UM", "MM", "M", "PM"]
+Meters = Annotated[float, Unit("m")]
 
 
 class Device(EmptyDevice):
+    """Driver for the Keysight 819xxA compact tunable laser sources of the 816xB mainframes."""
 
-    description = """
-    <p>Driver for a compact tunable laser source from Keysight for the 816xB family of main frames.<br /> <br />For other modules like power meters and attenuators, please have a look at the other drivers.<br /> <br /><strong>Usage:</strong></p>
-    <ul>
-    <li>If SweepMode is Wavelength or Power, the corresponding option of the Parameters section of this driver will be neglected.</li>
-    <li>Select in which slot the laser is installed.</li>
-    <li>Channel has to be used if an installed module has more than one functional unit per slot.</li>
-    </ul>
-                  """
-
-    def __init__(self):
-
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the port and the default parameters."""
+        super().__init__()
 
         self.shortname = "Keysight 819xxA"
+
+        # defaults of the GUI defaults; apply_gui_parameters sets the units after the selection of the user
+        self.variables = ["Wavelength", "Power"]
+        self.units = ["nm", "dBm"]
+        self.plottype = [True, True]
+        self.savetype = [True, True]
 
         self.port_manager = True
         self.port_types = ["GPIB", "TCPIP"]
         self.port_properties = {
-                                  "timeout": 5,
-                                }
-
-        # conversion dictionary between user selection and programming command units
-        self.power_units = {
-            "dBm": "DBM",  # default
-            "W": "W",
-            "mW": "W",  # There are only DBM and W as power units, so that mW must also set W as unit
-            # "µW": "UW",
-            # "mW": "MW",
-            # "nW": "NW",
-            # "pW": "PW",
+            "timeout": 5,
         }
 
-        # conversion dictionary between user selection and programming command units
-        self.wavelength_units = {
-            "nm": "NM",
-            "µm": "UM",
-            "mm": "MM",
-            "m": "M",
-            "pm": "PM",
+        self.power_units = POWER_UNITS
+        self.wavelength_units = WAVELENGTH_UNITS
+        self.wavelength_conversion = WAVELENGTH_CONVERSION
+
+        self.gui_parameters: dict[str, Any] = {}
+        self.sweepmode: str = "Wavelength"
+        self.source_slot: int = 1
+        self.wavelength_unit: str = "nm"
+        self.power_unit: str = "dBm"
+        self.wavelength_value: float = 1550.0
+        self.power_value: float = 0.0
+        self.wl_min: float = float("nan")
+        self.wl_max: float = float("nan")
+        self.power_min: float = float("nan")
+        self.power_max: float = float("nan")
+        self.wl_meas: float = float("nan")
+        self.power_meas: float = float("nan")
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": ["Wavelength", "Power", "None"],
+            "Slot": "1",
+            "Wavelength unit": list(WAVELENGTH_UNITS),
+            "Wavelength": "1550",  # default unit nm
+            "Power unit": list(POWER_UNITS),
+            "Power": "0.0",  # 0.0 dBm (default unit) = 1 mW
         }
 
-        # conversion dictionary between user selection of wavelength units and conversion factors to m
-        self.wavelength_conversion = {
-            "nm": 1e-9,
-            "µm": 1e-6,
-            "mm": 1e-3,
-            "m": 1e0,
-            "pm": 1e-12,
-        }
-
-    def set_GUIparameter(self):
-
-        gui_parameter = {
-                        "SweepMode": ["Wavelength", "Power", "None"],
-                        "Slot": "1",
-                        # "Channel": ["1"],
-                        "Wavelength unit": list(self.wavelength_units.keys()),
-                        "Wavelength": "1550",  # default unit nm
-                        "Power unit": list(self.power_units.keys()),
-                        "Power": "0.0",  # 0.0 dBm (default unit) = 1 mW
-                        # "": None,  # empty line
-                        # "List sweep": None,  # subsection
-                        # "Wavelength start in nm": "1350",
-                        # "Wavelength end in nm": "1500",
-                        # "Wavelength step in nm": "10",
-                        }
-
-        return gui_parameter
-
-    def get_GUIparameter(self, parameter):
-
-        self.sweepmode = parameter["SweepMode"]
-
-        self.source_slot = int(parameter["Slot"])
-        # self.channel = int(parameter["Channel"])
-
-        self.wavelength_unit = parameter["Wavelength unit"]
-        self.wavelength_str = parameter["Wavelength"]
-        self.power_unit = parameter["Power unit"]
-        self.power_str = parameter["Power"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set the units; configure() converts and validates them."""
+        self.gui_parameters = parameters
+        self.sweepmode = parameters.get("SweepMode", "Wavelength")
+        self.wavelength_unit = parameters.get("Wavelength unit", "nm")
+        self.power_unit = parameters.get("Power unit", "dBm")
 
         self.variables = ["Wavelength", "Power"]
         self.units = [self.wavelength_unit, self.power_unit]
         self.plottype = [True, True]
         self.savetype = [True, True]
 
-    """ here, semantic standard functions start """
+    def initialize(self) -> None:
+        """Reset the instrument and clear its status."""
+        self.source_slot = int(self.gui_parameters.get("Slot", 1))
 
-    def initialize(self):
-
-        # identification = self.get_identification()
-        # print("Identification:", identification)
-
-        # TODO: reset and clear status only needs to be done once for the main frame
+        # reset and clear status would only be needed once for the main frame
         self.reset()
         self.clear_status()
 
-    def deinitialize(self):
-        pass
+    def configure(self) -> None:
+        """Set the power unit, read the ranges and set power and wavelength if they are not swept."""
+        self.source_slot = int(self.gui_parameters.get("Slot", 1))
+        if self.power_unit not in POWER_UNITS:
+            msg = f"Power unit '{self.power_unit}' is not supported. Use one of {list(POWER_UNITS)}."
+            raise ValueError(msg)
+        if self.wavelength_unit not in WAVELENGTH_UNITS:
+            msg = f"Wavelength unit '{self.wavelength_unit}' is not supported. Use one of {list(WAVELENGTH_UNITS)}."
+            raise ValueError(msg)
 
-    def poweron(self):
-        self.switch_laser_on()
+        self.set_power_unit(self.source_slot, POWER_UNITS[self.power_unit])
+        self.get_power_unit(self.source_slot)
 
-    def poweroff(self):
-        self.switch_laser_off()
+        self.wl_min = self.get_wavelength_min(self.source_slot)
+        self.wl_max = self.get_wavelength_max(self.source_slot)
 
-    def configure(self):
+        self.power_min = self.get_power_min(self.source_slot)
+        self.power_max = self.get_power_max(self.source_slot)
 
-        self.set_power_unit(self.power_units[self.power_unit])
-
-        power_unit = self.get_power_unit()
-        # print("Power unit of 819xxA laser:", power_unit)
-
-        self.wl_min = self.get_wavelength_min()
-        self.wl_max = self.get_wavelength_max()
-        # print("Wavelength range 819xxA:", self.wl_min, self.wl_max)
-        
-        self.power_min = self.get_power_min()
-        self.power_max = self.get_power_max()
-        # print("Power range 819xxA:", self.power_min, self.power_max)
-
-        self.wavelength_value = float(self.wavelength_str)
-        self.power_value = float(self.power_str)
-
-        if self.power_unit == "mW":
-            self.power_value = self.power_value / 1000.0  # conversion from mW to W
+        self.wavelength_value = float(self.gui_parameters.get("Wavelength", 1550))
+        self.power_value = float(self.gui_parameters.get("Power", 0.0))
 
         if not self.sweepmode.startswith("Power"):
-            self.set_power(self.power_value)
+            self.apply_power(self.power_value)
 
         if not self.sweepmode.startswith("Wavelength"):
-            self.set_wavelength(self.wavelength_value, self.wavelength_units[self.wavelength_unit])
+            self.set_wavelength(self.source_slot, self.wavelength_value, WAVELENGTH_UNITS[self.wavelength_unit])
 
-        error_message = self.get_error_message()
-        if not "No error" in error_message:
-            debug(error_message)
+        self.debug_error_message()
 
-    def unconfigure(self):
-    
-        error_message = self.get_error_message()
-        if not "No error" in error_message:
-            debug(error_message)
+    def unconfigure(self) -> None:
+        """Write a remaining error of the instrument to the debug log."""
+        self.debug_error_message()
 
-    def apply(self):
+    def poweron(self) -> None:
+        """Switch the laser on."""
+        self.switch_laser(self.source_slot, True)
 
+    def poweroff(self) -> None:
+        """Switch the laser off."""
+        self.switch_laser(self.source_slot, False)
+
+    def apply(self) -> None:
+        """Set the sweep value as wavelength or power."""
         if self.sweepmode.startswith("Wavelength"):
-            self.set_wavelength(self.value, self.wavelength_units[self.wavelength_unit])
+            self.set_wavelength(self.source_slot, float(self.value), WAVELENGTH_UNITS[self.wavelength_unit])
 
         elif self.sweepmode.startswith("Power"):
-            if self.self.power_unit == "mW":
-                self.value = self.value / 1000.0  # conversion from mW to W
-            self.set_power(self.value)
+            self.apply_power(float(self.value))
 
-        error_message = self.get_error_message()
-        if not "No error" in error_message:
-            debug(error_message)
+        self.debug_error_message()
 
-    def reach(self):
-        # Let's make sure the wavelength is set before we continue
-        self.port.write("*OPC?")  # is operation completed query
-        self.port.read()
+    def reach(self) -> None:
+        """Make sure the wavelength is set before we continue."""
+        self.wait_for_operation_complete()
 
-    def measure(self):
-
-        self.wl_meas = self.get_wavelength(self.wavelength_unit)
-        self.power_meas = self.get_power()
+    def measure(self) -> None:
+        """Read the wavelength in the wavelength unit and the power in the power unit."""
+        self.wl_meas = self.get_wavelength(self.source_slot) / WAVELENGTH_CONVERSION[self.wavelength_unit]
+        self.power_meas = self.get_power(self.source_slot)
 
         # In case of "mW", the power is measured in W and we have to convert it here
         if self.power_unit == "mW":
             self.power_meas = self.power_meas * 1000.0  # changing from W to mW
 
-        #print("Error message after measure:", self.get_error_message())
-
-    def call(self):
+    def call(self) -> list[float]:
+        """Return wavelength and power."""
         return [self.wl_meas, self.power_meas]
 
-    """ here, python functions start that wrap the communication commands """
+    # --- Helper functions ---
 
-    def get_identification(self):
+    def apply_power(self, power: float) -> None:
+        """Set a power given in the power unit; raise if it is outside the range of the instrument."""
+        if self.power_unit == "mW":
+            power = power / 1000.0  # conversion from mW to W
 
-        self.port.write("*IDN?")
-        return self.port.read()
+        if not self.power_min <= power <= self.power_max:
+            msg = (
+                f"Keysight 819xxA: power {power:1.3f} is outside the range of the instrument "
+                f"[{self.power_min:1.3f}, {self.power_max:1.3f}] in {POWER_UNITS[self.power_unit]}."
+            )
+            raise ValueError(msg)
 
-    def reset(self):
+        self.set_power(self.source_slot, power)
+
+    def debug_error_message(self) -> None:
+        """Write the next error of the instrument to the debug log, if there is one."""
+        error_message = self.get_error_message()
+        if "No error" not in error_message:
+            debug(error_message)
+
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
+
+    @command
+    def reset(self) -> None:
+        """Reset the instrument (*RST)."""
         self.port.write("*RST")
 
-    def clear_status(self):
+    @command
+    def clear_status(self) -> None:
+        """Clear the status registers and the error queue (*CLS)."""
         self.port.write("*CLS")
 
-    def get_wavelength_min(self, slot=None):
+    @command(returns=("error",), reads="state")
+    def get_error_message(self) -> str:
+        """Return the next entry of the error queue."""
+        return self.port.query("SYST:ERR?")
 
-        if slot is None:
-            slot = self.source_slot
+    @command(kind="run")
+    def wait_for_operation_complete(self) -> None:
+        """Wait until all pending operations are complete (*OPC?)."""
+        self.port.query("*OPC?")
 
-        self.port.write("SOUR%i:CHAN1:WAV? MIN" % int(slot))
-        return float(self.port.read())
+    @command(returns=("wavelength_min",), reads="state")
+    def get_wavelength_min(self, slot: Slot) -> Meters:
+        """Return the smallest wavelength of the laser in m."""
+        return float(self.port.query(f"SOUR{int(slot)}:CHAN1:WAV? MIN"))
 
-    def get_wavelength_max(self, slot=None):
+    @command(returns=("wavelength_max",), reads="state")
+    def get_wavelength_max(self, slot: Slot) -> Meters:
+        """Return the largest wavelength of the laser in m."""
+        return float(self.port.query(f"SOUR{int(slot)}:CHAN1:WAV? MAX"))
 
-        if slot is None:
-            slot = self.source_slot
+    @command(returns=("wavelength",), reads="setpoint")
+    def get_wavelength(self, slot: Slot) -> Meters:
+        """Return the wavelength in m."""
+        return float(self.port.query(f"SOUR{int(slot)}:CHAN1:WAV?"))
 
-        self.port.write("SOUR%i:CHAN1:WAV? MAX" % int(slot))
-        return float(self.port.read())
+    @command
+    def set_wavelength(self, slot: Slot, wavelength: float, wavelength_unit: WavelengthUnit) -> None:
+        """Set the wavelength in the given unit."""
+        self.port.write(f"SOUR{int(slot)}:CHAN1:WAV {float(wavelength):1.3f}{str(wavelength_unit).upper()}")
 
-    def get_wavelength(self, unit=None, slot=None):
+    @command(returns=("power_unit",), reads="setpoint")
+    def get_power_unit(self, slot: Slot) -> str:
+        """Return the power unit, as the instrument answers it."""
+        return self.port.query(f"SOUR{int(slot)}:CHAN1:POW:UNIT?")
 
-        if slot is None:
-            slot = self.source_slot
+    @command
+    def set_power_unit(self, slot: Slot, power_unit: PowerUnit) -> None:
+        """Set the power unit, DBM or W."""
+        self.port.write(f"SOUR{int(slot)}:CHAN1:POW:UNIT {str(power_unit).upper()}")
 
-        if unit is None:
-            unit = self.wavelength_unit
+    @command(returns=("power",))
+    def get_power(self, slot: Slot) -> float:
+        """Return the output power in the power unit."""
+        return float(self.port.query(f"SOUR{int(slot)}:CHAN1:POW?"))
 
-        self.port.write("SOUR%i:CHAN1:WAV?" % int(slot))
-        value = float(self.port.read())/self.wavelength_conversion[unit]
-        return value
+    @command
+    def set_power(self, slot: Slot, power: float) -> None:
+        """Set the output power in the power unit."""
+        self.port.write(f"SOUR{int(slot)}:CHAN1:POW {float(power):1.3f}")
 
-    def set_wavelength(self, wavelength, unit, slot=None):
+    @command(returns=("power_default",), reads="state")
+    def get_power_default(self, slot: Slot) -> float:
+        """Return the default output power in the power unit."""
+        return float(self.port.query(f"SOUR{int(slot)}:CHAN1:POW? DEF"))
 
-        if slot is None:
-            slot = self.source_slot
+    @command(returns=("power_min",), reads="state")
+    def get_power_min(self, slot: Slot) -> float:
+        """Return the smallest output power in the power unit."""
+        return float(self.port.query(f"SOUR{int(slot)}:CHAN1:POW? MIN"))
 
-        self.port.write("SOUR%i:CHAN1:WAV %1.3f%s" % (int(slot), float(wavelength), str(unit).upper()))
+    @command(returns=("power_max",), reads="state")
+    def get_power_max(self, slot: Slot) -> float:
+        """Return the largest output power in the power unit."""
+        return float(self.port.query(f"SOUR{int(slot)}:CHAN1:POW? MAX"))
 
-    def get_power_unit(self, slot=None):
-
-        if slot is None:
-            slot = self.source_slot
-
-        self.port.write("SOUR%i:CHAN1:POW:UNIT?" % (int(slot)))
-        answer = self.port.read()
-        return answer
-
-    def set_power_unit(self, unit, slot=None):
-
-        """
-        Arguments:
-            unit: "DBM" or 0
-                  "W" or 1
-            slot: Integer of the slot index starting from 1
-        """
-
-        if slot is None:
-            slot = self.source_slot
-
-        self.port.write("SOUR%i:CHAN1:POW:UNIT %s" % (int(slot), str(unit).upper()))
-
-    def get_power(self, slot=None):
-
-        if slot is None:
-            slot = self.source_slot
-
-        self.port.write("SOUR%i:CHAN1:POW?" % int(slot))
-        return float(self.port.read())
-
-    def set_power(self, power, slot=None):
-
-        if slot is None:
-            slot = self.source_slot
-
-        power = float(power)
-
-        if power < self.power_min:
-            power = self.power_min
-            debug("Keysight 819xxA -> Power (%1.3f) must be greater than minimum power (%1.3f)." % (power, self.power_min))
-        elif power > self.power_max:
-            power = self.power_max
-            debug("Keysight 819xxA -> Power (%1.3f) must be smaller than power max (%1.3f)." % (power, self.power_max))
-
-        self.port.write("SOUR%i:CHAN1:POW %1.3f" % (int(slot), power))
-
-    def get_power_default(self, slot=None):
-
-        if slot is None:
-            slot = self.source_slot
-
-        self.port.write("SOUR%i:CHAN1:POW? DEF" % int(slot))
-        return float(self.port.read())
-
-    def get_power_min(self, slot=None):
-
-        if slot is None:
-            slot = self.source_slot
-
-        self.port.write("SOUR%i:CHAN1:POW? MIN" % int(slot))
-        return float(self.port.read())
-
-    def get_power_max(self, slot=None):
-
-        if slot is None:
-            slot = self.source_slot
-
-        self.port.write("SOUR%i:CHAN1:POW? MAX" % int(slot))
-        return float(self.port.read())
-
-    def switch_laser(self, state, slot=None):
-
-        if slot is None:
-            slot = self.source_slot
-
-        self.port.write("SOUR%i:CHAN1:POW:STATE %i" % (int(slot), int(state)))
-
-    def switch_laser_on(self, slot=None):
-
-        self.switch_laser(1, slot)
-
-    def switch_laser_off(self, slot=None):
-
-        self.switch_laser(0, slot)
-
-    def get_error_message(self):
-
-        self.port.write("SYST:ERR?")
-        return self.port.read()
+    @command
+    def switch_laser(self, slot: Slot, laser: bool) -> None:
+        """Switch the laser on or off."""
+        self.port.write(f"SOUR{int(slot)}:CHAN1:POW:STATE {int(laser)}")
