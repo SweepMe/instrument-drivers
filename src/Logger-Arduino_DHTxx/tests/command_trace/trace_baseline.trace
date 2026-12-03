@@ -1,0 +1,15 @@
+# driver: Logger-Arduino_DHTxx
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Arduino_DHTxx'
+parameters	O	variables=['Humidity', 'Temperature']
+parameters	O	units=['%', 'C']
+port	P	timeout=3
+initialize	R	45.20,23.10
+p1.measure	W	Read?
+p1.call	R	Read?
+p1.call	R	45.20,23.10
+p1.call	V	[45.2, 23.1]
