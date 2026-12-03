@@ -1,54 +1,87 @@
-# Rohde & Schwarz NGPV Series Power Supply
+# Switch Rohde & Schwarz NGPV
 
-The **Rohde & Schwarz NGPV series** of power supply is a strange beast. They are 19" rack power supplies which were also available with an additional shell as standalone devices, and both versions were available without any controls for pure remote operation as well.  
+This driver sets the output voltage of a **Rohde & Schwarz NGPV** series power supply over GPIB. The sweep value is
+the voltage; the current limit, the current range and the output smoothing capacitor are set once at the start of a
+run. The instrument answers no queries, so the driver returns the voltage it sent, not a measured one.
 
-The NGPV series is mentioned in their 1984 catalog without any *new* labels and still listed in their 2004/2005 catalogue without any discontinuation notice, so it was in production for over **20 years**. It seems that it has its roots in the late 70s or early 80s and that it was a kind of first-contact to **GPIB** for R&S.
+The NGPV series are 19" rack power supplies that were also sold with a housing as bench instruments, and both
+versions were available without front panel controls for remote operation only. The series appears in the 1984
+catalogue of Rohde & Schwarz and was still listed in 2004/2005, so it was in production for more than 20 years.
 
 ---
 
-## Frontplate Operation
+### Requirements:
 
-To better understand how the driver works, one needs to have a look at the frontplate of the instrument and understand how it operates:
+- The instrument must be connected via **GPIB**.
+- No further libraries are needed. Communication is handled by the SweepMe! port manager.
+
+---
+
+### Usage:
+
+- Select the model of your instrument in **NGPV Model** first; the choices of **Current Mode** and the format of the
+  values sent depend on it.
+- At the start of a run, the driver sets the current range together with the output capacitor and then the current
+  limit (**Compliance**). It then closes the output relay (command `C`).
+- For each new sweep value, the driver sends the voltage, rounded to the resolution of the model.
+- At the end of a run, the driver puts the instrument into standby (command `S`) and sends `GTL` to return it to
+  local operation.
+
+---
+
+### Parameters:
+
+- **NGPV Model**: `NGPV 8/10`, `NGPV 20/5`, `NGPV 20/10`, `NGPV 40/3`, `NGPV 40/5`, `NGPV 100/1`, `NGPV 100/2`,
+  `NGPV 300/0.3` or `NGPV 300/0.6`.
+- **Current Mode**: the low or the high current range of the selected model, e.g. `Low, 0-999mA` and
+  `High, 0-9.99A` for the `NGPV 8/10`. The label names the largest current limit of the range.
+- **SweepMode**: `Voltage in V`, the output voltage.
+- **RouteOut**: `Front and Rear`, for information only; the instrument has no setting for it.
+- **Compliance**: the current limit in A, default `0.01`. It must lie between 0 A and the largest value of the
+  selected **Current Mode**, otherwise the run stops with a message before anything is sent.
+- **Output Capacitor**: `Disabled` or `Enabled`, the smoothing capacitor at the output.
+
+---
+
+### Measurement Output:
+
+- **requested Voltage**: the voltage in V as it was sent to the instrument, i.e. the sweep value rounded to the
+  resolution of the model. It is not measured.
+
+---
+
+### Note on the number format:
 
 ![NGPV Front Panel](NGPV%20front%20panel.jpeg)
 
-- **Red box**: You use the levers on the rotating numerical counter to set a voltage and current compliance limit.  
-- After pressing the **ENTER** key, the value gets transmitted to the **LED display** in the green box. This is the setting that the PSU will use for its output.  
-- The actual output voltage and current are measured/read back via the **analogue needle displays** in the blue box.
+On the front panel, the levers of the mechanical counter (red box) preset a voltage and a current limit. Pressing
+**ENTER** transfers them to the LED display (green box), which is the only source of the output values; the counter is
+not read again afterwards. The analogue meters (blue box) show the actual output voltage and current. Values sent over
+GPIB go to the same LED display.
+
+The instrument takes a 4-digit number for the voltage and a 3-digit number for the current. It ignores decimal points,
+commas and a milliampere "m", so the position of the decimal point is implied by the model and the current range.
+The driver therefore formats both values per model and current range before sending them:
+
+| Model | Voltage | Current, low range | Current, high range |
+|---|---|---|---|
+| `NGPV 8/10`, `NGPV 20/5`, `NGPV 20/10`, `NGPV 40/3`, `NGPV 40/5` | 2 decimals | 3 decimals (A) | 2 decimals (A) |
+| `NGPV 100/1` | 1 decimal | 4 decimals (A) | 3 decimals (A) |
+| `NGPV 100/2` | 1 decimal | 4 decimals (A) | 2 decimals (A) |
+| `NGPV 300/0.3`, `NGPV 300/0.6` | 1 decimal | 4 decimals (A) | 3 decimals (A) |
 
 ---
 
-## Input Processing
+### Known limitations:
 
-It is now apparent how the unit can process input from a **mechanical counter** as well as **digital values via GPIB**:  
-- Both get transmitted to the LED display as the only source for the output values.  
-- The mechanical counter setting (red box) is not processed at any point but just when the **ENTER** key is pressed. After that, it remains where it is without being reconsidered by the instrument again.  
-
----
-
-## Current Modes and Decimal Points
-
-The instrument has **two different current modes** that offer different maximum values and resolutions. Because of this, there is no fixed decimal point position on the mechanical counter.  
-
-From the GPIB programming section of the manual:  
-- The instrument expects just a **4-digit number for voltage** and a **3-digit number for current**.  
-- It will ignore any decimal points, commas, or milliampere "m"s.  
-- When operating the instrument, you must watch where the decimal point is *virtually* depending on the chosen current mode.
-
-Within the driver, the solution is to:  
-- Convert the given values to a numerical full-value while respecting the expected input format.  
-- Use a **nested dictionary** that requires the operator to first choose which NGPV model to control.  
-  - Then, the operator is offered the choice of the available current modes per NGPV model, which link to a **formatting rule** applied to the compliance input.  
-- In the same way, but with a simpler dictionary, the given NGPV model version is used to hand over the right formatting rule for the input voltage.  
-
----
-
-There is a quirk:  
-- All models (with one exception) will stop operating if the voltage entered resembles their model ID (e.g. `300V` for the NGPV 300).  
-- Because they could not make the mechanical counter allow `299.9V` and `300.0V` but not `399.9V`, they just maxed out each instrument at *minus one last digit*, e.g. `299.9V` instead of `300V`.  
-
-I considered creating a dictionary for the maximum values and adding a model-dependent check before each applied value. But in the end, this would unnecessarily slow down the code, since it’s easy to remember.  
-
-Also, the instrument will set the output to `0V` natively and start blinking its display if the requested voltage is above its maximum limit. So, no harm is done here.
-
----
+- On all models but one, the largest voltage is one digit below the nominal voltage, e.g. 299.9 V for an NGPV 300,
+  because the mechanical counter cannot be limited to the nominal value. The driver
+  does not check the voltage: above the maximum, the instrument sets its output to 0 V and its display blinks.
+- Negative voltages are not refused; they are sent with a minus sign, which the instrument is not documented to
+  accept.
+- A voltage with more digits than the model resolves is rounded, not refused, and **requested Voltage** shows the
+  rounded value.
+- `GTL` is sent as a text command at the end of a run; the instrument does not seem to return to local operation with
+  it, so the front panel may stay locked until the GPIB bus releases remote mode.
+- The instrument answers no queries: there is no identification, no read-back of the setpoints and no measurement of
+  voltage or current.
