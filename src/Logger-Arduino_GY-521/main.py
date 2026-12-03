@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2020 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2020-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,54 +26,79 @@
 # SOFTWARE.
 
 # The Arduino sketch (.ino file) has been created, based on a code snippet
-# that was released by Michael Schoeffler with the following notice: 
+# that was released by Michael Schoeffler with the following notice:
 # (c) Michael Schoeffler 2017, http://www.mschoeffler.de
 # We like to thank Michael Schoeffler for kindly providing his example.
 
-# SweepMe! device class
-# Type: Logger
-# Device: Arduino GY-521
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Arduino GY-521
 
+from __future__ import annotations
 
-from EmptyDeviceClass import EmptyDevice
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
 
 class Device(EmptyDevice):
+    """Driver for a GY-521 (MPU-6050) accelerometer and gyroscope read by an Arduino running the GY-521 sketch."""
 
-    description =   """
-                    <p>First steps:</p>
-                    <ul>
-                    <li>This Device Class comes with an .ino file that <strong>must be uploaded</strong> to your Arduino using the Arduino IDE (<a href="https://www.arduino.cc">https://www.arduino.cc</a>).</li>
-                    <li>You can find the right .ino file via the menu 'Modules&amp;Devices' -&gt; 'Configure' -&gt; navigate to Logger-Arduino_GY-521 -&gt; right-click on your activated version -&gt; Open folder.</li>
-                    <li>To connect to your Arduino, you need to install the Arduino driver that creates a COM port. Check whether the COM port can be seen in the Windows device manager.</li>
-                    </ul>
-                    """
+    def __init__(self) -> None:
+        """Define the port and the returned variables."""
+        super().__init__()
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
-        
         self.shortname = "Arduino GY-521"
-        
+
         self.variables = ["Acc x", "Acc y", "Acc z", "Temperature", "Gyr x", "Gyr y", "Gyr z"]
         self.units = ["", "", "", "", "", "", ""]
-        self.plottype = [True, True, True, True, True, True, True] # True to plot data
-        self.savetype = [True, True, True, True, True, True, True] # True to save data
-        
-        self.port_manager = True  
-        self.port_types = ["COM"]
-        self.port_properties = { "timeout":3,
-                                 "EOL": "\n",
-                                }
-    
-    def initialize(self):
-        self.port.read() # read out the initialization string sent by the Arduino
+        self.plottype = [True] * 7  # True to plot data
+        self.savetype = [True] * 7  # True to save data
 
-    def measure(self):  
+        self.port_manager = True
+        self.port_types = ["COM"]
+        self.port_properties = {
+            "timeout": 3,
+            "EOL": "\n",
+        }
+
+    def initialize(self) -> None:
+        """Read out the initialization string sent by the Arduino."""
+        self.read_startup_message()
+
+    def measure(self) -> None:
+        """Request a reading."""
+        self.request_reading()
+
+    def call(self) -> list[float]:
+        """Return acceleration, temperature and rotation."""
+        return list(self.read_reading())
+
+    # --- Communication commands ---
+
+    @command(returns=("startup_message",), reads="state")
+    def read_startup_message(self) -> str:
+        """Read the message the Arduino sends when its setup has finished."""
+        return self.port.read()
+
+    @command
+    def request_reading(self) -> None:
+        """Request acceleration, temperature and rotation."""
         self.port.write("Read?")
 
-    def call(self):
-         
+    @command(
+        returns=(
+            "acceleration_x",
+            "acceleration_y",
+            "acceleration_z",
+            "temperature",
+            "rotation_x",
+            "rotation_y",
+            "rotation_z",
+        ),
+        reads="last",
+    )
+    def read_reading(self) -> tuple[float, float, float, float, float, float, float]:
+        """Read the raw accelerations, the temperature in °C and the raw rotation rates."""
         answer = self.port.read()
-        accX, accY, accZ, T, gyrX, gyrY, gyrZ = map(float, answer.split(","))
-        return [accX, accY, accZ, T, gyrX, gyrY, gyrZ]
-        
-        
+        acc_x, acc_y, acc_z, temperature, gyr_x, gyr_y, gyr_z = map(float, answer.split(","))
+        return acc_x, acc_y, acc_z, temperature, gyr_x, gyr_y, gyr_z
