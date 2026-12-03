@@ -1,0 +1,89 @@
+# driver: Switch-Keysight_8160xx
+# parameter: SweepMode = 'Power'
+# parameter: Slot = 2
+# parameter: Output Path = 'High Power'
+# parameter: Wavelength in nm = '1550.0'
+# parameter: Power unit = 'dBm'
+# parameter: Power = '0.0'
+# parameter: Mode = 'List'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: List Start in nm = '1500'
+# parameter: List Stop in nm = '1510'
+# parameter: List Step in nm = '5'
+# parameter: Scan speed in nm/s = '10'
+# parameter: Port = 'GPIB0::20::INSTR'
+# parameter: Device = 'Switch-Keysight_8160xx'
+parameters	O	variables=['Wavelength', 'Power']
+parameters	O	units=['nm', 'dBm']
+initialize	W	*CLS
+initialize	W	:SYSTem:PRESet
+initialize	W	source2:wav? min
+initialize	R	1.49E-06
+initialize	W	source2:wav? max
+initialize	R	1.64E-06
+configure	W	output2:path HIGHpower
+configure	W	SOURce2:POWer:UNIT dBm
+configure	W	SOURce2:POWer:LEVel:IMMediate:AMPLitude? MIN
+configure	R	-10
+configure	W	SOURce2:POW? MAX
+configure	R	+10
+configure	W	trigger:configuration 1
+configure	W	trigger2:output stf
+configure	W	wavelength:sweep:mode continuous
+configure	W	wavelength:sweep:speed 10.0nm/s
+configure	W	source2:wav? min
+configure	R	1.49E-06
+configure	W	source2:wav? max
+configure	R	1.64E-06
+configure	W	wavelength:sweep:start 1500.0nm
+configure	W	wavelength:sweep:step:width 5.0nm
+configure	W	wavelength:sweep:stop 1510.0nm
+configure	W	wavelength:sweep:cycles 1
+configure	W	wav:swe:chec?
+configure	R	0,OK
+configure	W	sour2:wav:swe:llog ON
+poweron	W	OUTPut2:STATe 1
+p1.apply	W	SOURce2:POWer:LEVel:IMMediate:AMPLitude? MIN
+p1.apply	R	-10
+p1.apply	W	SOURce2:POW? MAX
+p1.apply	R	+10
+p1.apply	W	SOURce2:POWer:LEVel:IMMediate:AMPLitude 1.0
+p1.apply	W	sour2:pow?
+p1.apply	R	+1.000E+00
+p1.measure	W	:sour2:wav:swe START
+p1.request_result	W	source2:wav:sweep:state?
+p1.request_result	R	+0
+p1.request_result	W	sour2:read:data? llog
+p1.request_result	RB	b'#2'
+p1.request_result	RB	b'24'
+p1.request_result	RB	b'T\\xe4\\x10qs*\\xb9>\\xe0\\x14\\xf3\\xff\\xec?\\xb9>lE\\xd5\\x8efU\\xb9>'
+p1.request_result	RB	b'\\n'
+p1.request_result	W	sour2:pow?
+p1.request_result	R	+1.000E+00
+p1.call	V	[array(shape=(3,), [1500, 1505, 1510]), 1]
+p2.apply	W	SOURce2:POWer:LEVel:IMMediate:AMPLitude? MIN
+p2.apply	R	-10
+p2.apply	W	SOURce2:POW? MAX
+p2.apply	R	+10
+p2.apply	W	SOURce2:POWer:LEVel:IMMediate:AMPLitude 2.0
+p2.apply	W	sour2:pow?
+p2.apply	R	+1.000E+00
+p2.measure	W	:sour2:wav:swe START
+p2.request_result	W	source2:wav:sweep:state?
+p2.request_result	R	+0
+p2.request_result	W	sour2:read:data? llog
+p2.request_result	RB	b'#2'
+p2.request_result	RB	b'24'
+p2.request_result	RB	b'T\\xe4\\x10qs*\\xb9>\\xe0\\x14\\xf3\\xff\\xec?\\xb9>lE\\xd5\\x8efU\\xb9>'
+p2.request_result	RB	b'\\n'
+p2.request_result	W	sour2:pow?
+p2.request_result	R	+1.000E+00
+p2.call	V	[array(shape=(3,), [1500, 1505, 1510]), 1]
+poweroff	W	OUTPut2:STATe 0
