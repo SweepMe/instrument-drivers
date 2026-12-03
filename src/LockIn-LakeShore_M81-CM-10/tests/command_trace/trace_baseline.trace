@@ -1,0 +1,63 @@
+# driver: LockIn-LakeShore_M81-CM-10
+# parameter: SweepMode = 'None'
+# parameter: Channel = 'M1'
+# parameter: Source = 'S1'
+# parameter: Sensitivity = 'Auto'
+# parameter: TimeConstant = 'Traditional low pass output filter OFF'
+# parameter: WaitTimeConstants = 'Auto'
+# parameter: Slope = '6 dB/oct (output filter)'
+# parameter: Reserve = 'None (Low and high pass input filters off)'
+# parameter: Averaging reference cycles = 0
+# parameter: HighPassFilter = 'None'
+# parameter: LowPassFilter = 'None'
+# parameter: Filter1 = 'High pass digital filter ON'
+# parameter: BiasVoltage = ''
+# parameter: Lock-In harmonic = 1
+# parameter: Reference phase shift in degrees = 'Auto'
+# parameter: Frequency range threshold factor of -3 dB = 0.1
+# parameter:  = None
+# parameter: Turn off LED = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OscillatorFrequency = ''
+# parameter: OscillatorAmplitude = ''
+# parameter: Input = ''
+# parameter: Coupling = ''
+# parameter: Ground = ''
+# parameter: Gain = ''
+# parameter: Filter2 = ''
+# parameter: Channel1 = ''
+# parameter: Channel2 = ''
+# parameter: Port = 'GPIB0::31::INSTR'
+# parameter: Device = 'LockIn-LakeShore_M81-CM-10'
+parameters	O	variables=['X', 'Y', 'Magnitude', 'Phase', 'Frequency', 'Lock-In DC']
+parameters	O	units=['A', 'A', 'A', '°', 'Hz', 'A']
+port	P	SOCKET_EOLread='\\n'
+port	P	SOCKET_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	baudrate=921600
+port	P	timeout=15
+initialize	W	SENSe1:MODel?
+initialize	R	CM-10
+initialize	W	SENSe1:PRESet
+configure	W	SENSe1:MODE LIA
+configure	W	SENSe1:CURRent:RANGe:AUTO 1
+configure	W	SENSe1:LIA:LPASs 0
+configure	W	SENSe1:LIA:RSOurce S1
+configure	W	SENSe1:LIA:DHARmonic 1
+configure	W	SENSe1:LIA:AVERage 0
+configure	W	SENSe1:LIA:DPHase:AUTO
+configure	W	SENSe1:FILTer:STATe 0
+configure	W	SENSe1:DMODe 0
+configure	W	SENSe1:DIGital:FILTer:HPASs 1
+configure	W	SENSe1:FRTHreshold 0.1
+configure	W	SENSe1:BIAS:STATe 0
+p1.measure	W	FETCh:MULTiple? MX,1,MY,1,MR,1,MTHeta,1,MRFRequency,1,MSETtling,1
+p1.read_result	R	1.0e-6,2.0e-7,1.02e-6,11.3,1000.0,0
+p1.read_result	W	FETCh:SENSe1:LIA:DC?
+p1.read_result	R	1
+p1.call	V	[1e-06, 2e-07, 1.02e-06, 11.3, 1000, 1]
