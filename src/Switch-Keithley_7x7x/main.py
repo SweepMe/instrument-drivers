@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2021 SweepMe! GmbH
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,163 +25,106 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Contribution: We like to thank GRIP Molecular Technologies, Inc/John Myers-Bangsund, Ph.D. for providing the initial version of this driver.
+# Contribution: We like to thank GRIP Molecular Technologies, Inc/John Myers-Bangsund, Ph.D. for providing the initial
+# version of this driver.
 
-# SweepMe! device class
-# Type: Switch
-# Device: Keithley 3706A
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Keithley 7174A, 7071 and 7072 switch matrix through a Keithley 4200-SCS (KXCI)
 
+"""SweepMe! driver for Keithley switch matrices controlled through the KXCI interface of a 4200-SCS."""
 
-# See sequencer procedure here: https://wiki.sweep-me.net/wiki/Sequencer_procedure
+from __future__ import annotations
 
-from collections import OrderedDict
+from typing import Any
 
-from ErrorMessage import error
+from pysweepme.commands import CommandError, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
 
-from EmptyDeviceClass import EmptyDevice
-import time
-import re # For regex / string validation
 
 class Device(EmptyDevice):
+    """Driver for a Keithley 7174A, 7071 or 7072 switch matrix through the Keithley 4200-SCS (KXCI).
 
-    description = """
-                    <p>This driver controls a Keithley switch matrix through the Keithley 4200-SCS Parameter Analyzer.
-                     The commands are sent to the 4200-SCS through the Keithley External Control Interface (KXCI). The
-                     driver works with Keithely 7174A, 7071, and 7072 switch matrix. Check the Keithley website for 
-                     more information.</p>
-                    <p><strong>Usage:</strong></p>
-                    <ul>
-                    <li>usage</li>
-                    <li></li>
-                    </ul>
-                    <p>&nbsp;</p>
-                """
+    In a run, the driver only passes the sweep value on; the communication commands control the matrix.
+    """
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Set up device parameters."""
+        super().__init__()
+
         self.shortname = "7x7x"
-        
+
         self.port_manager = True
-        self.port_types = ['GPIB', 'TCPIP']
-        self.port_properties = {    
-                                    "timeout": 10,
-                                }
+        self.port_types = ["GPIB", "TCPIP"]
+        self.port_properties = {
+            "timeout": 10,
+        }
 
         self.variables = ["Channels"]
         self.units = ["#"]
-        #self.plottype = [True]
-        #self.savetype = [True]
+        self.plottype = [True]
+        self.savetype = [True]
 
+        # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.device: str = ""
+        self.sweepmode: str = "Channels"
+        self.switch_settling_time_s: float = 0.02
 
-    def set_GUIparameter(self):
-        
-        GUIparameter =  {
-                        "SweepMode" : ["Channels"],
-                        "Switch settling time in ms" : 20, # 4 ms switching time for the 3730 latching electromechanical relays
-                        # "Closed backplane relays": "", # Comma-separated list of backplane relays to always close, e.g. 1911
-                        # "Closing function": ["exclusiveclose","exclusiveslotclose"] # exclusiveclose opens all other channels in the system, exclusiveslotclose only open channels in the same slot
-                        }
-        
-        return GUIparameter
-        
-    def get_GUIparameter(self, parameter = {}):
-        self.device = parameter['Device']
-        self.switch_settling_time_s = float(parameter["Switch settling time in ms"])/1000
-        # self.closed_backplane_relays = parameter["Closed backplane relays"]
-        self.sweepmode = parameter["SweepMode"]
-        # self.closing_function = parameter["Closing function"]
-        # self.sweepvalue = parameter["SweepValue"]
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
+        return {
+            "SweepMode": ["Channels"],
+            "Switch settling time in ms": 20,  # 4 ms switching time for the 3730 latching electromechanical relays
+        }
 
-    """ here, semantic standard functions start that are called by SweepMe! during a measurement """
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+        self.gui_parameters = parameters
+        self.device = parameters.get("Device", "")
+        self.sweepmode = parameters.get("SweepMode", "Channels")
 
-    def initialize(self):
-        pass
-        # Open all channels (the exlusive close on an empty string opens everything)
-        # self.port.write('channel.exclusiveclose("")')
-        #self.port.write("channel.reset()") # optional reset to default settings
-        
-    def connect(self):
-        pass
+    def configure(self) -> None:
+        """Convert the switch settling time."""
+        settling_time = self.gui_parameters.get("Switch settling time in ms", 20)
+        try:
+            self.switch_settling_time_s = float(settling_time) / 1000
+        except (ValueError, TypeError) as e:
+            msg = f"Switch settling time must be a number in ms, not '{settling_time}'."
+            raise ValueError(msg) from e
 
-    def configure(self):
-        pass
-                            
-    def unconfigure(self):
-        pass
-        # Open all channels (the exlusive close on an empty string opens everything)
-        # self.port.write('channel.exclusiveclose("")')
-
-    def apply(self):
+    def apply(self) -> None:
+        """Take the new sweep value; the matrix is not switched in a run yet."""
         self.value = str(self.value)
-        # # Check that string contains only digits, commas, semi-colons, spaces, or letters (used with some cards)
-        # if bool(re.compile(r'[^a-zA-Z0-9\,\;\:\ ]').search(self.value)):
-        #     raise ValueError('Channel list contains unallowed characters. '+
-        #                      'Only digits, commas, semicolons, colons, or spaces are allowed. Some cards use letters.')
-        # # If the channel configuration is a comma- or semicolon-separated list, check that every element has length==4
-        # if any([x in self.value for x in [',',';',':']]):
-        #     if not all([len(x)==4 for x in re.split('; |, |,|;|:',self.value)]):
-        #         raise ValueError('All channels must have four digits')
-        # # Otherwise check that the single channel is the right length
-        # else:
-        #     # Strip spaces off front or back
-        #     if not len(self.value.strip(' '))==4:
-        #         raise ValueError('Channel must have four digits')
-        #
-        # # If there are backplane relays to be closed, append them to the sweep value
-        # if not self.closed_backplane_relays == "":
-        #     channels_to_close = self.value +  ', ' + self.closed_backplane_relays
-        # else:
-        #     channels_to_close = self.value
-        # # Close the channel(s) of interest, as well as the specified backplane relays
-        # self.port.write('channel.' + self.closing_function + '("' + channels_to_close + '")')
 
-    def reach(self):
-        pass
-        # time.sleep(self.switch_settling_time_s)
-        
-    def call(self):
-        return self.value
-        
-    """ here, convenience functions start """
+    def call(self) -> str:
+        """Return the sweep value."""
+        return str(self.value)
 
-    def set_userlib_mode(self):
-        """
-        This function just sets the KXCI to the user library (usrlib) mode. It needs to be sent before any other
-        commands. You need to switch back to normal mode at the end of the program.
-        Returns:
-            None
-        """
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+
+    @command
+    def set_userlib_mode(self) -> None:
+        """Set the KXCI to the user library (usrlib) mode, before any other command; undo with set_normal_mode."""
         self.port.write("UL")
 
-    def set_normal_mode(self):
-        """
-        This fucntion sets the KXCI back to standard mode.
-        Returns:
-            None
-        """
-        self.port.write("US")   # "DE" also works. :)
+    @command
+    def set_normal_mode(self) -> None:
+        """Set the KXCI back to its standard mode."""
+        self.port.write("US")  # "DE" also works.
 
-    def open_all(self):
-        """
-        This function opens all the connections of the switch matrix.
-        Returns:
-            None
-        """
-        self.port.write("EX matrixulib ConnectPins(OpenAll, 1)")    # p. 1155/1510
+    @command
+    def open_all(self) -> None:
+        """Open all connections of the switch matrix (needs the user library mode)."""
+        self.port.write("EX matrixulib ConnectPins(OpenAll, 1)")  # p. 1155/1510
 
-    def connect_pin(self, dut_pin, instrument_id):
-        """
-        This function connect one DUT (Device Under Test) to an instrument. If everything works fine, the switch matrix
-        replies with 0.
-        Args:
-            dut_pin: int
-            instrument_id: str
+    @command
+    def connect_pin(self, dut_pin: int, instrument_id: str) -> None:
+        """Connect a pin of the device under test to an instrument (needs the user library mode).
 
-        Returns:
-            binary: answer
+        The switch matrix answers 0 if the connection was made; any other answer raises a CommandError.
         """
-        self.port.write("EX matrixulib ConnectPins(%d, %s)" % (dut_pin, instrument_id))
-        answer = self.port.read()
-        return answer
+        answer = self.port.query(f"EX matrixulib ConnectPins({dut_pin}, {instrument_id})")
+        if answer.strip() != "0":
+            msg = f"Connecting DUT pin {dut_pin} to instrument {instrument_id} failed, the matrix answered '{answer}'."
+            raise CommandError(msg, code=answer.strip())
