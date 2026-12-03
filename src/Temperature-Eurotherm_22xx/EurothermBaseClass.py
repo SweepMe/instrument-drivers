@@ -1,22 +1,17 @@
-﻿# This Device Class is published under the terms of the MIT License.
-# Required Third Party Libraries, which are included in the Device Class
-# package for convenience purposes, may have a different license. You can
-# find those in the corresponding folders or contact the maintainer.
-#
 # MIT License
-# 
-# Copyright (c) 2021 - 2023 SweepMe! (sweep-me.net)
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,810 +20,709 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Temperature
+# * Instrument: Eurotherm controllers, base class shared by the Eurotherm drivers
 
-# SweepMe! device class
-# Type: Temperature
-# Device: Eurotherm BaseClass
+from __future__ import annotations
 
-from pysweepme.FolderManager import addFolderToPATH
-addFolderToPATH()
+from typing import Annotated, Any
 
-# shipped with libs folder for SweepMe! 1.5.5
-# shipped with SweepMe! 1.5.6
 import minimalmodbus
-
-import time
 import serial
-
-from pysweepme.ErrorMessage import error, debug
+from pysweepme import debug
+from pysweepme.commands import Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Percent = Annotated[float, Unit("%")]
+Celsius = Annotated[float, Unit("°C")]
+CelsiusPerMinute = Annotated[float, Unit("°C/min")]
+
+SWEEP_MODES = ("Temperature", "Output in %", "None")
+TEMPERATURE_UNITS = ("°C", "K", "°F")
+
+PORT_SYNTAX = (
+    "Add the Modbus address to the COM port using the syntax 'COM1:{address}', e.g. 'COM1:3'. "
+    "For the EI-Bisync protocol use 'COM1:EI{address}', e.g. 'COM1:EI3'."
+)
 
 
 class Eurotherm(EmptyDevice):
+    """Base class of the Eurotherm drivers.
 
-    """
-    This driver is a base class for all Eurotherm drivers. Most registers are similar and in case they differ, they can be overwritten in the specific driver.
+    Most registers are the same for all models; a model driver overrides the ones that differ.
 
-    The Eurotherm controller can have different ramp rate units while the module could also have different ramp rate units.
-    To handle this, all conversion will be done via seconds.
-    The user defined value is converted to temperature unit / s and then back to the unit of the instrument.
-    A value of the instrument is converted to temperature unit / s and then back to the unit of the user.
-    Therefore, two variables self.ramprate_conversion_instr und self.ramprate_conversion_user are defined which define
-    the factor between the instrument or user unit to seconds.
+    The controller and the module can use different ramp rate units. All conversions therefore go through seconds:
+    a value of the user is converted to temperature unit per s and then to the unit of the instrument, and the other
+    way round. self.rampunit_conversion_instr and self.rampunit_conversion_user are the factors between the unit of the
+    instrument or the user and seconds.
     """
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Define the registers, the default port properties and the returned variables."""
+        super().__init__()
+
         self.shortname = "Eurotherm"
-        
+
         self.port_types = ["COM"]
 
         # EI-Bisync default: 1 Start / 7 Data / Even parity / 1 Stop Bit / 9600
         self.default_port_properties_EI_Bisync = {
-                                                     "timeout"  : 0.15,
-                                                     "baudrate" : 9600,
-                                                     "parity"   : "E",  # Even is default for EI-Bisync
-                                                     "bytesize" : 7,
-                                                     "stopbits" : 1,
-                                                    }
-                                                    
+            "timeout": 0.15,
+            "baudrate": 9600,
+            "parity": "E",  # Even is default for EI-Bisync
+            "bytesize": 7,
+            "stopbits": 1,
+        }
+
         # Modbus default: 1 Start / 8 Data / No Parity / 1 Stop Bit / 9600
         self.default_port_properties_Modbus = {
-                                                     "timeout"  : 1,
-                                                     "baudrate" : 9600,  # Default is 9600
-                                                     "parity"   : "N",  # None,Even,Odd -> Default is None
-                                                     "bytesize" : 8,
-                                                     "stopbits" : 1,
-                                                    }
-                
+            "timeout": 1,
+            "baudrate": 9600,  # Default is 9600
+            "parity": "N",  # None,Even,Odd -> Default is None
+            "bytesize": 8,
+            "stopbits": 1,
+        }
+
         # Registers
         self.registers = {
-                        # "<Name>" : (<Modbus  register>, <has digits>, <EI-Bisync mnemonic>)
-                        
-                        "Baudrate": (12548, 0, "h4"),  # Modbus only
-                        "Parity": (12549, 0, "h5"),  # Modbus only
-                        "Resolution": (12550, 0, "h6"),  # Modbus only
-                        "DecimalPointPosition": (525, 0, "QD"),  # Modbus only needed, but can be called with EI-Bisync as well
-                        
-                        "LaFunc": (12355, 0, "k3"),
-                        "LbFunc": (12419, 0, "l3"),
-                        "ControlType": (512, 0, "Q0"),
-                        "ControlAction": (7, 0, "CA"),
-                        "PowerFeedbackEnable": (565, 0, "Pe"),
-                        "ManualAutoTransferPDcontrol": (555, 0, "QQ"),
-
-                        "Display": (106, 0, "WC"),
-                        
-                        "ProcessValue1": (1, 1, "PV"),
-                        "ProcessValue2": (1 + 4*256, 1, "PV"),
-                        
-                        "SetPoint1": (2, 1, "SL"),
-                        "SetPoint2": (2 + 4*256, 1, "SL"),
-                        
-                        "RemoteSetPoint1": (26, 1, "R1"),
-                        "RemoteSetPoint2": (26 + 4*256, 1, "R1"),  # should be used if Temperature is changed very often.
-                        
-                        "LocalRemoteSetpointSelect1": (256+20, 0, "rE"),  # must be activated to use RemoteSetPoint1
-                        "LocalRemoteSetpointSelect2": (256+20 + 4*256, 0, "rE"),
-                        
-                        # "MinimumSetPoint1": (),
-                        # "MaximumSetPoint1": (),
-                        
-                        # "MinimumSetPoint2": (),
-                        # "MaximumSetPoint2": (),
-                        
-                        "ManualOutput1": (3, 1, "OP"),
-                        "ManualOutput2": (3 + 4*256, 1, "OP"),
-                        
-                        "WorkingOutput1": (4, 1, "WO"),
-                        "WorkingOutput2": (4 + 4*256, 1, "WO"),
-                        
-                        "WorkingSetPoint1": (5, 1, "SP"),  # read-only
-                        "WorkingSetPoint2": (5 + 4*256, 1, "SP"),  # read-only
-
-                        "AutoTune1": (256+14, 0, "AT"),
-                        "AutoTune2": (256+14 + 4*256, 0, "AT"),
-                        
-                        "ManualMode1": (256+17, 0, "mA"),
-                        "ManualMode2": (256+17 + 4*256, 0, "mA"),
-
-                        "SetPointRampRate1": (35, 1, "RR"),
-                        "SetPointRampRate2": (35 + 4*256, 1, "RR"),
-                                                
-                        "ValvePosition": (53, 0, "VP"),
-                        
-                        "Pb1":  (6, 0, "XP"),
-                        "ti1":  (8, 0, "TI"),
-                        "td1":  (9, 0, "TD"),
-
-                        "Pb2":  (6 + 4*256, 0, "XP"),
-                        "ti2":  (8 + 4*256, 0, "TI"),
-                        "td2":  (9 + 4*256, 0, "TD"),
-                        
-                        "CutBackLow1":  (17, 0, "LB"),
-                        "CutBackHigh1": (18, 0, "HB"),
-                        
-                        "CutBackLow2":  (17 + 4*256, 0, "LB"),
-                        "CutBackHigh2": (18 + 4*256, 0, "HB"),
-                        
-                        "OutputHigh1": (30, 1, "HO"),
-                        "OutputLow1":  (31, 1, "LO"),
-                        
-                        "OutputHigh2": (30 + 4*256, 1, "HO"),
-                        "OutputLow2":  (31 + 4*256, 1, "LO"),
-                        
-                        "SetpointHighLimit1": (111, 1, "HS"),
-                        "SetpointLowLimit1":  (112, 1, "LS"),
-                        
-                        "SetpointHighLimit2": (111 + 4*256, 1, "HS"),
-                        "SetpointLowLimit2":  (112 + 4*256, 1, "LS"),
-                        
-                        "Addr": (131, 0, "Ad"),
-                        
-                        "RampUnit": (8192 + 2, 0, "d0"),  # Program General Data register, maybe only 2400 series
-            }
+            # "<Name>" : (<Modbus  register>, <has digits>, <EI-Bisync mnemonic>)
+            "Baudrate": (12548, 0, "h4"),  # Modbus only
+            "Parity": (12549, 0, "h5"),  # Modbus only
+            "Resolution": (12550, 0, "h6"),  # Modbus only
+            "DecimalPointPosition": (525, 0, "QD"),  # Modbus only needed, but can be called with EI-Bisync as well
+            "LaFunc": (12355, 0, "k3"),
+            "LbFunc": (12419, 0, "l3"),
+            "ControlType": (512, 0, "Q0"),
+            "ControlAction": (7, 0, "CA"),
+            "PowerFeedbackEnable": (565, 0, "Pe"),
+            "ManualAutoTransferPDcontrol": (555, 0, "QQ"),
+            "Display": (106, 0, "WC"),
+            "ProcessValue1": (1, 1, "PV"),
+            "ProcessValue2": (1 + 4 * 256, 1, "PV"),
+            "SetPoint1": (2, 1, "SL"),
+            "SetPoint2": (2 + 4 * 256, 1, "SL"),
+            "RemoteSetPoint1": (26, 1, "R1"),
+            "RemoteSetPoint2": (26 + 4 * 256, 1, "R1"),  # should be used if Temperature is changed very often.
+            "LocalRemoteSetpointSelect1": (256 + 20, 0, "rE"),  # must be activated to use RemoteSetPoint1
+            "LocalRemoteSetpointSelect2": (256 + 20 + 4 * 256, 0, "rE"),
+            "ManualOutput1": (3, 1, "OP"),
+            "ManualOutput2": (3 + 4 * 256, 1, "OP"),
+            "WorkingOutput1": (4, 1, "WO"),
+            "WorkingOutput2": (4 + 4 * 256, 1, "WO"),
+            "WorkingSetPoint1": (5, 1, "SP"),  # read-only
+            "WorkingSetPoint2": (5 + 4 * 256, 1, "SP"),  # read-only
+            "AutoTune1": (256 + 14, 0, "AT"),
+            "AutoTune2": (256 + 14 + 4 * 256, 0, "AT"),
+            "ManualMode1": (256 + 17, 0, "mA"),
+            "ManualMode2": (256 + 17 + 4 * 256, 0, "mA"),
+            "SetPointRampRate1": (35, 1, "RR"),
+            "SetPointRampRate2": (35 + 4 * 256, 1, "RR"),
+            "ValvePosition": (53, 0, "VP"),
+            "Pb1": (6, 0, "XP"),
+            "ti1": (8, 0, "TI"),
+            "td1": (9, 0, "TD"),
+            "Pb2": (6 + 4 * 256, 0, "XP"),
+            "ti2": (8 + 4 * 256, 0, "TI"),
+            "td2": (9 + 4 * 256, 0, "TD"),
+            "CutBackLow1": (17, 0, "LB"),
+            "CutBackHigh1": (18, 0, "HB"),
+            "CutBackLow2": (17 + 4 * 256, 0, "LB"),
+            "CutBackHigh2": (18 + 4 * 256, 0, "HB"),
+            "OutputHigh1": (30, 1, "HO"),
+            "OutputLow1": (31, 1, "LO"),
+            "OutputHigh2": (30 + 4 * 256, 1, "HO"),
+            "OutputLow2": (31 + 4 * 256, 1, "LO"),
+            "SetpointHighLimit1": (111, 1, "HS"),
+            "SetpointLowLimit1": (112, 1, "LS"),
+            "SetpointHighLimit2": (111 + 4 * 256, 1, "HS"),
+            "SetpointLowLimit2": (112 + 4 * 256, 1, "LS"),
+            "Addr": (131, 0, "Ad"),
+            "RampUnit": (8192 + 2, 0, "d0"),  # Program General Data register, maybe only 2400 series
+        }
 
         self.channels_available = ["1"]
-          
+
         self.STX = chr(0x02)  # STX Start of data in a message
         self.ETX = chr(0x03)  # ETX End of message
         self.EOT = chr(0x04)  # EOT End of transmission sequence
         self.ENQ = chr(0x05)  # ENQ Enquiry for a value
         self.ACK = chr(0x06)  # ACK Positive Acknowledge
         self.NAK = chr(0x15)  # NAK Negative Acknowledge
-        
+
         self._digits = 0
-    
-    def set_GUIparameter(self):
-        gui_parameter = {
-                        # "Channel": ["Address %i" % (i+1) for i in range(247)], # Slave id of Modbus communication
-                        
-                        "SweepMode": ["Temperature", "Output in %", "None"],
-                        "Channel": self.channels_available,
-                        "TemperatureUnit": ["°C", "K", "°F"],
-                        "ZeroPowerAfterSweep": True,
-                        "Rate": "",  # empty means 'as is'
-                        "OutputMax": "",  # empty means 'as is'
-                        "IdleTemperature": "",
-                        }
-                        
-        return gui_parameter
-                                 
-    def get_GUIparameter(self, parameter={}):
 
-        self.channel = parameter["Channel"]
-        self.sweepmode = parameter["SweepMode"]
-        self.temperature_unit = parameter["TemperatureUnit"]
-        
-        if "Rate" in parameter:
-            self.rate = parameter["Rate"]
-        else: 
-            self.rate = ""  # this will lead to doing nothing during 'configure'
-            
-        if "OutputMax" in parameter:
-            self.output_max = parameter["OutputMax"]
-        else:
-            self.output_max = ""  # this will lead to doing nothing during 'configure'
+        # GUI parameters and the values configure() converts from them
+        self.gui_parameters: dict[str, Any] = {}
+        self.port_string: str = ""
+        self.channel: str = "1"
+        self.sweepmode: str = "Temperature"
+        self.temperature_unit: str = "°C"
+        self.rate: str = ""
+        self.output_max: str = ""
+        self.idle_temperature: str | None = None
+        self.idle_temperature_celsius: float | None = None
+        self.zeroOutputaftersweep: bool = True  # name kept from earlier versions
 
-        if "IdleTemperature" in parameter:
-            self.idle_temperature = parameter["IdleTemperature"]
-        else:
-            self.idle_temperature = None
-            debug("To support all functions of the Eurotherm driver, "
-                  "please update to the latest version of the Temperature module.")
+        # Connection
+        self.com_port: str = ""
+        self.address: str = ""
+        self.comm_type: str | None = None
+        self.retries: int = 0
+        self.GID: str = ""
+        self.UID: str = ""
+        self.CHAN: str = ""
+
+        self.output_high: float = 100.0
+        self.output_low: float = 0.0
+        self.rampunit_conversion_user: float = 60.0  # conversion from min to s
+        self.rampunit_conversion_instr: float = 60.0
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": list(SWEEP_MODES),
+            "Channel": self.channels_available,
+            "TemperatureUnit": list(TEMPERATURE_UNITS),
+            "ZeroPowerAfterSweep": True,
+            "Rate": "",  # empty means 'as is'
+            "OutputMax": "",  # empty means 'as is'
+            "IdleTemperature": "",
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts and validates them."""
+        self.gui_parameters = parameters
+
+        self.port_string = parameters.get("Port", "")
+        self.channel = parameters.get("Channel", self.channels_available[0])
+        self.sweepmode = parameters.get("SweepMode", "Temperature")
+        self.temperature_unit = parameters.get("TemperatureUnit", "°C")
+        self.rate = parameters.get("Rate", "")  # empty: the ramp rate is not changed during 'configure'
+        self.output_max = parameters.get("OutputMax", "")  # empty: OutputHigh is not changed during 'configure'
+        self.idle_temperature = parameters.get("IdleTemperature")  # None or empty: no idle temperature
+        self.zeroOutputaftersweep = parameters.get("ZeroPowerAfterSweep", True)
 
         self.variables = ["Temperature", "Output"]
         self.units = [self.temperature_unit, "%"]
         self.plottype = [True, True]
         self.savetype = [True, True]
 
-        self.zeroOutputaftersweep = parameter["ZeroPowerAfterSweep"]
-
-        self.port_string = parameter["Port"]
-        
-        # Check which communication is selected ##
-        if ":" in self.port_string:
-            self.port_string_splitted = self.port_string.split(":")
-                        
-        else:
-            self.port_string_splitted = self.port_string, ""
-            
-        self.com_port, self.address = self.port_string_splitted
-
-        self.rampunit_conversion_user = 60.0  # conversion from min to s
-
-    def connect(self):
-
+    def connect(self) -> None:  # noqa: C901, PLR0912, PLR0915 - one branch per protocol
+        """Open the COM port with the EI-Bisync protocol or Modbus, depending on the address in the port."""
         self.comm_type = None
-    
-        if not self.com_port.startswith("COM"):
-            self.stop_Measurement("Please select a valid COM port.")
-            return False
-        
-        if self.address != "":
-            
-            if self.address.startswith("EI"):  # EI-Bisync
-                        
-                if not self.address[2:].isdigit():
-                    self.stop_Measurement("Please add the Modbus address to the COM port "
-                                          "using the following syntax 'COM1:{address}', "
-                                          "e.g. 'COM1:3'. In case of EI-Bisync protocol use"
-                                          " 'COM1:EI{address}', e.g 'COM1:EI3'.")
-                    return False
-            
-                self.retries = 0
-                address = "%02d" % int(self.address[2:])
-                self.GID = address[0]
-                self.UID = address[1]
-                self.CHAN = self.channel if len(self.channels_available) > 1 else ""
-                self.comm_type = "EI-Bisync"
-                
-                self.port = serial.Serial()
-                self.port.port = self.com_port
-                # self.port = serial.rs485.RS485(self.com_port)  # maybe needed to change the write method of pyserial for RS-485
 
-                if self.port.isOpen():
-                    self.port.close()
-                
-                self.port.open()
-                               
-                for key in self.default_port_properties_EI_Bisync:
-                    if key not in self.port_properties:
-                        self.port_properties[key] = self.default_port_properties_EI_Bisync[key]
-                                        
-                self.port.timeout = self.port_properties["timeout"]
-                self.port.baudrate = self.port_properties["baudrate"]
-                self.port.parity = self.port_properties["parity"]
-                self.port.bytesize = self.port_properties["bytesize"]
-                self.port.stopbits = self.port_properties["stopbits"]
-
-                # once, added for testing purposes, might be helpful if something does not work
-                # please uncomment "import serial.rs485" at the top of the file if you like to use it
-                # self.port.rs485_mode = serial.rs485.RS485Settings(
-                                                                    # rts_level_for_tx=True,
-                                                                    # rts_level_for_rx=False,
-                                                                    # loopback=False,
-                                                                    # delay_before_tx=None,
-                                                                    # delay_before_rx=None
-                                                                    # )
-
-                self.port.reset_input_buffer()
-                self.port.reset_output_buffer()
-
-            else:  # Modbus
-                if not self.address.isdigit():
-                    self.stop_Measurement("Please add the Modbus address to the COM port using the following syntax"
-                                          " 'COM1:{address}', e.g. 'COM1:3'. In case of EI-Bisync protocol use"
-                                          " 'COM1:EI{address}', e.g 'COM1:EI3'.")
-                    return False
-            
-                self.port = minimalmodbus.Instrument(self.com_port, int(self.address), close_port_after_each_call=False, debug=False)
-                self.comm_type = "Modbus"
-                
-                for key in self.default_port_properties_Modbus:
-                    if key not in self.port_properties:
-                        self.port_properties[key] = self.default_port_properties_Modbus[key]
-                         
-                # self.port.serial is the underlying pyserial COM port object of minimalmodbus
-                self.port.serial.timeout = self.port_properties["timeout"]
-                self.port.serial.baudrate = self.port_properties["baudrate"]
-                self.port.serial.parity = self.port_properties["parity"]
-                self.port.serial.bytesize = self.port_properties["bytesize"]
-                self.port.serial.stopbits = self.port_properties["stopbits"]
-                
+        # The port is given as 'COM1:3' for Modbus or 'COM1:EI3' for EI-Bisync
+        if ":" in self.port_string:
+            self.com_port, self.address = self.port_string.split(":")
         else:
-            raise Exception("Please add the Modbus address to the COM port using the following syntax 'COM1:{address}', "
-                            "e.g. 'COM1:3'. In case of EI-Bisync protocol use 'COM1:EI{address}', e.g 'COM1:EI3'.")
+            self.com_port, self.address = self.port_string, ""
 
-        # first communication must be always retrieving the resolution for Modbus #
+        if not self.com_port.startswith("COM"):
+            msg = f"Select a valid COM port, not '{self.port_string}'. {PORT_SYNTAX}"
+            raise ValueError(msg)
+
+        if self.address == "":
+            raise ValueError(PORT_SYNTAX)
+
+        if self.address.startswith("EI"):  # EI-Bisync
+            if not self.address[2:].isdigit():
+                msg = f"The EI-Bisync address '{self.address}' is not a number. {PORT_SYNTAX}"
+                raise ValueError(msg)
+
+            self.retries = 0
+            address = f"{int(self.address[2:]):02d}"
+            self.GID = address[0]
+            self.UID = address[1]
+            self.CHAN = self.channel if len(self.channels_available) > 1 else ""
+            self.comm_type = "EI-Bisync"
+
+            self.port = serial.Serial()
+            self.port.port = self.com_port
+            # serial.rs485.RS485 instead of serial.Serial may be needed to change the write method for RS-485
+
+            if self.port.isOpen():
+                self.port.close()
+
+            self.port.open()
+
+            for key in self.default_port_properties_EI_Bisync:
+                if key not in self.port_properties:
+                    self.port_properties[key] = self.default_port_properties_EI_Bisync[key]
+
+            self.port.timeout = self.port_properties["timeout"]
+            self.port.baudrate = self.port_properties["baudrate"]
+            self.port.parity = self.port_properties["parity"]
+            self.port.bytesize = self.port_properties["bytesize"]
+            self.port.stopbits = self.port_properties["stopbits"]
+
+            # Once added for testing, might help if an RS-485 adapter does not work: set self.port.rs485_mode to
+            # serial.rs485.RS485Settings with rts_level_for_tx True, rts_level_for_rx False and loopback False.
+
+            self.port.reset_input_buffer()
+            self.port.reset_output_buffer()
+
+        else:  # Modbus
+            if not self.address.isdigit():
+                msg = f"The Modbus address '{self.address}' is not a number. {PORT_SYNTAX}"
+                raise ValueError(msg)
+
+            self.port = minimalmodbus.Instrument(
+                self.com_port,
+                int(self.address),
+                close_port_after_each_call=False,
+                debug=False,
+            )
+            self.comm_type = "Modbus"
+
+            for key in self.default_port_properties_Modbus:
+                if key not in self.port_properties:
+                    self.port_properties[key] = self.default_port_properties_Modbus[key]
+
+            # self.port.serial is the underlying pyserial COM port object of minimalmodbus
+            self.port.serial.timeout = self.port_properties["timeout"]
+            self.port.serial.baudrate = self.port_properties["baudrate"]
+            self.port.serial.parity = self.port_properties["parity"]
+            self.port.serial.bytesize = self.port_properties["bytesize"]
+            self.port.serial.stopbits = self.port_properties["stopbits"]
+
+        # first communication must be always retrieving the resolution for Modbus
         if self.comm_type == "Modbus":
-            self._digits = self.get_decimal_positions()
+            self._digits = self._get_decimal_positions()
 
         self.output_high = self.get_output_high()
-        self.output_low = self.get_output_low()     
-                    
-    def disconnect(self):
-        
+        self.output_low = self.get_output_low()
+
+    def disconnect(self) -> None:
+        """Close the COM port."""
         if self.comm_type == "Modbus":
             self.port.serial.close()  # here we close the serial port created by minimalmodbus
         elif self.comm_type == "EI-Bisync":
             self.port.close()
-        
-    def initialize(self):
 
-        self.rampunit_conversion_instr = self.get_rampunit_conversion_to_s()
-        # print("Eurotherm ramp unit conversion to s:", self.rampunit_conversion_instr)
+    def initialize(self) -> None:
+        """Read the ramp rate unit of the instrument."""
+        self.rampunit_conversion_instr = self._get_rampunit_conversion_to_s()
 
-    def deinitialize(self):
-        pass
+    def configure(self) -> None:
+        """Validate the GUI parameters and set the mode, the ramp rate and the maximum output."""
+        if self.sweepmode not in SWEEP_MODES:
+            msg = f"Sweep mode '{self.sweepmode}' is not supported. Use one of {list(SWEEP_MODES)}."
+            raise ValueError(msg)
+        if self.temperature_unit not in TEMPERATURE_UNITS:
+            msg = f"Temperature unit '{self.temperature_unit}' is not supported. Use one of {list(TEMPERATURE_UNITS)}."
+            raise ValueError(msg)
+        if str(self.channel) not in self.channels_available:
+            msg = f"Channel '{self.channel}' is not available. Use one of {self.channels_available}."
+            raise ValueError(msg)
 
-    def configure(self):
-    
-        # print("SPrr before:", self.get_setpoint_ramprate())
-    
-        # print(self.sweepmode)
-            
+        rate_value = None if self.rate == "" else self._to_float("Rate", self.rate)
+        output_max = None if self.output_max == "" else self._to_float("OutputMax", self.output_max)
+
+        self.idle_temperature_celsius = None
+        if self.idle_temperature not in ("", None):
+            self.idle_temperature_celsius = self._to_celsius(self._to_float("IdleTemperature", self.idle_temperature))
+
         if self.sweepmode == "Temperature":
-        
-            self.set_automatic()
-            
-            if self.rate != "":
-            
-                rate_value = float(self.rate)
-            
+            self.set_automatic(True)
+
+            if rate_value is not None:
                 if self.temperature_unit == "°F":
-                    rate_value = 5/9*(rate_value - 32.0)
-                    
+                    rate_value = 5 / 9 * (rate_value - 32.0)
+
                 self.set_setpoint_ramprate(rate_value)
-                
-        elif self.sweepmode == "None":
-            pass
-            # self.set_output(0.0)
-        else:
-            self.set_manual()          
 
-        if self.output_max != "":
-            self.set_output_high(float(self.output_max))
-            # print("Output max", self.get_output_high())
-            
-        # print("SPrr after:", self.get_setpoint_ramprate())
-            
-    def unconfigure(self):
-    
-        if self.zeroOutputaftersweep:
-            self.set_manual()
-            self.set_output_low(0.0)
-            self.set_output(0.0)
-             
-        if self.idle_temperature != "" and not self.idle_temperature is None:
-        
-            if self.temperature_unit == "°C":
-                value = float(self.idle_temperature)
-                
-            elif self.temperature_unit == "K":
-                value = float(self.idle_temperature) - 273.15
-                
-            elif self.temperature_unit == "°F":
-                value = 5/9*(float(self.idle_temperature) - 32.0)
-
-            else:
-                raise Exception("Unknown temperature unit '%s'" % self.temperature_unit)
-           
-            self.set_setpoint_temperature(value)
-            
-    def apply(self):
-                  
-        if self.sweepmode == "Temperature":
-        
-            if self.temperature_unit == "°C":
-                pass
-                
-            elif self.temperature_unit == "K":
-                self.value = self.value - 273.15
-                
-            elif self.temperature_unit == "°F":
-                self.value = 5/9*(self.value - 32.0)
-           
-            self.set_setpoint_temperature(self.value)
-            
         elif self.sweepmode == "Output in %":
-            self.set_output(self.value)
+            self.set_manual(True)
 
-    def measure(self):  
-        pass
+        if output_max is not None:
+            self.set_output_high(output_max)
 
-    def call(self):
-    
+    def unconfigure(self) -> None:
+        """Set the output to zero if selected and go to the idle temperature, if one is given."""
+        if self.zeroOutputaftersweep:
+            self.set_manual(True)
+            self.set_output_low(0.0)
+            self.set_output(self._clip_output(0.0))
+
+        if self.idle_temperature_celsius is not None:
+            self.set_setpoint_temperature(self.idle_temperature_celsius)
+
+    def apply(self) -> None:
+        """Set the temperature setpoint or the output, depending on the sweep mode."""
+        if self.sweepmode == "Temperature":
+            self.set_setpoint_temperature(self._to_celsius(float(self.value)))
+
+        elif self.sweepmode == "Output in %":
+            self.set_output(self._clip_output(float(self.value)))
+
+    def call(self) -> list[float]:
+        """Return the process temperature in the selected unit and the output in %."""
         temp_real = self.get_process_temperature()
-        #temp_set = self.get_setpoint_temperature()
-        output = self.get_output()   
-               
-        return temp_real, output
-    
-    def finish(self):
-        pass
-        
-    def measure_temperature(self):
-        temperature = self.get_process_temperature()
+        output = self.get_output()
+
+        return [temp_real, output]
+
+    # check_driver: ignore DC004 - a hook of the Temperature module
+    def measure_temperature(self) -> float:
+        """Return the process temperature in the selected unit; called by the Temperature module."""
+        return self.get_process_temperature()
+
+    # --- Communication commands ---
+    # The commands act on the channel selected in the GUI and need 'connect'.
+
+    @command
+    def set_manual(self, manual: bool) -> None:
+        """Switch to manual mode (True), in which the output is set directly, or to automatic mode (False)."""
+        if manual == (int(self._read_register("ManualMode")) == 1):
+            return  # Nothing to do because the mode is already correct
+
+        self._write_register("ManualMode", 1 if manual else 0)
+
+    @command(returns=("manual",), reads="setpoint")
+    def get_manual(self) -> bool:
+        """Return True in manual mode and False in automatic mode."""
+        return int(self._read_register("ManualMode")) == 1
+
+    @command(composite=True)
+    def set_automatic(self, automatic: bool) -> None:
+        """Switch to automatic mode (True), in which the controller follows the setpoint, or to manual mode (False)."""
+        self.set_manual(not automatic)
+
+    @command
+    def set_display(self, display: int) -> None:
+        """Select what the display shows: 0 standard, 1 load current, 2 output power, 3 program state, 5 blank, 6 valve.
+
+        The codes are those of the 2400 series; other models may use others.
+        """
+        self._write_register("Display", display)
+
+    @command(returns=("output",))
+    def get_output(self) -> Percent:
+        """Return the output power in %."""
+        return self._read_register("ManualOutput")
+
+    @command
+    def set_output(self, output: Percent) -> None:
+        """Set the output power in % in manual mode. It must lie between OutputLow and OutputHigh."""
+        if not self.output_low <= output <= self.output_high:
+            msg = f"Output {output} % is outside OutputLow {self.output_low} % to OutputHigh {self.output_high} %."
+            raise ValueError(msg)
+
+        self._write_register("ManualOutput", output)  # Modbus maybe needs to be signed
+
+    @command(returns=("output_high",), reads="setpoint")
+    def get_output_high(self) -> Percent:
+        """Return the upper limit of the output power in %."""
+        return self._read_register("OutputHigh")
+
+    @command
+    def set_output_high(self, output_high: Annotated[Percent, Range(None, 100.0)]) -> None:
+        """Set the upper limit of the output power in %. It must be above OutputLow and at most 100 %."""
+        if output_high <= self.output_low:
+            msg = f"OutputHigh {output_high} % must be above OutputLow {self.output_low} %. Change OutputLow first."
+            raise ValueError(msg)
+
+        self._write_register("OutputHigh", output_high)
+        self.output_high = output_high
+
+    @command(returns=("output_low",), reads="setpoint")
+    def get_output_low(self) -> Percent:
+        """Return the lower limit of the output power in %."""
+        return self._read_register("OutputLow")
+
+    @command
+    def set_output_low(self, output_low: Annotated[Percent, Range(0.0, None)]) -> None:
+        """Set the lower limit of the output power in %. It must be at least 0 % and below OutputHigh."""
+        if output_low >= self.output_high:
+            msg = f"OutputLow {output_low} % must be below OutputHigh {self.output_high} %. Change OutputHigh first."
+            raise ValueError(msg)
+
+        self._write_register("OutputLow", output_low)
+        self.output_low = output_low
+
+    @command(returns=("temperature",))
+    def get_process_temperature(self) -> float:
+        """Return the process temperature in the temperature unit selected in the GUI."""
+        res = self._read_register("ProcessValue")
+
+        if self.temperature_unit == "K":
+            res = res + 273.15
+        elif self.temperature_unit == "°F":
+            res = (9.0 / 5 * res) + 32.0
+
+        return res
+
+    @command(returns=("setpoint_temperature",), reads="setpoint")
+    def get_setpoint_temperature(self) -> Celsius:
+        """Return the temperature setpoint in °C."""
+        return self._read_register("SetPoint")
+
+    @command
+    def set_setpoint_temperature(self, setpoint_temperature: Celsius) -> None:
+        """Set the temperature setpoint in °C."""
+        self._write_register("SetPoint", setpoint_temperature)
+
+    @command(returns=("setpoint_ramprate",), reads="setpoint")
+    def get_setpoint_ramprate(self) -> CelsiusPerMinute:
+        """Return the ramp rate of the setpoint in °C per minute."""
+        value = self._read_register("SetPointRampRate")
+        return float(value) / self.rampunit_conversion_instr * self.rampunit_conversion_user
+
+    @command
+    def set_setpoint_ramprate(self, setpoint_ramprate: CelsiusPerMinute) -> None:
+        """Set the ramp rate of the setpoint in °C per minute."""
+        value = float(setpoint_ramprate) * self.rampunit_conversion_instr / self.rampunit_conversion_user
+        self._write_register("SetPointRampRate", value)
+
+    @command(returns=("rampunit",), reads="state")
+    def get_rampunit(self) -> int:
+        """Return the unit of the ramp rate of the instrument: 0 per second, 1 per minute, 2 per hour."""
+        return int(self._read_register("RampUnit"))
+
+    @command(returns=("resolution",), reads="setpoint")
+    def get_resolution(self) -> int:
+        """Return the resolution of the readings: 0 full, 1 integer (350x: the number of decimal places)."""
+        return int(self._read_register("Resolution"))
+
+    @command
+    def set_resolution(self, resolution: int) -> None:
+        """Set the resolution of the readings: 0 full, 1 integer (350x: the number of decimal places)."""
+        self._write_register("Resolution", resolution)
+
+    @command(returns=("decimalpoint_positions",), reads="state")
+    def get_decimalpoint_positions(self) -> int:
+        """Return the number of decimal places: 0 nnnn., 1 nnn.n, 2 nn.nn."""
+        return int(self._read_register("DecimalPointPosition"))
+
+    # --- Helpers ---
+
+    def _to_float(self, key: str, text: str) -> float:
+        """Convert a GUI value to float, or raise a message naming the field."""
+        try:
+            return float(text)
+        except ValueError:
+            msg = f"{key} must be a number or empty, not '{text}'."
+            raise ValueError(msg) from None
+
+    def _to_celsius(self, temperature: float) -> float:
+        """Convert a temperature in the selected unit to °C, the unit of the instrument."""
+        if self.temperature_unit == "K":
+            return temperature - 273.15
+        if self.temperature_unit == "°F":
+            return 5 / 9 * (temperature - 32.0)
         return temperature
 
-    # here commands start that write to / read from certain registers #
+    def _clip_output(self, output: float) -> float:
+        """Limit a sweep value of the output to OutputLow and OutputHigh, as the driver always did, with a note."""
+        if output < self.output_low:
+            debug(f"Output value ({output:1.1f}%) below Output low ({self.output_low:1.1f}%)")
+            return self.output_low
+        if output > self.output_high:
+            debug(f"Output value ({output:1.1f}%) above Output high ({self.output_high:1.1f}%)")
+            return self.output_high
+        return output
 
-    def get_rampunit_conversion_to_s(self):
-        # the default value is 60.0 as we expect that standard unit is min
-        # Each driver for a model with variable ramp rate unit can overwrite this function
-        # to return a value that depends on the unit
+    def _get_rampunit_conversion_to_s(self) -> float:
+        """Return the factor from the ramp rate unit of the instrument to seconds.
+
+        The default is 60.0 as the standard unit is min. A driver for a model with a variable ramp rate unit
+        overrides this function to return a value that depends on the unit.
+        """
         return 60.0
-          
-    def get_decimal_positions(self):
-        """ get the number of decimal positions """
-    
-        resolution = self.get_resolution()            
+
+    def _get_decimal_positions(self) -> int:
+        """Return the number of decimal positions of the readings."""
+        resolution = self.get_resolution()
 
         if resolution == 0:  # Full resolution is selected and we have to ask for the number of decimal point positions
             decimal_point_positions = self.get_decimalpoint_positions()
         elif resolution == 1:  # Integer resolution
             decimal_point_positions = 0
         else:
-            raise ValueError(f"Unknown resolution returned with value {resolution}:")
+            msg = f"Unknown resolution {resolution} returned by the instrument."
+            raise ValueError(msg)
 
         return decimal_point_positions
-                
-    def set_manual(self, state = True):
-        """ set manual mode, default state is True. False can be used to unset manual = automatic """ 
-    
-        manual = self.get_manual()
-        
-        if state == (manual == 1):
-            return # Nothing to do because the mode is already correct
 
-        if state:
-            self.write("ManualMode", 1)  # Manual on
-            # self.write("Display", 2)
-        else:
-            self.write("ManualMode", 0)  # Manual off = auto
-            # self.write("Display", 0)
-            
-    def get_manual(self):
-        """ get manual mode """ 
-    
-        return self.read("ManualMode")  
-
-    def set_automatic(self, state = True):
-        """ set manual mode, default state is True. False can be used to unset automatic = manual """ 
-            
-        self.set_manual(not state)
-            
-    def set_display(self, state):
-
-        # diSP Display
-        # 0: Standard
-        # 1: Load current
-        # 2: Output power
-        # 3: Program state
-        # 5: Blank
-        # 6: Valve position
-        
-        self.write("Display", state)
-
-    def get_output(self):
-                  
-        return self.read("ManualOutput")
-        
-    def set_output(self, value):
-
-        if value < self.output_low:
-            debug("Output value (%1.1f%%) below Output low (%1.1f%%)" % (value, self.output_low))
-            value = self.output_low
-            
-        elif value > self.output_high:
-            debug("Output value (%1.1f%%) above Output high (%1.1f%%)" % (value, self.output_high))
-            value = self.output_high
-
-        self.write("ManualOutput", value)  # Modbus maybe needs to be signed
-        
-    def get_output_high(self):
-        
-        return self.read("OutputHigh") 
-        
-    def set_output_high(self, value):
-    
-        if value <= self.output_low:
-            self.message_Box("OutputHigh value below OutputLow. Please change OutputLow first!)")
-        elif value > 100.0:
-            self.message_Box("OutputHigh value above 100% is not supported.")
-        else:
-            try:
-                self.write("OutputHigh", value)
-                self.output_high = value
-            except:
-                error("Failed to write OutputHigh")
-
-    def get_output_low(self):
-                    
-        return self.read("OutputLow")
-            
-    def set_output_low(self, value):
-        
-        if value < 0.0:
-            self.message_Box("OutputLow value below 0% is not supported.")
-        elif value >= self.output_high:
-            self.message_Box("OutputLow above OutputHigh. Please change OutputHigh first!")
-        else:
-        
-            try:
-                self.write("OutputLow", value)
-                self.output_low = value
-            except:
-                error("Failed to write OutputLow")        
-            
-    def get_process_temperature(self):
-        """ returns the process temperature depending on the selected temperature unit """
-                    
-        res = self.read("ProcessValue")
-        
-        # if res == 999.9:
-            # res = float('nan')
-            
-        if self.temperature_unit == "°C":
-            pass
-        elif self.temperature_unit == "K":
-            res = res + 273.15
-        elif self.temperature_unit == "°F":
-            res = (9.0/5*res)+32.0   
-    
-        return res
-
-    def get_setpoint_temperature(self):
-        """ returns the setpoint temperature in °C """
-            
-        return self.read("SetPoint")
-
-    def set_setpoint_temperature(self, value):
-        """ changes the setpoint temperature to given value """
-
-        self.write("SetPoint", value)
-
-    def get_setpoint_ramprate(self):
-        """ returns the setpoint ramprate in °C per ramp unit """
-
-        value = self.read("SetPointRampRate")
-        value = float(value) / self.rampunit_conversion_instr * self.rampunit_conversion_user
-        return value
-             
-    def set_setpoint_ramprate(self, value):
-        """ changes the setpoint ramprate to given value in °C per ramp unit """
-
-        value = float(value) * self.rampunit_conversion_instr / self.rampunit_conversion_user
-
-        self.write("SetPointRampRate", value)
-        
-    def get_rampunit(self):
-        """ read the ramp rate unit, as needed to correctly set the setpoint ramprate
-        
-        Returns:
-            Integer
-                0: Secs
-                1: Mins
-                2: Hours
-        """
-        
-        return self.read("RampUnit")
-        
-    def get_resolution(self):
-        """ returns an integer related to resolution """
-        
-        # 0: Full
-        # 1: Integer
-        
-        return self.read("Resolution")
-            
-    def set_resolution(self, value):
-        """ changes the integer value related to the resolution """
-    
-        # 0: Full
-        # 1: Integer    
-    
-        self.write("Resolution", value)
-        
-    def get_decimalpoint_positions(self): 
-        """ returns the number of decimal point positions """
-    
-        # 0: nnnn.
-        # 1: nnn.n
-        # 2: nn.nn
-
-        return self.read("DecimalPointPosition")
-
-    def read_all_registers(self):
-
-        # Readout and print all known registers
+    def _print_all_registers(self) -> None:
+        """Read all known registers and the first 200 registers and write them to the debug log."""
         for key in self.registers:
-            print(key, self.read(key))
+            debug(f"{key} {self._read_register(key)}")
 
-        # Readout and print all first x registers
-        x = 200
-        for i in range(x):
-            print("%i" % (i+1), self.port.read_register(i+1, 0))
+        for i in range(200):
+            debug(f"{i + 1} {self.port.read_register(i + 1, 0)}")
 
-    def get_digits(self, key):
-        """ a function that can be overloaded by the drivers individual classes """
-        
+    def _get_digits(self, key: str) -> int:  # noqa: ARG002 - a model driver can use the key
+        """Return the number of decimal places of a register; a model driver can override it."""
         return self._digits
-  
-    def write(self, key, value):
-    
-        if not key in self.registers:
+
+    def _write_register(self, key: str, value: float) -> None:
+        """Write a value to a register, with Modbus or EI-Bisync."""
+        if key not in self.registers:
             key = key + str(self.channel)  # we add the channel only if the parameter is not a general parameter
-        
-        digits  = self.registers[key][1]
-        
+
+        digits = self.registers[key][1]
+
         if self.comm_type == "Modbus":
-        
             address = self.registers[key][0]
-            
+
             if digits > 0:
-                    
-                if digits > 0:
-                    digits = self.get_digits(key)
-            
+                digits = self._get_digits(key)
                 value = round(float(value), digits)
-                
             else:
                 value = int(float(value))
-                           
+
             try:
                 self.port.write_register(address, value, digits)
-            except:
-                error("Error: Cannot write value '%s' to register '%s'" % (str(value), str(key)) )
-        
-        elif self.comm_type == "EI-Bisync":
-        
-            self.retries += 1
-        
-            # print()
-            # print("EI-Bisync write:", key, self.retries)
-            
-            if self.port.in_waiting > 0:
-                first_readout = self.port.read(self.port.in_waiting)
-                # print("First readout", first_readout)
-        
-            C1, C2 = self.registers[key][2]
+            except (minimalmodbus.ModbusException, OSError, ValueError, TypeError) as e:
+                # the run goes on as before, the failed write is reported in the debug log
+                debug(f"Eurotherm: cannot write value '{value}' to register '{key}': {e!r}")
 
-            # [EOT](GID)(GID)(UID)(UID)[STX](CHAN)(C1)(C2)<DATA>[ETX](BCC)
-            
-            DATA = str(round(value, digits))
-            # print(DATA)
-                        
-            # self.CHAN = "1"            
-            msg = self.EOT + self.GID + self.GID + self.UID + self.UID + self.STX + self.CHAN + C1 + C2 + DATA + self.ETX
-                        
+        elif self.comm_type == "EI-Bisync":
+            self.retries += 1
+
+            if self.port.in_waiting > 0:
+                self.port.read(self.port.in_waiting)  # discard what is left from an earlier message
+
+            c1, c2 = self.registers[key][2]
+
+            # [EOT](GID)(GID)(UID)(UID)[STX](CHAN)(C1)(C2)<DATA>[ETX](BCC)  # noqa: ERA001 - message format
+            data = str(round(value, digits))
+            msg = (
+                self.EOT + self.GID + self.GID + self.UID + self.UID + self.STX + self.CHAN + c1 + c2 + data + self.ETX
+            )
+
             # calculate checksum
-            BCC = self.calculate_checksum(self.CHAN + C1 + C2 + DATA + self.ETX)
-            msg += BCC
+            bcc = self._calculate_checksum(self.CHAN + c1 + c2 + data + self.ETX)
+            msg += bcc
 
             self.port.write(msg.encode())
-            
-            answer = self.port.read(1).decode('latin-1')
-            # print("First byte:", answer.encode('latin-1'))
-            
+
+            answer = self.port.read(1).decode("latin-1")
+
             # this might be needed for RS485 adapters with FTDI chip that receive a \x00 after each message
             if answer == chr(0x00):
-                answer = self.port.read(1).decode('latin-1')
-                # print("Leading 0 byte:", answer.encode('latin-1'))
-                                                 
-            # print("Answer", repr(answer))
-            
-            # [ACK] or [NAK]
+                answer = self.port.read(1).decode("latin-1")
+
+            # the answer is ACK or NAK
             if answer == self.ACK:
                 self.retries = 0
-                return True
-            else:
-                debug("Eurotherm was not able to set data '%s' for register '%s' during write" % (DATA, key))
-                                        
-                if self.retries < 30:
-                    return self.write(key, value)
-                else:
-                    self.stop_Measurement("Eurotherm was not able to set data '%s' for register '%s' during write after 10 retries." % (DATA, key))
-                    return False
-                 
-    def read(self, key):
+                return
 
+            debug(f"Eurotherm was not able to set data '{data}' for register '{key}' during write")
+
+            if self.retries < 30:  # noqa: PLR2004 - number of retries
+                self._write_register(key, value)
+                return
+
+            msg = f"Eurotherm was not able to set data '{data}' for register '{key}' after 30 retries."
+            raise RuntimeError(msg)
+
+    def _read_register(self, key: str) -> float:  # noqa: C901, PLR0912, PLR0915 - one branch per protocol step
+        """Read the value of a register, with Modbus or EI-Bisync."""
         if key not in self.registers:
             key = key + str(self.channel)  # we add the channel only if the parameter is not a general parameter
 
         if self.comm_type == "Modbus":
-        
             try:
                 address = self.registers[key][0]
-                digits  = self.registers[key][1]
-                
+                digits = self.registers[key][1]
 
                 if digits > 0:
-                    digits = self.get_digits(key)
-                
-                # read_register(registeraddress, number_of_decimals=0, functioncode=3, signed=False)
+                    digits = self._get_digits(key)
+
+                # minimalmodbus: read_register(registeraddress, number_of_decimals, functioncode=3, signed)
                 res = self.port.read_register(address, digits, signed=True)
-                
+
             except minimalmodbus.NoResponseError:
-                raise Exception("Cannot read value from register '%s' because no response." % (str(key)))
+                msg = f"Cannot read value from register '{key}' because the instrument does not respond."
+                raise ConnectionError(msg) from None
 
             return res
 
-        elif self.comm_type == "EI-Bisync":
-        
+        if self.comm_type == "EI-Bisync":
             self.retries += 1
-        
-            # print()
-            # print("EI-Bisync read:", key, self.retries)
-            
+
             if self.port.in_waiting > 0:
-                first_readout = self.port.read(self.port.in_waiting)
-                # print("First readout", first_readout)
-        
-            C1, C2 = self.registers[key][2]
-          
-            # [EOT](GID)(GID)(UID)(UID)(CHAN)(C1)(C2)[ENQ]
-            msg = self.EOT + self.GID + self.GID + self.UID + self.UID + self.CHAN + C1 + C2 + self.ENQ
-            
-            # print(msg.encode())
+                self.port.read(self.port.in_waiting)  # discard what is left from an earlier message
+
+            c1, c2 = self.registers[key][2]
+
+            # [EOT](GID)(GID)(UID)(UID)(CHAN)(C1)(C2)[ENQ]  # noqa: ERA001 - message format
+            msg = self.EOT + self.GID + self.GID + self.UID + self.UID + self.CHAN + c1 + c2 + self.ENQ
 
             self.port.write(msg.encode())
 
-            # [STX](CHAN)(C1)(C2)<DATA>[ETX](BCC)
-            answer = self.port.read(1).decode('latin-1')
-            # print("First byte:", answer.encode('latin-1'))
-            
+            # [STX](CHAN)(C1)(C2)<DATA>[ETX](BCC)  # noqa: ERA001 - message format
+            answer = self.port.read(1).decode("latin-1")
+
             # this might be needed for RS485 adapters with FTDI chip that receive a \x00 after each message
             if answer == chr(0x00):
-                answer = self.port.read(1).decode('latin-1')
-                # print("Leading 0 byte:", answer.encode('latin-1'))
+                answer = self.port.read(1).decode("latin-1")
+
             if answer != self.STX:
-                # print("Message before error:", self.port.read(20))
-                # self.stop_Measurement("Eurotherm does not respond after query register '%s'. Please check the COM port and the EI-Bisync address." % key)
-                debug("Eurotherm EI-Bisync communicaton: first character was '%s', but expected is STX character (0x02)" % answer)
-                
-                if self.retries < 30:  
-                    return self.read(key)
-                else:
-                    raise Exception("Unable to read value for register '%s' after 30 retries." % key)
-                
-            else:
-                if len(self.channels_available) > 1:
-                    CHAN = self.port.read(1).decode('latin-1')
-                C1 = self.port.read(1).decode('latin-1')
-                C2 = self.port.read(1).decode('latin-1')
-                
-                data = ""
-                i = 0
-                while True:
-                    i += 1
-                    
-                    answer = self.port.read(1).decode('latin-1')
-                    
-                    if answer == self.ETX:
-                        break
-                    else:
-                        data += answer
-                         
-                    if i > 30:
-                        if self.retries < 30:  
-                            return self.read(key)
-                        else:
-                            raise Exception("Unable to read value for register '%s' after 30 retries." % key)
+                debug(
+                    f"Eurotherm EI-Bisync communication: first character was '{answer}', "
+                    f"but expected is STX character (0x02)",
+                )
 
-                BCC = self.port.read(1).decode('latin-1')
-                
-                # calculate checksum
-                if len(self.channels_available) > 1:
-                    BCC_calc = self.calculate_checksum(CHAN+C1+C2+data+self.ETX)
-                else:
-                    BCC_calc = self.calculate_checksum(C1+C2+data+self.ETX)
-                                    
-                # Let's readout trailing \x00 characters that might be detected by RS485 adapter with FTDI chip
-                if self.port.in_waiting > 0:
-                    readout = self.port.read(self.port.in_waiting)
-                    # print("Final readout", readout)
-                
-                if BCC != BCC_calc:
-                    debug("Checksum failed for Eurotherm message '%s'" % msg)
-                    
-                    if self.retries < 30:  
-                        return self.read(key)
-                    else:
-                        self.stop_Measurement("Unable to read value for register '%s' after 30 retries." % key)
-                        return False
-                else:
-                    self.retries = 0
-                    return float(data)
+                if self.retries < 30:  # noqa: PLR2004 - number of retries
+                    return self._read_register(key)
+                msg = f"Unable to read value for register '{key}' after 30 retries."
+                raise RuntimeError(msg)
 
-    def calculate_checksum(self, input):
-        
-        checksum = ord(input[0])
-           
-        for x in input[1:]:
+            chan = ""
+            if len(self.channels_available) > 1:
+                chan = self.port.read(1).decode("latin-1")
+            c1 = self.port.read(1).decode("latin-1")
+            c2 = self.port.read(1).decode("latin-1")
+
+            data = ""
+            i = 0
+            while True:
+                i += 1
+
+                answer = self.port.read(1).decode("latin-1")
+
+                if answer == self.ETX:
+                    break
+                data += answer
+
+                if i > 30:  # noqa: PLR2004 - maximum length of a message
+                    if self.retries < 30:  # noqa: PLR2004 - number of retries
+                        return self._read_register(key)
+                    msg = f"Unable to read value for register '{key}' after 30 retries."
+                    raise RuntimeError(msg)
+
+            bcc = self.port.read(1).decode("latin-1")
+
+            # calculate checksum
+            bcc_calc = self._calculate_checksum(chan + c1 + c2 + data + self.ETX)
+
+            # Let's readout trailing \x00 characters that might be detected by RS485 adapter with FTDI chip
+            if self.port.in_waiting > 0:
+                self.port.read(self.port.in_waiting)
+
+            if bcc != bcc_calc:
+                debug(f"Checksum failed for Eurotherm message '{msg}'")
+
+                if self.retries < 30:  # noqa: PLR2004 - number of retries
+                    return self._read_register(key)
+                msg = f"Unable to read value for register '{key}' after 30 retries."
+                raise RuntimeError(msg)
+
+            self.retries = 0
+            return float(data)
+
+        msg = "The Eurotherm is not connected."
+        raise ConnectionError(msg)
+
+    def _calculate_checksum(self, message: str) -> str:
+        """Return the EI-Bisync block check character: the XOR of all characters."""
+        checksum = ord(message[0])
+
+        for x in message[1:]:
             checksum ^= ord(x)
 
         return chr(checksum)
