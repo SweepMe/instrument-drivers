@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2019, 2021 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -27,191 +27,188 @@
 
 # The files LeapC.dll and LeapCSharp.NET4.5.dll are not covered by the above license
 
-# SweepMe! device class
-# Type: Logger
-# Device: Leap Motion
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Leap Motion
 
+"""SweepMe! driver for the Leap Motion hand tracking sensor."""
 
-# needed to find dlls in Device Class folder
-import FolderManager as FoMa
-FoMa.addFolderToPATH()
+from __future__ import annotations
 
-from ErrorMessage import error, debug
+import ctypes
+import ctypes.util
+from typing import Annotated, Any
 
+from pysweepme.commands import Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
 
-from EmptyDeviceClass import EmptyDevice # Class comes with SweepMe!
+Millimeters = Annotated[float, Unit("mm")]
+
+# the .NET assembly LeapCSharp.NET4.5.dll, which calls the native LeapC.dll
+LEAP_ASSEMBLY = "LeapCSharp.NET4.5"
+
+LIBRARY_MISSING_MESSAGE = (
+    "The libraries LeapCSharp.NET4.5.dll and LeapC.dll cannot be loaded. Put both files into the public SweepMe! "
+    "folder 'ExternalLibraries' or into the 'libs' folder of this driver. Both files are part of the Leap Motion SDK, "
+    "e.g. 'Leap Motion Orion 3.2.1'; SweepMe! 1.6.1 and newer need the 64-bit LeapC.dll."
+)
+
+HAND_VARIABLES = ["x", "y", "z", "grab strength"]
+HAND_UNITS = ["mm", "mm", "mm", ""]
+
 
 class Device(EmptyDevice):
+    """Driver that returns the palm position and grab strength of the hands seen by a Leap Motion sensor."""
 
-    description =   """
-                    <h4>LEAP motion sensor</h4>
-                    <p>The LEAP motion sensor is a device that can track the motion of your hands using two cameras working in the near infra-red range.</p>
-                    <p>&nbsp;</p>
-                    <p><strong>Features:</strong></p>
-                    <ul>
-                    <li>Track the main point of your left and/or right hand.</li>
-                    <li>Returning x,y,z coordinates in mm with respect to the central point on the top surface of the sensor.</li>
-                    <li>Plug&amp;play: No need to configure something after loading your setting.</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Requirements:</strong></p>
-                    <ul>
-                    <li>LeapCSharp.NET4.5.dll and LeapC.dll are not distributed with this Device Class and must be put yourself into the folder 'libs' of this Device Class or into public SweepMe! folder 'ExternalLibraries'.&nbsp;</li>
-                    <li>Both dll files are part of the Softwar development kit, e.g. 'Leap Motion Orion 3.2.1':<br /><a href="https://developer.leapmotion.com/releases/leap-motion-orion-321">https://developer.leapmotion.com/releases/leap-motion-orion-321</a></li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Known issues:</strong></p>
-                    <ul>
-                    <li>If your hand is not detected, splay out your fingers to help the sensor recognizing your hand.</li>
-                    <li>If you turn around your hand by 180&deg;, a left hand can become a right hand and vice versa.</li>
-                    </ul>
-                    """
+    def __init__(self) -> None:
+        """Define the returned variables for the default selection of both hands."""
+        super().__init__()
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
-        
-        self.shortname = "LeapMotion" # short name will be shown in the sequencer                
+        self.shortname = "LeapMotion"
 
-        
-    def get_GUIparameter(self, parameter):
-    
-        self.variables = [] # defines as much variables you want
-        self.units = [] # make sure that units and variables have the same amount
-        self.plottype = []   # True to plot data, corresponding to self.variables
-        self.savetype = []   # True to save data, corresponding to self.variables
-        
-        if parameter["Right hand"]:
-            self.variables.extend(["Right hand x", "Right hand y", "Right hand z", "Right hand grab strength"])
-            self.units.extend(["mm", "mm", "mm", ""])
-            self.plottype.extend([True, True, True, True])
-            self.savetype.extend([True, True, True, True])
-            
-        if parameter["Left hand"]:
-            self.variables.extend(["Left hand x", "Left hand y", "Left hand z", "Left hand grab strength"])
-            self.units.extend(["mm", "mm", "mm", ""])
-            self.plottype.extend([True, True, True, True])
-            self.savetype.extend([True, True, True, True])
-            
-        self.righthand = parameter["Right hand"]
-        self.lefthand = parameter["Left hand"]
-        
-        
-    def set_GUIparameter(self):
-    
-        # add keys and values to generate GUI elements in the Parameters-Box
-        
-        GUIparameter = {
-                        "Right hand": True,   # Boolean creates a CheckBox
-                        "Left hand": True,
-                        }
+        self.variables = [f"{hand} hand {variable}" for hand in ("Right", "Left") for variable in HAND_VARIABLES]
+        self.units = HAND_UNITS * 2
+        self.plottype = [True] * 8
+        self.savetype = [True] * 8
 
-        ### Tip:
-        ### Make sure that you do not use special strings such as 'Port', 'Device', 'Data', 'Description', or 'Parameters'
-        ### These strings have special meaning and should not be overwritten. 
-        
-        return GUIparameter
-      
-    def find_Ports(self):
+        self.right_hand: bool = True
+        self.left_hand: bool = True
 
-        import clr
-        try:
-            lib = clr.AddReference("LeapCSharp.NET4.5")
-        except:
-            error("The libraries <b>LeapCSharp.NET4.5.dll</b> and <b>LeapC.dll</b> cannot be loaded. Please put these files into the public SweepMe! folder 'ExternalLibraries' or into the 'libs' folder of this Device class. Both files can be acquired via the LEAP motion SDK.")
-            return ["Unable to load LeapCSharp.NET4.5.dll"]
-        
-        
-        from Leap import Controller #, DeviceList, Frame
-        
-        self.controller = Controller()
-        
-        if self.controller.IsConnected and not self.controller.Devices.IsEmpty:
-            return [str(self.controller.Devices.ActiveDevice)]
-        else:
-            return ["No Leap motion sensor found!"]
-            
-            
-        # self.controller.FailedDevices().IsEmpty
+        self.controller: Any = None  # Leap.Controller, created in connect()
+        self.hands: tuple[float, ...] = (float("nan"),) * 8
+        self.results: list[float] = []
 
-   
-    
-    #### ----------------------------------------------------------------------------------------------------------------------
-    
-    #### here functions start that are called by SweepMe! during a measurement
-    
-        
-    def connect(self):
-    
-        import clr
-        try:
-            lib = clr.AddReference("LeapCSharp.NET4.5")
-        except:
-            error("The libraries <b>LeapCSharp.NET4.5.dll</b> and <b>LeapC.dll</b> cannot be loaded. Please put these files into the public SweepMe! folder 'ExternalLibraries' or into the 'libs' folder of this Device class. Both files can be acquired via the LEAP motion SDK.")
-            self.stop_Measurement("The libraries <b>LeapCSharp.NET4.5.dll</b> and <b>LeapC.dll</b> cannot be loaded. Please put these files into the public SweepMe! folder 'ExternalLibraries' or into the 'libs' folder of this Device class. Both files can be acquired via the LEAP motion SDK.")
-            return False
-            
-        from Leap import Controller #, DeviceList, Frame
-        
-        self.controller = Controller()
-        
-        # print(self.controller)
-        # print(self.controller.IsConnected)
-        # print(self.controller.IsServiceConnected)
-        # print(self.controller.Frame())
-        # print(self.controller.FrameReady"())
-        # print(self.controller.InternalFrameReady"())
-        
-                  
-      
-        
-    def request_result(self):
-            
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
+            "Right hand": True,
+            "Left hand": True,
+        }
 
-        self.frame = self.controller.Frame() # get last frame
-        # print(frame)
-        # print(frame.Id)
-        
-        
-    def process_data(self):
-    
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selected hands and define the returned variables accordingly."""
+        self.right_hand = bool(parameters.get("Right hand", True))
+        self.left_hand = bool(parameters.get("Left hand", True))
+
+        self.variables = []
+        self.units = []
+        for hand, selected in (("Right", self.right_hand), ("Left", self.left_hand)):
+            if selected:
+                self.variables.extend(f"{hand} hand {variable}" for variable in HAND_VARIABLES)
+                self.units.extend(HAND_UNITS)
+        self.plottype = [True] * len(self.variables)
+        self.savetype = [True] * len(self.variables)
+
+    def find_ports(self) -> list[str]:
+        """Return the active Leap Motion sensor, or an empty list if none is connected."""
+        self.controller = self._load_library()()
+
+        if self.is_sensor_connected():
+            return [self.get_identification()]
+
+        debug("Leap Motion: no sensor found.")
+        return []
+
+    def connect(self) -> None:
+        """Load the Leap Motion libraries and create the controller that connects to the Leap service."""
+        self.controller = self._load_library()()
+
+    def request_result(self) -> None:
+        """Read the palm positions and grab strengths from the latest tracking frame."""
+        self.hands = self.get_hands()
+
+    def process_data(self) -> None:
+        """Select the values of the hands chosen in the GUI."""
         self.results = []
-    
-        hands = list(self.frame.Hands)
-        
-        # hand.GrabStrength
+        if self.right_hand:
+            self.results.extend(self.hands[:4])
+        if self.left_hand:
+            self.results.extend(self.hands[4:])
+
+    def call(self) -> list[float]:
+        """Return the values of the selected hands."""
+        return self.results
+
+    # --- communication commands ---------------------------------------------
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the description of the active sensor as reported by the Leap service."""
+        return str(self._get_controller().Devices.ActiveDevice)
+
+    @command(returns=("sensor_connected",), reads="state")
+    def is_sensor_connected(self) -> bool:
+        """Return whether the Leap service is connected and reports at least one sensor."""
+        controller = self._get_controller()
+        return bool(controller.IsConnected and not controller.Devices.IsEmpty)
+
+    @command(
+        returns=(
+            "right_hand_x",
+            "right_hand_y",
+            "right_hand_z",
+            "right_hand_grab_strength",
+            "left_hand_x",
+            "left_hand_y",
+            "left_hand_z",
+            "left_hand_grab_strength",
+        ),
+    )
+    def get_hands(
+        self,
+    ) -> tuple[Millimeters, Millimeters, Millimeters, float, Millimeters, Millimeters, Millimeters, float]:
+        """Return palm position and grab strength (0 to 1) of the right and left hand; NaN for a hand not seen."""
+        frame = self._get_controller().Frame()  # the latest tracking frame
+
         right = None
         left = None
-    
-        # lets check which hands are detected
-        for hand in hands:
-        
+        for hand in list(frame.Hands):
             if hand.IsRight:
                 right = hand
-            
             if hand.IsLeft:
                 left = hand
-         
-        # add values for right hand if requested and available
-        if self.righthand:
-            if not right is None:
-                vector = right.PalmPosition
-                # print(vector.x, vector.y, vector.z)
-                self.results.extend([vector.x, vector.y, vector.z, right.GrabStrength])
-                
-            else:
-                self.results.extend([float('nan'), float('nan'), float('nan'), float('nan')])
 
-        # add values for left hand if requested and available
-        if self.lefthand:
-            if not left is None:
-                vector = left.PalmPosition
-                # print(vector.x, vector.y, vector.z)
-                self.results.extend([vector.x, vector.y, vector.z, left.GrabStrength])
-                
+        values: list[float] = []
+        for hand in (right, left):
+            if hand is None:
+                values.extend([float("nan")] * 4)
             else:
-                self.results.extend([float('nan'), float('nan'), float('nan'), float('nan')])
-            
- 
-    def call(self):
+                vector = hand.PalmPosition
+                values.extend([float(vector.x), float(vector.y), float(vector.z), float(hand.GrabStrength)])
 
-        return self.results
+        return (values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7])
+
+    # --- helpers --------------------------------------------------------------
+
+    def _get_controller(self) -> Any:  # noqa: ANN401 - a .NET object of the Leap library
+        """Return the controller, raising if connect() has not created it yet."""
+        if self.controller is None:
+            msg = "Leap Motion: not connected. Call connect() first."
+            raise ConnectionError(msg)
+        return self.controller
+
+    @staticmethod
+    def _load_library() -> Any:  # noqa: ANN401 - the .NET class Leap.Controller
+        """Load the Leap Motion .NET assembly and return its Controller class."""
+        # The assembly calls the native LeapC.dll only when a Controller is created. If LeapC.dll is missing or has
+        # the wrong bitness, that fails, and the finalizer of the half-created connection fails again and ends the
+        # whole process. So LeapC.dll is loaded here first, to raise a clear error instead.
+        leapc_path = ctypes.util.find_library("LeapC")
+        if leapc_path is None:
+            raise ImportError(LIBRARY_MISSING_MESSAGE)
+        try:
+            ctypes.CDLL(leapc_path)
+        except OSError as e:
+            msg = f"{leapc_path} cannot be loaded ({e}). SweepMe! 1.6.1 and newer need the 64-bit LeapC.dll of the SDK."
+            raise ImportError(msg) from e
+
+        try:
+            import clr  # noqa: PLC0415 - pythonnet is loaded only when the sensor is used
+
+            clr.AddReference(LEAP_ASSEMBLY)
+            from Leap import Controller  # noqa: PLC0415 - provided by the assembly loaded above
+        except Exception as e:
+            raise ImportError(LIBRARY_MISSING_MESSAGE) from e
+
+        return Controller
