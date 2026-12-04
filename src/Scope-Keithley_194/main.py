@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -29,266 +29,381 @@
 # * Module: Scope
 # * Instrument: Keithley 194
 
+"""SweepMe! Scope driver for the waveform mode of the Keithley 194/194A high speed voltmeter."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
 
 import numpy as np
-
+from pysweepme.commands import Elements, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Channel = Annotated[int, Selector(), Range(1, 2)]
+Hertz = Annotated[float, Unit("Hz")]
+Seconds = Annotated[float, Unit("s")]
+Volts = Annotated[float, Unit("V")]
+Voltages = Annotated[np.ndarray, Elements(Volts)]
+VoltageRange = Literal["320 mV", "3.2 V", "32 V", "200 V"]
+TriggerSource = Literal[
+    "Continuous (int)",
+    "Single (int)",
+    "Continuous (ext)",
+    "Single (ext)",
+    "Continuous (pos. slope)",
+    "Single (pos. slope)",
+    "Continuous (neg. slope)",
+    "Single (neg. slope)",
+]
+InputFilter = Literal["Off", "500kHz", "50kHz"]
+Coupling = Literal["DC", "AC", "Ground"]
+
+# Measuring ranges; autoranging ("R0") is not available in waveform mode
+RANGES: dict[str, str] = {
+    "320 mV": "R1",
+    "3.2 V": "R2",
+    "32 V": "R3",
+    "200 V": "R4",
+}
+
+# Voltage of one count of the A/D converter per range, used to scale the samples
+RANGE_SCALES: dict[str, float] = {
+    "320 mV": 1e-05,
+    "3.2 V": 1e-04,
+    "32 V": 1e-03,
+    "200 V": 1e-02,
+}
+
+# T26 and T27 trigger immediately on X, T6 and T7 on an external trigger signal, T20 to T23 on a slope of the signal
+TRIGGERS: dict[str, str] = {
+    "Continuous (int)": "T26",
+    "Single (int)": "T27",
+    "Continuous (ext)": "T6",
+    "Single (ext)": "T7",
+    "Continuous (pos. slope)": "T20",
+    "Single (pos. slope)": "T21",
+    "Continuous (neg. slope)": "T22",
+    "Single (neg. slope)": "T23",
+}
+
+FILTERS: dict[str, str] = {
+    "Off": "P0",
+    "500kHz": "P1",
+    "50kHz": "P2",
+}
+
+COUPLINGS: dict[str, str] = {
+    "DC": "I0",
+    "AC": "I1",
+    "Ground": "I2",
+}
+
+SLOPE_TRIGGER_SUFFIX = "slope)"
+"""Trigger sources ending with this text trigger on the signal and need a trigger level."""
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
+
+
+def to_float(value: Any, name: str) -> float:  # noqa: ANN401 - a GUI value of any type
+    """Convert a GUI value to a float, or raise a ValueError naming the parameter."""
+    try:
+        return float(value)
+    except (TypeError, ValueError) as e:
+        msg = f"{name} must be a number, not '{value}'."
+        raise ValueError(msg) from e
 
 
 class Device(EmptyDevice):
-    description = """<p><strong>Keithley 194/194A High Speed Voltmeter</strong></p>
-                     <p>4.5/3.5 digit voltmeter with up to 1MS/s sampling rate.</p>
-                     <p>This Scope module only offers the waveform capture mode for a single channel.</p>
-                     <p>Use the corresponding Logger module for single value results.</p>
-                    """
+    """SweepMe! Scope driver for the waveform mode of the Keithley 194/194A high speed voltmeter."""
 
-
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
+        super().__init__()
 
         self.shortname = "Keithley194Waveform"
 
         self.variables = ["Time"]
         self.units = ["s"]
-        self.plottype = [True] # True to plot data
-        self.savetype = [True]  # True to save data
+        self.plottype = [True]
+        self.savetype = [True]
 
         self.port_manager = True
         self.port_types = ["GPIB"]
 
         self.port_properties = {
             "timeout": 10,
-            "delay": 0.05
+            "delay": 0.05,
         }
 
-        # measuring range
-        self.ranges = {
-            # Auto ranging not available in Waveform Mode
-            #"Auto": "R0",
-            "320 mV": "R1",
-            "3.2 V": "R2",
-            "32 V": "R3",
-            "200 V": "R4",
-        }
+        # GUI parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.port_string: str = ""
+        self.channels: list[int] = []
 
-        # range scales used for calculating measurement result
-        self.rangescales = {
-            "320 mV": 1E-05,
-            "3.2 V": 1E-04,
-            "32 V": 1E-03,
-            "200 V": 1E-02,
-        }
+        # values converted and checked by configure
+        self.trigger_source: str = "Single (int)"
+        self.trigger_level: float = 0.0
+        self.sampling_rate: float = 1e4
+        self.acquisition_time: float = 1e-4
+        self.input_filter: str = "Off"
+        self.coupling: str = "DC"
+        self.trigger_delay: float = 0.0
 
-        # choice of trigger; T26&T27 are executed on X command immediately, T6&T7 on external trigger signal, T20-23 on slope of signal
-        self.triggers = {
-            "Continuous (int)": "T26",
-            "Single (int)": "T27",
-            "Continuous (ext)": "T6",
-            "Single (ext)": "T7",
-            "Continuous (pos. slope)": "T20",
-            "Single (pos. slope)": "T21",
-            "Continuous (neg. slope)": "T22",
-            "Single (neg. slope)": "T23",
-        }
+        # range set by set_range, used to scale the samples
+        self.voltage_range: str = ""
 
-        # filter settings
-        self.filters = {
-            "Off": "P0",
-            "500kHz": "P1",
-            "50kHz": "P2",
-        }
+        # results
+        self.timecode: np.ndarray = np.array([])
+        self.voltages: np.ndarray = np.array([])
 
-        # coupling
-        self.couplings = {
-            "DC": "I0",
-            "AC": "I1",
-            "Ground": "I2",
-        }
-
-    def update_gui_parameters(self, parameters):
-        # retrieve currently set "Trigger" setting, default to "Single (int)" if unset
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
+        """Return the GUI fields with their defaults; the trigger level is offered only for slope triggers."""
         trigger = parameters.get("TriggerSource", "Single (int)")
 
-        new_parameters = {
+        new_parameters: dict[str, Any] = {
             "SamplingRate": "1E+04",
             "SamplingRateType": ["Samples per s"],
             "TimeRange": ["Time range in s"],
             "TimeRangeValue": "1E-04",
-            "TriggerSource": list(self.triggers.keys()),
-            "Filter": list(self.filters.keys()),
+            "TriggerSource": list(TRIGGERS),
+            "Filter": list(FILTERS),
             "TriggerDelay": 0.000,
         }
 
-        # if the source signal should be used for triggering, setting the trigger level is offered additionally
-        if trigger.endswith("slope)"):
+        if str(trigger).endswith(SLOPE_TRIGGER_SUFFIX):
             new_parameters["TriggerLevel"] = 0.000
 
-        # apply channel settings for CH1 and CH2:
         for i in range(1, 3):
-            new_parameters["Channel%i" % i] = i == 1  # default to channel 1 being selected
-            new_parameters["Channel%i_Name" % i] = "CH%i" % i
-            new_parameters["Channel%i_Range" % i] = list(self.ranges.keys())
-            new_parameters["Channel%i_Coupling" % i] = list(self.couplings.keys())
+            new_parameters[f"Channel{i}"] = i == 1  # channel 1 is selected by default
+            new_parameters[f"Channel{i}_Name"] = f"CH{i}"
+            new_parameters[f"Channel{i}_Range"] = list(RANGES)
+            new_parameters[f"Channel{i}_Coupling"] = list(COUPLINGS)
 
         return new_parameters
 
-    def apply_gui_parameters(self, parameters):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set the returned variables; configure() converts and checks the values."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", "")
 
-        self.trigger = parameters.get("TriggerSource", "Single (int)")
-        self.srate = parameters.get("SamplingRate")
-        self.acqtime = parameters.get("TimeRangeValue")
-        self.trigger = parameters.get("TriggerSource")
-        if self.trigger.endswith("slope)"):
-            self.triggerlevel = parameters.get("TriggerLevel")
-        self.filter = parameters.get("Filter")
-        self.delay = parameters.get("TriggerDelay")
-        self.port_string = parameters.get("Port")
-
-        # reset measurement parameters
         self.variables = ["Time"]
         self.units = ["s"]
-        self.plottype = [True]  # True to plot data
-        self.savetype = [True]  # True to save data
+        self.plottype = [True]
+        self.savetype = [True]
 
         self.channels = []
-        self.channel_names = {}
-        self.channel_ranges = {}
-        self.channel_couplings = {}
-
         for i in range(1, 3):
-            if parameters["Channel%i" % i]:
+            if parameters.get(f"Channel{i}", False):
                 self.channels.append(i)
-                self.variables.append(parameters["Channel%i_Name" % i])
+                self.variables.append(parameters.get(f"Channel{i}_Name", f"CH{i}"))
                 self.units.append("V")
                 self.plottype.append(True)
                 self.savetype.append(True)
-                self.channel_names[i] = parameters["Channel%i_Name" % i]
-                self.channel_ranges[i] = parameters["Channel%i_Range" % i]
-                self.channel_couplings[i] = parameters["Channel%i_Coupling" % i]
 
-    def initialize(self):
+    def initialize(self) -> None:
+        """Set up the GPIB communication and the binary data format."""
+        self.enable_eoi_disable_holdoff()
+        self.set_binary_data_format()
+        self.clear_waveform_output()
+
+    def configure(self) -> None:
+        """Convert and check the GUI values, then write the waveform settings of the selected channel."""
+        parameters = self.gui_parameters
 
         if len(self.channels) == 0:
             msg = "Please select one channel for recording."
-            raise Exception(msg)
-        elif len(self.channels) > 1:
-            msg = "Please select only one channel for recording."
-            raise Exception(msg)
+            raise ValueError(msg)
+        if len(self.channels) > 1:
+            msg = "Please select only one channel for recording, the driver records a single channel."
+            raise ValueError(msg)
+        channel = self.channels[0]
 
-        # K0 is used to enable EOI on GPIB communication and disable the holding of the bus
+        self.trigger_source = parameters.get("TriggerSource", "Single (int)")
+        lookup(TRIGGERS, "Trigger source", self.trigger_source)
+        self.trigger_level = 0.0
+        if self.trigger_source.endswith(SLOPE_TRIGGER_SUFFIX):
+            self.trigger_level = to_float(parameters.get("TriggerLevel", 0.0), "Trigger level in V")
+
+        self.sampling_rate = to_float(parameters.get("SamplingRate", "1E+04"), "Sampling rate in samples per s")
+        if not self.sampling_rate > 0:
+            msg = f"Sampling rate must be above 0 samples per s, not {self.sampling_rate}."
+            raise ValueError(msg)
+
+        self.acquisition_time = to_float(parameters.get("TimeRangeValue", "1E-04"), "Time range in s")
+        if not self.acquisition_time > 0:
+            msg = f"Time range must be above 0 s, not {self.acquisition_time}."
+            raise ValueError(msg)
+
+        voltage_range = parameters.get(f"Channel{channel}_Range", "320 mV")
+        lookup(RANGES, f"Channel {channel} range", voltage_range)
+        self.input_filter = parameters.get("Filter", "Off")
+        lookup(FILTERS, "Filter", self.input_filter)
+        self.coupling = parameters.get(f"Channel{channel}_Coupling", "DC")
+        lookup(COUPLINGS, f"Channel {channel} coupling", self.coupling)
+        self.trigger_delay = to_float(parameters.get("TriggerDelay", 0.0), "Trigger delay in s")
+
+        # Setting the waveform mode on both channels disarms the A/D converters of both, so that the unused channel
+        # does not feed results into the output buffer, which would be read instead of those of the selected channel.
+        self.select_waveform_mode(1)
+        self.select_waveform_mode(2)
+
+        # a single external trigger disables the other channel
+        self.disable_channel(2 if channel == 1 else 1)
+        self.select_channel(channel)
+
+        # the following commands act on the selected channel
+        self.set_sampling_rate(self.sampling_rate)
+        self.request_sampling_rate_status()
+        self.set_acquisition_time(self.acquisition_time)
+        self.request_number_of_samples_status()
+        self.set_range(voltage_range)
+        self.set_filter(self.input_filter)
+        self.set_coupling(self.coupling)
+        self.set_trigger_delay(self.trigger_delay)
+        self.disable_reading_buffer()
+
+    def unconfigure(self) -> None:
+        """Set the trigger back to continuous."""
+        self.set_continuous_talk_trigger()
+
+    def measure(self) -> None:
+        """Arm the trigger; immediate triggers start the acquisition at once."""
+        self.arm_trigger(self.trigger_source, self.trigger_level)
+
+    def read_result(self) -> None:
+        """Read the waveform and create the time axis."""
+        self.voltages = self.fetch_voltages()
+        self.timecode = np.linspace(0, self.acquisition_time, len(self.voltages))
+
+    def call(self) -> list[np.ndarray]:
+        """Return the time axis and the voltages."""
+        return [self.timecode, self.voltages]
+
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    #
+    # The 194 keeps a selected channel (C1 or C2); the commands without a channel act on the selected one.
+
+    @command
+    def enable_eoi_disable_holdoff(self) -> None:
+        """Enable EOI on the GPIB bus and disable the bus hold-off on X (K2)."""
         self.port.write("K2X")
 
-        # Data output format; sets output to binary
+    @command
+    def set_binary_data_format(self) -> None:
+        """Set the data output format to binary (G7): a 6-byte header followed by the samples."""
         self.port.write("G7X")
 
-        # Clear waveform output, decrement reading buffer pointer
+    @command
+    def clear_waveform_output(self) -> None:
+        """Clear the waveform output and decrement the reading buffer pointer (B0)."""
         self.port.write("B0X")
 
-    def configure(self):
+    @command
+    def select_waveform_mode(self, channel: Channel) -> None:
+        """Select the channel and set it to waveform mode (F0), which also disarms its A/D converter."""
+        self.port.write(f"C{channel}XF0X")
 
-        # Waveform Mode;
-        # IMPORTANT: setting modes on both channels also disarms the ADC on both
-        # This makes sure that the unused channel won't feed results into the output buffer which
-        # accidentally get retrieved instead of the ones from the selected channel
-        self.port.write("C1XF0X")
-        self.port.write("C2XF0X")
+    @command
+    def disable_channel(self, channel: Channel) -> None:
+        """Select the channel and set its trigger to single external (T7), so that it does not acquire."""
+        self.port.write(f"C{channel}T7X")
 
-        # Channel
-        # if channel 1 is selected, transmit selection to instrument
-        if 1 in self.channels:
-            # set channel 2 to external trigger to disable it
-            self.port.write("C2T7X")
-            #switch back to channel 1
-            self.port.write("C1X")
-        # if channel 2 is selected, transmit selection to instrument
-        elif 2 in self.channels:
-            self.port.write("C1T7X")
-            self.port.write("C2X")
+    @command
+    def select_channel(self, channel: Channel) -> None:
+        """Select the channel the following commands act on."""
+        self.port.write(f"C{channel}X")
 
-        # Sampling Rate (Hz)
-        self.port.write("S1,%sX" % "{:.5E}".format(round(float(self.srate))))
+    @command
+    def set_sampling_rate(self, sampling_rate: Hertz) -> None:
+        """Set the sampling rate, rounded to whole Hz (S1)."""
+        self.port.write(f"S1,{round(sampling_rate):.5E}X")
+
+    @command
+    def request_sampling_rate_status(self) -> None:
+        """Request the sampling rate status word (U6), which the instrument sends on the next read."""
         self.port.write("U6X")
 
-        # Acquisition time (s)
-        self.port.write("N1,%sX" % "{:.5E}".format(float(self.acqtime)))
+    @command
+    def set_acquisition_time(self, acquisition_time: Seconds) -> None:
+        """Set the measurement duration (N1); the number of samples follows from it and the sampling rate."""
+        self.port.write(f"N1,{acquisition_time:.5E}X")
+
+    @command
+    def request_number_of_samples_status(self) -> None:
+        """Request the number of samples status word (U5), which the instrument sends on the next read."""
         self.port.write("U5X")
 
-        # Range
-        # the channels list will always contain just one channel number at index position 0 so it is used as a key to select the measuring range
-        self.port.write("%sX" % self.ranges[self.channel_ranges[self.channels[0]]])
+    @command
+    def set_range(self, voltage_range: VoltageRange) -> None:
+        """Set the measuring range; fetch_voltages scales the samples with it."""
+        self.port.write(f"{RANGES[voltage_range]}X")
+        self.voltage_range = voltage_range
 
-        # Filter
-        self.port.write("%sX" % self.filters[self.filter])
+    @command
+    def set_filter(self, input_filter: InputFilter) -> None:
+        """Set the input filter."""
+        self.port.write(f"{FILTERS[input_filter]}X")
 
-        # Coupling
-        # uses same logic as in "Range"
-        self.port.write("%sX" % self.couplings[self.channel_couplings[self.channels[0]]])
+    @command
+    def set_coupling(self, coupling: Coupling) -> None:
+        """Set the input coupling."""
+        self.port.write(f"{COUPLINGS[coupling]}X")
 
-        # Delay
-        self.port.write("W1,%sX" % self.delay)
+    @command
+    def set_trigger_delay(self, trigger_delay: Seconds) -> None:
+        """Set the trigger delay (W1)."""
+        self.port.write(f"W1,{trigger_delay}X")
 
-        # reading buffer disabled
+    @command
+    def disable_reading_buffer(self) -> None:
+        """Disable the reading buffer (Q0)."""
         self.port.write("Q0X")
 
-    def unconfigure(self):
-
-        # sets the trigger back to continuous trigger
+    @command
+    def set_continuous_talk_trigger(self) -> None:
+        """Set the trigger to continuous on talk (T0)."""
         self.port.write("T0X")
 
-    def measure(self):
-
-        # Trigger arming and releasing for different sources
-        if self.trigger.endswith("(int)"):
-            self.port.write("%sX" % self.triggers[self.trigger])
-        elif self.trigger.endswith("(ext)"):
-            self.port.write("%sX" % self.triggers[self.trigger])
-        elif self.trigger.endswith("slope)"):
-            self.port.write("%s,%sX" % (self.triggers[self.trigger], self.triggerlevel))
-
-    def read_result(self):
-        # retrieving the raw data over the GPIB bus
-        rawdata = self.port.port.read_raw()
-        # get only the first byte from the buffer to analyse header information; header is always unsigned integer 'u1'
-        bitmodecheck = np.frombuffer(rawdata,dtype='u1',offset=0, count=1)
-        # unpack bit number 6 which indicates 8-bit (=0) or 16-bit (=1) values
-        bitmodecheckflag = np.unpackbits(bitmodecheck)[6]
-
-        # the choice between 8-bit (= 1 Byte) and 16-bit (= 2 Byte) sampling values is made by the instrument depending on
-        # a) sampling rate being above 100kHz (forces 8-bit instead of 16-bit)
-        # b) total amount of samples above 32.768 (forces 8-bit instead of 16-bit)
-        # due to rounding errors when entering sampling rate and sampling time instead of the precise amount of sampling points, we determine the used bitdepth by the headerinformation received earlier
-        if bitmodecheckflag == 0:
-            self.bytecount = 1
-            self.bitweight = 256
+    @command(kind="run")
+    def arm_trigger(
+        self,
+        trigger_source: TriggerSource,
+        trigger_level: Annotated[Volts, Range(-200.0, 200.0)] = 0.0,
+    ) -> None:
+        """Arm the trigger; immediate triggers start at once. The trigger level is sent for slope triggers only."""
+        if trigger_source.endswith(SLOPE_TRIGGER_SUFFIX):
+            self.port.write(f"{TRIGGERS[trigger_source]},{trigger_level}X")
         else:
-            self.bytecount = 2
-            self.bitweight = 1
+            self.port.write(f"{TRIGGERS[trigger_source]}X")
 
-        # processing binary buffer into array;
-        if self.bytecount == 1:
-            # convert 8-bit raw byte stream behind header bytes (6) into array using 8-bit signed integer
-            voltages_received=np.frombuffer(rawdata,dtype='i1',offset=6)
+    @command(returns=("voltage",), reads="last")
+    def fetch_voltages(self) -> Voltages:
+        """Read the binary waveform of the last acquisition and scale it with the range set by set_range."""
+        if self.voltage_range not in RANGE_SCALES:
+            msg = "No range is known to scale the waveform, call set_range first."
+            raise RuntimeError(msg)
+
+        rawdata = self.port.read_raw()
+
+        # The header has 6 bytes. Bit 6 of the unpacked first byte (big-endian bit order) is 0 for 8-bit and 1 for
+        # 16-bit samples. The instrument uses 8-bit samples above 100 kHz or above 32768 samples; as the number of
+        # samples follows from sampling rate and duration with rounding, the bit depth is taken from the header.
+        bit_mode_flag = np.unpackbits(np.frombuffer(rawdata, dtype="u1", offset=0, count=1))[6]
+        if bit_mode_flag == 0:
+            bit_weight = 256
+            samples = np.frombuffer(rawdata, dtype="i1", offset=6)
         else:
-            # for 16-bit values, we need to inform "frombuffer" that the data is in big endian format by setting dtype ">" integer 16-bit (2-bytes)
-            voltages_received=np.frombuffer(rawdata,dtype='>i2',offset=6)
+            bit_weight = 1
+            samples = np.frombuffer(rawdata, dtype=">i2", offset=6)  # 16-bit big endian
 
-        # create emtpy array to process data in, identical in size to the array that contains the received data
-        # warning: the array created by np.frombuffer is writeprotected; even if made writeable via certain means, it does not suit to float modifications
-        self.voltages = np.zeros(len(voltages_received))
-
-        for i in range(len(voltages_received)):
-            # taking the bitweight of the ADC reading into account and calculate value according to programming manual
-            if voltages_received[i] > 0:
-                self.voltages[i] = (voltages_received[i]*self.bitweight)-32768
-            if voltages_received[i] < 0:
-                self.voltages[i] = (voltages_received[i]*self.bitweight)+32768
-            # the range to be used for scaling depends on the selected channel
-            if 1 in self.channels:
-                self.voltages[i]=float(self.voltages[i])*self.rangescales[self.channel_ranges[1]]
-            else:
-                self.voltages[i]=float(self.voltages[i])*self.rangescales[self.channel_ranges[2]]
-        # generate linear time array FROM, TO, STEPSAMOUNT
-        self.timecode = np.linspace(0, float(self.acqtime), len(self.voltages))
-
-    def call(self):
-        return [self.timecode] + [self.voltages]
+        # Weight the samples by their bit depth and shift them by half the 16-bit span, as in the programming manual.
+        # A sample of 0 stays 0 as before. Computed in floats: the shifted values do not fit the sample's integer type.
+        counts = samples.astype(np.float64) * bit_weight
+        counts = np.where(counts > 0, counts - 32768, np.where(counts < 0, counts + 32768, counts))
+        return counts * RANGE_SCALES[self.voltage_range]

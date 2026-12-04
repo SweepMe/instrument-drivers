@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2022 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,219 +25,221 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Keithley 6514
 
-# SweepMe! device class
-# Type: Logger
-# Device: Keithley 6514
+"""SweepMe! Logger driver for the Keithley 6514 electrometer, reading currents."""
 
-from ErrorMessage import error, debug
+from __future__ import annotations
 
-from EmptyDeviceClass import EmptyDevice  # Class comes with SweepMe!
+from typing import Annotated, Any, Literal
+
+from pysweepme.commands import Range, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+Amperes = Annotated[float, Unit("A")]
+Nplc = Annotated[float, Range(0.01, 10.0)]
+AverageCount = Annotated[int, Range(1, 100)]
+AverageFilterType = Literal["REP", "MOV"]
+LineFrequency = Annotated[Literal[50, 60], Unit("Hz")]
+
+MEASUREMENT_FUNCTION = "CURR"
+"""The SCPI function the driver measures; only currents are supported so far."""
+
+# Current ranges; only autorange is offered so far
+CURRENT_RANGES: dict[str, str] = {"Auto": "AUTO"}
+
+# Rate -> integration time in number of power line cycles (NPLC)
+RATES: dict[str, float] = {"Fast": 0.1, "Medium": 1.0, "Slow": 10.0}
+
+# Power line frequency in Hz
+LINE_FREQUENCIES: dict[str, int] = {"50": 50, "60": 60}
+
+MAX_AVERAGE_COUNT = 100
+"""Largest filter count of the averaging filter."""
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
 
 
 class Device(EmptyDevice):
+    """Driver for the Keithley 6514 electrometer, using the SCPI command set to read currents."""
 
-    """
-    The driver supports the SCPI command set. It is simplistic driver to call currents.
-    """
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
+        super().__init__()
 
-    description = """
-                    <p>This is a simplistic driver to read currents.&nbsp;Reading of voltage, resistance, or charge can be added on request.&nbsp;</p>
-                    <p>&nbsp;</p>
-                    <p><strong>Communication:</strong></p>
-                    <ul>
-                    <li>In order to use GPIB or RS-232, you need to enable the protocol using the instruments menu.</li>
-                    <li>GPIB factory default address: 14</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Usage:</strong></p>
-                    <ul>
-                    <li>The option 'Rate' can be used to change the NPLC being 0.1 (Fast), 1.0 (Medium), and 10.0 (Slow)</li>
-                    <li>'Average' can be used to set the number of values the instrument takes before returning the averaged value.</li>
-                    <li>Adjust the option 'Line frequency in Hz' to the frequency of your countries power line frequency.</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Manual:</strong></p>
-                    <p><a href="https://download.tek.com/manual/6514-901-01(D-May2003)(Instruction).pdf">https://download.tek.com/manual/6514-901-01(D-May2003)(Instruction).pdf</a></p>
-                  """
-
-    def __init__(self):
-        EmptyDevice.__init__(self)
-        
         self.shortname = "Keithley 6514"
+
         self.variables = ["Current"]
         self.units = ["A"]
-        
-        self.port_manager = True 
-           
+        self.plottype = [True]
+        self.savetype = [True]
+
+        self.port_manager = True
         self.port_types = ["GPIB", "COM"]
+        self.port_properties = {
+            "timeout": 10.0,
+            "baudrate": 9600,
+            "EOL": "\r",
+        }
 
-        self.port_properties = {'timeout': 10.0,
-                                'baudrate': 9600,
-                                'EOL': '\r',
-                                }
+        # Measurement parameters set via the GUI, converted in configure()
+        self.gui_parameters: dict[str, Any] = {}
+        self.current_range: str = "AUTO"
+        self.nplc: float = 1.0
+        self.average_count: int = 1
+        self.line_frequency: int = 50
 
-    def set_GUIparameter(self):
-                
-        gui_parameter = {
-                        "Range": ["Auto"],
-                        "Rate": ['Fast', 'Medium', 'Slow'],
-                        "Average": 1,
-                        "Line frequency in Hz": ["50", "60"],
-                        # "Autozero": True,
-                        # "Perform zero check": True,
-                        # "Use zero correction": True,
-                        }
-        return gui_parameter
+        self.measured_value: float = float("nan")
 
-    def get_GUIparameter(self, parameter={}):
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
+        return {
+            "Range": list(CURRENT_RANGES),
+            "Rate": list(RATES),
+            "Average": 1,
+            "Line frequency in Hz": list(LINE_FREQUENCIES),
+        }
 
-        self.range = parameter['Range']
-        self.rate = parameter['Rate']
-        self.line_frequency = parameter['Line frequency in Hz']
-        self.average_count = int(parameter['Average'])
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts and checks the values."""
+        self.gui_parameters = parameters
 
-        self.mode = "CURR"
-
-    def initialize(self):
-
+    def initialize(self) -> None:
+        """Read the identification and reset the instrument."""
         identification = self.get_identification()
-        print("Identification:", identification)
-
+        debug(f"Identification: {identification}")
         self.reset()
 
+    def configure(self) -> None:
+        """Convert and check the GUI values, then write them to the instrument."""
+        parameters = self.gui_parameters
+        self.line_frequency = lookup(
+            LINE_FREQUENCIES,
+            "Line frequency in Hz",
+            str(parameters.get("Line frequency in Hz", "50")),
+        )
+        self.nplc = lookup(RATES, "Rate", parameters.get("Rate", "Fast"))
+        self.current_range = lookup(CURRENT_RANGES, "Range", parameters.get("Range", "Auto"))
+
+        average = parameters.get("Average", 1)
+        try:
+            self.average_count = int(average)
+        except (ValueError, TypeError) as e:
+            msg = f"Average must be a whole number from 1 to {MAX_AVERAGE_COUNT}, not '{average}'."
+            raise ValueError(msg) from e
+        if not 1 <= self.average_count <= MAX_AVERAGE_COUNT:
+            msg = f"Average must be a whole number from 1 to {MAX_AVERAGE_COUNT}, not {self.average_count}."
+            raise ValueError(msg)
+
+        # sent first, right after the reset of initialize(), as the line frequency affects the integration time
         self.set_line_frequency(self.line_frequency)
+        self.configure_current_measurement()
 
-    def configure(self):
-
-        # Measurement mode
-        self.port.write(":CONF:%s" % self.mode)
-        # self.port.write(":SENS:FUNC:%s" % self.mode)
-
-        # Filters
-        self.port.write(':SENS:MED:STAT OFF')  # Median filter off
-
+        self.set_median_filter(median_filter=False)
         if self.average_count == 1:
-            self.port.write(':SENS:AVER:STAT OFF')
+            self.set_average_filter(average_filter=False)
         else:
-            self.port.write(':SENS:AVER:STAT ON')
-            self.port.write(':SENS:AVER:TCON REP')
-            self.port.write(':SENS:AVER:COUN %i' % self.average_count)
+            self.set_average_filter(average_filter=True)
+            self.set_average_filter_type("REP")
+            self.set_average_count(self.average_count)
 
-        # Rate
-        if self.rate == 'Fast':
-            self.port.write(':SENS:%s:NPLC 0.1' % self.mode)
-        elif self.rate == 'Medium':
-            self.port.write(':SENS:%s:NPLC 1' % self.mode)
-        elif self.rate == 'Slow':
-            self.port.write(':SENS:%s:NPLC 10' % self.mode)
+        self.set_nplc(self.nplc)
 
-        """
-        # Zero check
-        if self.perform_zero_check:
-            self.port.write(":SENS:%s:RANG:AUTO OFF" % self.mode)
+        if self.current_range == "AUTO":
+            self.set_current_autorange(current_autorange=True)
 
-            # step: change to 2nA range
-            self.port.write(":SENS:%s:RANG 2e-9" % self.mode)
+    # check_driver: ignore DC014 - the READ? query is split over measure and read_result, so that other instruments
+    # measure while the 6514 integrates; get_current sends it in one call
+    def measure(self) -> None:
+        """Trigger a new reading."""
+        self.port.write("READ?")
 
-            self.port.write(':SYST:ZCH:STAT ON')
-            self.port.write('INIT')
-            self.port.write(':SYST:ZCOR:ACQ')  # Acquire zero correct value.
-
-        self.port.write(':SYST:ZCH:STAT OFF')
-
-        # Zero correction
-        # If user needs zero correction on we have to switch it on
-        if self.use_zero_correction:
-            self.port.write(':SYST:ZCOR ON')
-        else:
-            self.port.write(':SYST:ZCOR OFF')
-
-        # Autozero
-        if self.use_autozero:
-            self.port.write("SYST:AZER ON")
-        else:
-            self.port.write("SYST:AZER OFF")
-        """
-
-        # Range
-        if self.range == 'Auto':
-            self.port.write(":SENS:%s:RANG:AUTO ON" % self.mode)
-        # elif self.Range.replace(" ", "") == '20mA':
-        #     self.port.write(":SENS:CURR:RANG 2e-2")
-        # elif self.Range.replace(" ", "") == '2mA':
-        #     self.port.write(":SENS:CURR:RANG 2e-3")
-        # elif self.Range.replace(" ", "") == '200µA':
-        #     self.port.write(":SENS:CURR:RANG 2e-4")
-        # elif self.Range.replace(" ", "") == '20µA':
-        #     self.port.write(":SENS:CURR:RANG 2e-5")
-        # elif self.Range.replace(" ", "") == '2µA':
-        #     self.port.write(":SENS:CURR:RANG 2e-6")
-        # elif self.Range.replace(" ", "") == '200nA':
-        #     self.port.write(":SENS:CURR:RANG 2e-7")
-        # elif self.Range.replace(" ", "") == '20nA':
-        #     self.port.write(":SENS:CURR:RANG 2e-8")
-        # elif self.Range.replace(" ", "") == '2nA':
-        #     self.port.write(":SENS:CURR:RANG 2e-9")
-
-        # if self.read_error_count() > 0:
-            # print("Errors after configure:", self.read_all_errors())
-
-    def measure(self):
-        # self.port.write('INITiate')
-        # self.port.write('ABORt')
-        
-        # self.port.write(':ARM:COUNt?')
-
-        # self.port.write(':CONFigure:CURRent:DC')
-        # self.port.write(':SENSe:DATA:LATest')
-        
-        self.port.write('READ?')
-        
-    def read_result(self):
-        
+    def read_result(self) -> None:
+        """Read the answer of the READ? query: reading, timestamp, status."""
         result = self.port.read()
-        # print("Result:", result)
-        # Reading, Timestamp, Status
-        self.measured_value = float(result.split(',')[0])
+        self.measured_value = float(result.split(",")[0])
 
-    def call(self):
+    def call(self) -> list[float]:
+        """Return the measured current."""
         return [self.measured_value]
 
-    """ Here, python functions start that wrap the communication commands """
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
 
-    def get_identification(self):
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
 
-        self.port.write("*IDN?")
-        return self.port.read()
-
-    def reset(self):
-
+    @command
+    def reset(self) -> None:
+        """Reset the instrument to its default settings (*RST)."""
         self.port.write("*RST")
 
-    def set_line_frequency(self, frequency):
+    @command
+    def set_line_frequency(self, line_frequency: LineFrequency) -> None:
+        """Set the power line frequency."""
+        self.port.write(f":SYST:LFR {int(line_frequency)}")
 
-        self.port.write(":SYST:LFR %i" % int(frequency))
+    @command
+    def configure_current_measurement(self) -> None:
+        """Configure the instrument for current measurements (:CONF:CURR)."""
+        self.port.write(f":CONF:{MEASUREMENT_FUNCTION}")
 
-    def set_nplc(self, nplc):
+    @command
+    def set_median_filter(self, median_filter: bool) -> None:
+        """Switch the median filter on or off."""
+        self.port.write(f":SENS:MED:STAT {'ON' if median_filter else 'OFF'}")
 
-        nplc = float(nplc)
-        nplc = max(nplc, 0.01)
-        nplc = min(nplc, 10.0)
+    @command
+    def set_average_filter(self, average_filter: bool) -> None:
+        """Switch the averaging filter on or off."""
+        self.port.write(f":SENS:AVER:STAT {'ON' if average_filter else 'OFF'}")
 
-        self.port.write(":SENS:%s:NPLC %1.2f" % (self.mode, nplc))
+    @command
+    def set_average_filter_type(self, average_filter_type: AverageFilterType) -> None:
+        """Set the type of the averaging filter: repeating (REP) or moving (MOV)."""
+        self.port.write(f":SENS:AVER:TCON {average_filter_type}")
 
-    def read_error(self):
+    @command
+    def set_average_count(self, average_count: AverageCount) -> None:
+        """Set the number of readings the averaging filter averages."""
+        self.port.write(f":SENS:AVER:COUN {average_count}")
 
-        self.write("SYST:ERR?")
-        return self.port.read()
+    @command
+    def set_nplc(self, nplc: Nplc) -> None:
+        """Set the integration time of current measurements in number of power line cycles."""
+        self.port.write(f":SENS:{MEASUREMENT_FUNCTION}:NPLC {nplc:g}")
 
-    def read_error_count(self):
+    @command
+    def set_current_autorange(self, current_autorange: bool) -> None:
+        """Switch the autorange of current measurements on or off."""
+        self.port.write(f":SENS:{MEASUREMENT_FUNCTION}:RANG:AUTO {'ON' if current_autorange else 'OFF'}")
 
-        self.write("SYST:ERR:COUN?")
-        return int(self.port.read())
+    @command(returns=("current",))
+    def get_current(self) -> Amperes:
+        """Trigger and return a current reading (READ?)."""
+        return float(self.port.query("READ?").split(",")[0])
 
-    def read_all_errors(self):
+    @command(returns=("error",), reads="state")
+    def read_error(self) -> str:
+        """Return the oldest entry of the error queue."""
+        return self.port.query("SYST:ERR?")
 
-        self.write("SYST:ERR:ALL?")
-        return self.port.read()
+    @command(returns=("error_count",), reads="state")
+    def read_error_count(self) -> int:
+        """Return the number of entries in the error queue."""
+        return int(self.port.query("SYST:ERR:COUN?"))
+
+    @command(returns=("errors",), reads="state")
+    def read_all_errors(self) -> str:
+        """Return and clear all entries of the error queue."""
+        return self.port.query("SYST:ERR:ALL?")
