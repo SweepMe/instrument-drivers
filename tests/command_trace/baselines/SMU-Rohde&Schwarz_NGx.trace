@@ -1,0 +1,74 @@
+# driver: SMU-Rohde&Schwarz_NGx
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = 1
+# parameter: RouteOut = 'Front'
+# parameter: Compliance = 5.0
+# parameter: Range = 'Auto'
+# parameter: RangeVoltage = 'Auto'
+# parameter: Speed = 'Very fast'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'TCPIP0::192.168.0.10::5025::SOCKET'
+# parameter: Device = 'SMU-Rohde&Schwarz_NGx'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	timeout=1
+connect	P	port.write_termination='\\n'
+connect	P	port.read_termination='\\n'
+connect	W	*IDN?
+connect	R	Rohde&Schwarz,NGM202,3638.4472k03/101234,02.034
+initialize	W	*RST
+configure	W	INST:OUT1
+configure	W	SENS:VOLT:RANG:AUTO 1
+configure	W	SENS:CURR:RANG:AUTO 1
+configure	W	ALIM 1
+configure	W	CURR:ALIM 5.0000
+configure	W	VOLT 0.000
+configure	W	CURR 5.0000
+poweron	W	OUTP:SEL 1
+poweron	W	OUTP:GEN 1
+p1.apply	W	VOLT 1.000
+p1.measure	W	READ?
+p1.measure	R	1.000,0.0010
+p1.call	V	[1, 0.001]
+p2.apply	W	VOLT 2.000
+p2.measure	W	READ?
+p2.measure	R	1.000,0.0010
+p2.call	V	[1, 0.001]
+poweroff	W	OUTP:GEN 0
+poweroff	W	OUTP:SEL 0
+unconfigure	W	VOLT 0.000
+unconfigure	W	SYST:LOCal

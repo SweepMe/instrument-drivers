@@ -1,0 +1,214 @@
+# driver: NetworkAnalyzer-Keysight_PNA
+# parameter: Terminals = '1,2'
+# parameter: Sparameters = ''
+# parameter: SourcePower = 'Min'
+# parameter: SourceAttenuation = 'Auto'
+# parameter: IFBandwidth = '1'
+# parameter: Correction = 'On'
+# parameter: Trigger = 'Internal'
+# parameter: TriggerDelay = 0.0
+# parameter: FrequencyStart = 10000000.0
+# parameter: FrequencyEnd = 50000000.0
+# parameter: FrequencyStepPointsType = 'Linear (points)'
+# parameter: FrequencyStepPoints = 3
+# parameter: Display = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Calibration = ''
+# parameter: Average = 1
+# parameter: ConversionTouchstone = False
+# parameter: Port = 'GPIB0::5::INSTR'
+# parameter: Device = 'NetworkAnalyzer-Keysight_PNA'
+parameters	O	variables=['Frequency', 'S11', 'S21', 'S12', 'S22']
+parameters	O	units=['Hz', '', '', '', '']
+port	P	timeout=20.0
+initialize	W	*CLS
+initialize	W	:FORM:DATA REAL,64
+initialize	W	:FORM:BORD SWAP
+configure	W	SYST:FPR
+configure	W	CALC:PAR:DEL:ALL
+configure	W	CALC1:PAR:DEF:EXT 'MeasS11','S11'
+configure	W	:CALC1:PAR:SEL 'MeasS11', FAST
+configure	W	CALC1:PAR:DEF:EXT 'MeasS21','S21'
+configure	W	:CALC1:PAR:SEL 'MeasS21', FAST
+configure	W	CALC1:PAR:DEF:EXT 'MeasS12','S12'
+configure	W	:CALC1:PAR:SEL 'MeasS12', FAST
+configure	W	CALC1:PAR:DEF:EXT 'MeasS22','S22'
+configure	W	:CALC1:PAR:SEL 'MeasS22', FAST
+configure	W	:SOUR1:POW1:COUPLE OFF
+configure	W	:SOUR1:POW1 MIN
+configure	W	:SOUR1:POW1:SLOPE:STATE ON
+configure	W	:SOUR1:POW1:SLOPE 0.1
+configure	W	:SOUR1:POW1:ATT:AUTO ON
+configure	W	:SOUR1:POW2:COUPLE OFF
+configure	W	:SOUR1:POW2 MIN
+configure	W	:SOUR1:POW1:SLOPE:STATE ON
+configure	W	:SOUR1:POW1:SLOPE 0.1
+configure	W	:SOUR1:POW2:ATT:AUTO ON
+configure	W	:SENS1:BAND 1.0
+configure	W	:SENS1:BAND:TRAC OFF
+configure	W	:SENS1:SWE:TYPE LIN
+configure	W	:SENS1:FREQ:START 10000000.0
+configure	W	:SENS1:FREQ:STOP 50000000.0
+configure	W	:SENS1:SWE:POIN 3
+configure	W	:SENS1:SWE:DWELL 0.0
+configure	W	SENS1:SWE:TIME:AUTO ON
+configure	W	:SENS1:SWE:TRIG:POIN OFF
+configure	W	:DISP:VIS ON
+configure	W	:DISP:ENAB ON
+configure	W	:DISP:ANN ON
+configure	W	:DISP:WIND1:STAT ON
+configure	W	DISP:WIND1:TRAC1:FEED 'MeasS11'
+configure	W	DISP:WIND1:TRAC1:SEL
+configure	W	DISP:WIND1:TRAC1:STAT ON
+configure	W	DISP:WIND1:TRAC2:FEED 'MeasS21'
+configure	W	DISP:WIND1:TRAC2:SEL
+configure	W	DISP:WIND1:TRAC2:STAT ON
+configure	W	DISP:WIND1:TRAC3:FEED 'MeasS12'
+configure	W	DISP:WIND1:TRAC3:SEL
+configure	W	DISP:WIND1:TRAC3:STAT ON
+configure	W	DISP:WIND1:TRAC4:FEED 'MeasS22'
+configure	W	DISP:WIND1:TRAC4:SEL
+configure	W	DISP:WIND1:TRAC4:STAT ON
+configure	W	DISP:WIND1:TRAC:Y:COUP:METH WIND
+configure	W	:SENS1:AVER:COUN 1;*WAI
+configure	W	:SENS1:AVER:STAT OFF;*WAI
+configure	W	:TRIG:SOUR MAN
+configure	W	:INIT:CONT OFF
+configure	W	:TRIG:SCOP ALL
+configure	W	CALC:CORR:IND?
+configure	R	1
+configure	W	:SENS1:CORR:CSET:DEAC
+configure	W	:CALC1:CORR ON
+configure	W	:SENS1:CORR ON
+p1.measure	W	:INIT1:IMM;*OPC?
+p1.measure	R	1;1
+p1.request_result	W	*OPC?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER1:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER2:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER3:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER4:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER5:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER6:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER7:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER8:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER9:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER10:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER11:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER12:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER13:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER14:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER15:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER16:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER17:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER18:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER19:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER20:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER21:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER22:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER23:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER24:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER25:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER26:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER27:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER28:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER29:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER30:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER31:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER32:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER33:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER34:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER35:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER36:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER37:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER38:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER39:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER40:COND?
+p1.request_result	R	1
+p1.request_result	W	STAT:OPER:AVER41:COND?
+p1.request_result	R	1
+p1.read_result	W	CALC:X?
+p1.read_result	RB	b'#2'
+p1.read_result	RB	b'24'
+p1.read_result	RB	b'\\x00\\x00\\x00\\x00\\x80\\x84.A\\x00\\x00\\x00\\x00\\x80\\x84>A\\x00\\x00\\x00\\x00`\\xe3FA'
+p1.read_result	RB	b'\\n'
+p1.read_result	W	*WAI
+p1.read_result	W	:CALC1:PAR:SEL 'MeasS11', FAST
+p1.read_result	W	CALC1:DATA? SDATA;*WAI
+p1.read_result	RB	b'#2'
+p1.read_result	RB	b'48'
+p1.read_result	RB	b'\\x9a\\x99\\x99\\x99\\x99\\x99\\xb9?\\x9a\\x99\\x99\\x99\\x99\\x99\\xc9?333333\\xd3?\\x9a\\x99\\x99\\x99\\x99\\x99\\xd9?\\x00\\x00\\x00\\x00\\x00\\x00\\xe0?333333\\xe3?'
+p1.read_result	RB	b'\\n'
+p1.read_result	W	:CALC1:PAR:SEL 'MeasS21', FAST
+p1.read_result	W	CALC1:DATA? SDATA;*WAI
+p1.read_result	RB	b'#2'
+p1.read_result	RB	b'48'
+p1.read_result	RB	b'\\x9a\\x99\\x99\\x99\\x99\\x99\\xb9?\\x9a\\x99\\x99\\x99\\x99\\x99\\xc9?333333\\xd3?\\x9a\\x99\\x99\\x99\\x99\\x99\\xd9?\\x00\\x00\\x00\\x00\\x00\\x00\\xe0?333333\\xe3?'
+p1.read_result	RB	b'\\n'
+p1.read_result	W	:CALC1:PAR:SEL 'MeasS12', FAST
+p1.read_result	W	CALC1:DATA? SDATA;*WAI
+p1.read_result	RB	b'#2'
+p1.read_result	RB	b'48'
+p1.read_result	RB	b'\\x9a\\x99\\x99\\x99\\x99\\x99\\xb9?\\x9a\\x99\\x99\\x99\\x99\\x99\\xc9?333333\\xd3?\\x9a\\x99\\x99\\x99\\x99\\x99\\xd9?\\x00\\x00\\x00\\x00\\x00\\x00\\xe0?333333\\xe3?'
+p1.read_result	RB	b'\\n'
+p1.read_result	W	:CALC1:PAR:SEL 'MeasS22', FAST
+p1.read_result	W	CALC1:DATA? SDATA;*WAI
+p1.read_result	RB	b'#2'
+p1.read_result	RB	b'48'
+p1.read_result	RB	b'\\x9a\\x99\\x99\\x99\\x99\\x99\\xb9?\\x9a\\x99\\x99\\x99\\x99\\x99\\xc9?333333\\xd3?\\x9a\\x99\\x99\\x99\\x99\\x99\\xd9?\\x00\\x00\\x00\\x00\\x00\\x00\\xe0?333333\\xe3?'
+p1.read_result	RB	b'\\n'
+p1.call	V	[array(shape=(3,), [1000000, 2000000, 3000000]), array(shape=(3,), [(0.1+0.2j), (0.3+0.4j), (0.5+0.6j)]), array(shape=(3,), [(0.1+0.2j), (0.3+0.4j), (0.5+0.6j)]), array(shape=(3,), [(0.1+0.2j), (0.3+0.4j), (0.5+0.6j)]), array(shape=(3,), [(0.1+0.2j), (0.3+0.4j), (0.5+0.6j)])]
+p1.finish	W	DISP:WIND1:TRAC1:SEL
+p1.finish	W	DISP:WIND1:TRAC2:SEL
+p1.finish	W	DISP:WIND1:TRAC3:SEL
+p1.finish	W	DISP:WIND1:TRAC4:SEL
+p1.finish	W	DISP:WIND1:Y:AUTO
+unconfigure	W	SYST:ERR:COUN?
+unconfigure	R	1
+unconfigure	W	SYST:ERR?
+unconfigure	R	0,"No error"
+unconfigure	W	:TRIG:SOUR IMM
+unconfigure	W	:INIT:CONT ON
+unconfigure	W	:DISP:ENAB ON

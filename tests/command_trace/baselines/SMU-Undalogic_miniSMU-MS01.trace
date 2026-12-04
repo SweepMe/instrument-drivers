@@ -1,0 +1,100 @@
+# driver: SMU-Undalogic_miniSMU-MS01
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = '1'
+# parameter: Compliance = 0.01
+# parameter: RangeVoltage = 'Auto'
+# parameter: Range = 'Auto'
+# parameter: 4wire = False
+# parameter: Oversampling = '0'
+# parameter: ListSweepCheck = True
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = 0.0
+# parameter: ListSweepEnd = 1.0
+# parameter: ListSweepStepPointsType = 'Points (lin.):'
+# parameter: ListSweepStepPointsValue = 100
+# parameter: ListSweepDual = False
+# parameter: ListSweepHoldtime = 0.05
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RouteOut = ''
+# parameter: Speed = ''
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'SMU-Undalogic_miniSMU-MS01'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite=''
+port	P	baudrate=115200
+port	P	timeout=1
+connect	W	*IDN?
+connect	R	Undalogic,miniSMU MS01,123456,1.0
+initialize	W	SOUR1:FVMI ENA
+initialize	R	OK
+configure	W	SOUR1:VOLT:RANGE AUTO
+configure	R	OK
+configure	W	CH1:AUTORANGE:ENA
+configure	R	OK
+configure	W	MEAS1:OSR 0
+configure	R	OK
+configure	W	SOUR1:CURR:PROT 0.01
+configure	R	OK
+poweron	W	OUTP1 ON
+poweron	R	OK
+p1.apply	W	SOUR1:VOLT 1.0
+p1.apply	R	OK
+p1.apply	W	MEAS1:VOLT:CURR?
+p1.apply	R	1.0,0.001
+p1.apply	W	MEAS1:VOLT:CURR?
+p1.apply	R	1.0,0.001
+p1.apply	W	MEAS1:VOLT:CURR?
+p1.apply	R	1.0,0.001
+p1.apply	W	MEAS1:VOLT:CURR?
+p1.apply	R	1.0,0.001
+p1.apply	W	MEAS1:VOLT:CURR?
+p1.apply	R	1.0,0.001
+p1.measure	W	MEAS1:VOLT:CURR?
+p1.measure	R	1.0,0.001
+p1.call	V	[1, 0.001]
+p2.apply	W	SOUR1:VOLT 2.0
+p2.apply	R	OK
+p2.apply	W	MEAS1:VOLT:CURR?
+p2.apply	R	1.0,0.001
+p2.apply	W	MEAS1:VOLT:CURR?
+p2.apply	R	1.0,0.001
+p2.apply	W	MEAS1:VOLT:CURR?
+p2.apply	R	1.0,0.001
+p2.apply	W	MEAS1:VOLT:CURR?
+p2.apply	R	1.0,0.001
+p2.apply	W	MEAS1:VOLT:CURR?
+p2.apply	R	1.0,0.001
+p2.measure	W	MEAS1:VOLT:CURR?
+p2.measure	R	1.0,0.001
+p2.call	V	[1, 0.001]
+poweroff	W	OUTP1 OFF
+poweroff	R	OK
+deinitialize	W	CH1:AUTORANGE:ENA
+deinitialize	R	OK
