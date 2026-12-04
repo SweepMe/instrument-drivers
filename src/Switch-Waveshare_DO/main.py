@@ -31,9 +31,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
+from pysweepme.commands import Range, Selector, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Channel = Annotated[int, Selector(), Range(1, 8)]
+# the reply to a Modbus write (FC05) is the echo of the 8 byte request
+WRITE_REPLY_LENGTH = 8
 
 
 class Device(EmptyDevice):
@@ -103,17 +108,26 @@ class Device(EmptyDevice):
         self.channel_7 = parameters.get("Channel 7", "ON")
         self.channel_8 = parameters.get("Channel 8", "ON")
 
+    def initialize(self) -> None:
+        """Check the Modbus address."""
+        try:
+            self.modbus_address = int(self.modbus_address)
+        except ValueError:
+            msg = f"Modbus address '{self.modbus_address}' must be an integer."
+            raise ValueError(msg) from None
+
     def configure(self) -> None:
         """Configure the device. This function is called every time the device is used in the sequencer."""
         for channel in range(1, 9):
             value = getattr(self, f"channel_{channel}", "ON") == "ON"
             self.set_channel(channel, value)
 
-    def set_channel(self, channel: int, value: bool) -> None:
-        """Set a specific channel to ON or OFF."""
-        cmd = self.create_command(int(self.modbus_address), channel, value)
-        self.port.port.write(cmd)
-        self.port.port.read(32)  # Read response to clear the buffer
+    @command
+    def set_channel(self, channel: Channel, output: bool) -> None:
+        """Set a specific channel to ON (True) or OFF (False)."""
+        cmd = self.create_command(int(self.modbus_address), int(channel), bool(output))
+        self.port.write_raw(cmd)
+        self.port.read_bytes(WRITE_REPLY_LENGTH)  # the echo of the request
 
     def create_command(self, slave_address: int, channel: int, value: bool) -> bytes:
         """Generate a Modbus RTU command for setting a single register to a bool value."""
@@ -122,9 +136,9 @@ class Device(EmptyDevice):
 
         # Build the command payload
         command = bytes([slave_address, function_code])
-        command += channel_address.to_bytes(2, byteorder='big')
+        command += channel_address.to_bytes(2, byteorder="big")
         # For Modbus FC05, True = 0xFF00, False = 0x0000
-        command += (0xFF00 if value else 0x0000).to_bytes(2, byteorder='big')
+        command += (0xFF00 if value else 0x0000).to_bytes(2, byteorder="big")
 
         # Calculate CRC16
         crc = self.calculate_crc16(command)
@@ -147,5 +161,3 @@ class Device(EmptyDevice):
                     crc >>= 1
         # Return as bytes (low byte first, high byte second - little endian)
         return bytes([crc & 0xFF, (crc >> 8) & 0xFF])
-
-

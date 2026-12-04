@@ -34,3 +34,12 @@ This Switch driver controls a Waveshare Digital Output 8CH module via Modbus RTU
 - ON is written as `0xFF00`
 - OFF is written as `0x0000`
 - Modbus RTU CRC16 is appended automatically to each command.
+- The module answers each write with an echo of the 8 byte request. If the echo does not arrive within the timeout,
+  the driver raises an error.
+
+---
+
+### Commands
+
+- `set_channel(channel, output)` switches one channel 1 to 8 on (`True`) or off (`False`), e.g. in a CustomFunction
+  script or with pysweepme.
