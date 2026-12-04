@@ -26,7 +26,7 @@
 from __future__ import annotations
 
 from random import random
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from pysweepme.commands import Range, Unit, command
@@ -38,13 +38,20 @@ HertzList = list[Hertz]
 OhmsList = list[Ohms]
 BiasMode = Literal["Voltage bias", "Current bias"]
 
+# SweepMode and StepMode label -> the simulated quantity that the sweep or step value sets
+SET_MODES: dict[str, str] = {
+    "None": "none",
+    "Frequency in Hz": "frequency",
+    "Voltage bias in V": "bias",
+}
+
 
 class Device(EmptyDevice):
     """Simulated LCRmeter driver."""
 
     def __init__(self) -> None:
         """Initialize the device class and the instrument parameters."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.shortname = "Simulation"
         self.port_manager = False
@@ -55,24 +62,25 @@ class Device(EmptyDevice):
         self.savetype = [True, True, True, True]
 
         # Measurement parameters
-        self.sweepmode = "Frequency in Hz"
-        self.stepmode = "None"
-        self.frequency = 1000
-        self.bias_mode = "Voltage bias"
-        self.bias = 1
-        self.average = 1
-        self.use_list_sweep = False
+        self.gui_parameters: dict[str, Any] = {}
+        self.sweepmode: str = "Frequency in Hz"
+        self.stepmode: str = "None"
+        self.frequency: float = 1000.0
+        self.bias_mode: str = "Voltage bias"
+        self.bias: float = 1.0
+        self.average: int = 1
+        self.use_list_sweep: bool = False
         self.list_sweep_values: np.ndarray = np.empty((0,))
 
         # Device under test parameters
         self.inductance = 4e-9  # H
         self.capacitance = 4e-9  # F
         self.resistance = 50  # Ohm
-        self.noise_level = 0.05  # relative, 0.05 = 5 %
+        self.noise_level: float = 0.05  # relative, 0.05 = 5 %
         self.bias_coefficient = 0.05
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Return a dictionary with GUI parameters."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
         return {
             "SweepMode": ["Frequency in Hz", "Voltage bias in V"],
             "StepMode": ["None"],
@@ -81,12 +89,10 @@ class Device(EmptyDevice):
             "ValueTypeBias": ["Voltage bias", "Current bias"],
             "ValueBias": 1,
             "Average": "1",
-
             "Noise level": 0.05,
-
             # List Sweep Parameters
             "ListSweepCheck": True,
-            "ListSweepType": ["Sweep"],  # , "Custom"],
+            "ListSweepType": ["Sweep"],
             "ListSweepStart": 20,
             "ListSweepEnd": 120,
             "ListSweepStepPointsType": ["Points (lin.):"],
@@ -94,48 +100,52 @@ class Device(EmptyDevice):
             "ListSweepCustomValues": "",
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Set the GUI parameters."""
-        self.sweepmode = parameter["SweepMode"]
-        self.stepmode = parameter["StepMode"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts and validates them."""
+        self.gui_parameters = parameters
+        self.sweepmode = parameters.get("SweepMode", "Frequency in Hz")
+        self.stepmode = parameters.get("StepMode", "None")
 
-        self.frequency = float(parameter["Frequency"])
+    def configure(self) -> None:
+        """Convert and validate the GUI parameters."""
+        for label in (self.sweepmode, self.stepmode):
+            if label not in SET_MODES:
+                msg = f"Sweep or step mode '{label}' is not supported. Use one of {list(SET_MODES)}."
+                raise ValueError(msg)
 
-        self.bias_mode = parameter["ValueTypeBias"]
-        self.bias = float(parameter["ValueBias"])
-        self.average = int(float(parameter["Average"]))
-        self.noise_level = float(parameter["Noise level"])
+        parameters = self.gui_parameters
+        self.frequency = float(parameters.get("Frequency", 1000))
+        self.bias_mode = parameters.get("ValueTypeBias", "Voltage bias")
+        if self.bias_mode not in ("Voltage bias", "Current bias"):
+            msg = f"Bias type '{self.bias_mode}' is not supported. Use 'Voltage bias' or 'Current bias'."
+            raise ValueError(msg)
+        self.bias = float(parameters.get("ValueBias", 1))
+        self.average = int(float(parameters.get("Average", 1)))
+        if self.average < 1:
+            msg = f"Average must be at least 1, not {self.average}."
+            raise ValueError(msg)
+        self.noise_level = float(parameters.get("Noise level", 0.05))
+        if self.noise_level < 0:
+            msg = f"Noise level must be 0 or more, not {self.noise_level}."
+            raise ValueError(msg)
 
         # List Mode
-        self.use_list_sweep = parameter.get("SweepValue", "None") == "List sweep"
+        self.use_list_sweep = parameters.get("SweepValue", "None") == "List sweep"
         if self.use_list_sweep:
-            self.use_list_sweep = True
             # linspace includes the end value
             self.list_sweep_values = np.linspace(
-                float(parameter["ListSweepStart"]),
-                float(parameter["ListSweepEnd"]),
-                int(float(parameter["ListSweepStepPointsValue"])),
+                float(parameters.get("ListSweepStart", 20)),
+                float(parameters.get("ListSweepEnd", 120)),
+                int(float(parameters.get("ListSweepStepPointsValue", 10))),
             )
 
     def apply(self) -> None:
         """Set the device to the sweep and/or step value."""
-        if self.sweepmode != "None":
-            sweep_value = float(self.value)
-            self.handle_set_value(self.sweepmode, sweep_value)
+        if SET_MODES[self.sweepmode] != "none":
+            self.handle_set_value(self.sweepmode, float(self.value))
 
-        if self.stepmode != "None":
-            step_value = float(self.stepvalue)
-            self.handle_set_value(self.stepmode, step_value)
-
-    def handle_set_value(self, mode: str, value: float) -> None:
-        """Set value for sweep or step mode."""
-        if mode.startswith(("Voltage bias", "Current bias")):
-            self.bias = value
-        elif mode.startswith("Frequency"):
-            self.frequency = value
-        else:
-            msg = f"Mode '{mode}' is not supported. Use 'Frequency...', 'Voltage bias...' or 'Current bias...'."
-            raise ValueError(msg)
+        if SET_MODES[self.stepmode] != "none":
+            self.handle_set_value(self.stepmode, float(self.stepvalue))
 
     def call(self) -> list:
         """Simulate data and return as a list."""
@@ -151,39 +161,10 @@ class Device(EmptyDevice):
 
         return [measured_resistance, measured_reactance, measured_frequency, self.bias]
 
-    """Simulated LCRmeter"""
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    # The simulated LCR meter measures a series resonant circuit. The commands do not need 'initialize' or 'configure'.
 
-    def simulate_resistance(self, frequency: float | np.ndarray) -> float | np.ndarray:
-        """Simulate the resistance of the device under test: 50 Ohm plus 1 Ohm per kHz, scaled by the bias."""
-        # Calculate the base resistance, rising linearly with the frequency
-        base_resistance = self.resistance + frequency / 1000.0
-        # Adjust resistance based on the bias (using the arbitrary bias_coefficient)
-        adjusted_resistance = base_resistance * (1 + self.bias_coefficient * self.bias)
-        return self.simulate_noise(adjusted_resistance)
-
-    def simulate_reactance(self, frequency: float | np.ndarray) -> float | np.ndarray:
-        """Simulate reactance of the device under test."""
-        angular_frequency = 2 * np.pi * frequency
-
-        # Calculate inductive reactance (Inductance) and capacitive reactance
-        x_l = angular_frequency * self.inductance
-        x_c = -1 / (angular_frequency * self.capacitance)
-        base_reactance = x_l + x_c
-
-        # Adjust reactance based on the bias (using the arbitrary bias_coefficient)
-        adjusted_reactance = base_reactance * (1 + self.bias_coefficient * self.bias)
-
-        return self.simulate_noise(adjusted_reactance)
-
-    def simulate_noise(self, value: float | np.ndarray) -> float | np.ndarray:
-        """Add relative noise of up to +/- noise_level to the value; the mean stays at the value."""
-        return value * (1 + self.noise_level * (2 * random() - 1))
-
-    """Communication commands, used e.g. by the SweepMe! Instrument Control.
-
-    The simulated LCR meter measures a series resonant circuit. The commands do not need 'initialize' or 'configure'.
-    """
-
+    # check_driver: ignore DC012 - Range is inclusive, but 0 Hz must be refused as well
     @command
     def set_frequency(self, frequency: Annotated[Hertz, Range(0.0, None)]) -> None:
         """Set the measurement frequency in Hz. It must be greater than 0 Hz."""
@@ -244,6 +225,7 @@ class Device(EmptyDevice):
         reactance = np.mean([self.simulate_reactance(self.frequency) for _ in range(self.average)])
         return float(resistance), float(reactance)
 
+    # check_driver: ignore DC012 - Range is inclusive, but 0 Hz must be refused as well
     @command(returns=("frequency", "resistance", "reactance"))
     def measure_frequency_sweep(
         self,
@@ -264,3 +246,39 @@ class Device(EmptyDevice):
             np.asarray(self.simulate_resistance(frequencies), dtype=float).tolist(),
             np.asarray(self.simulate_reactance(frequencies), dtype=float).tolist(),
         )
+
+    # --- Helpers: the simulated device under test ---
+
+    def handle_set_value(self, mode: str, value: float) -> None:
+        """Set the quantity that the sweep or step mode names to the value."""
+        quantity = SET_MODES[mode]
+        if quantity == "bias":
+            self.bias = value
+        elif quantity == "frequency":
+            self.frequency = value
+
+    def simulate_resistance(self, frequency: float | np.ndarray) -> float | np.ndarray:
+        """Simulate the resistance of the device under test: 50 Ohm plus 1 Ohm per kHz, scaled by the bias."""
+        # Calculate the base resistance, rising linearly with the frequency
+        base_resistance = self.resistance + frequency / 1000.0
+        # Adjust resistance based on the bias (using the arbitrary bias_coefficient)
+        adjusted_resistance = base_resistance * (1 + self.bias_coefficient * self.bias)
+        return self.simulate_noise(adjusted_resistance)
+
+    def simulate_reactance(self, frequency: float | np.ndarray) -> float | np.ndarray:
+        """Simulate reactance of the device under test."""
+        angular_frequency = 2 * np.pi * frequency
+
+        # Calculate inductive reactance (Inductance) and capacitive reactance
+        x_l = angular_frequency * self.inductance
+        x_c = -1 / (angular_frequency * self.capacitance)
+        base_reactance = x_l + x_c
+
+        # Adjust reactance based on the bias (using the arbitrary bias_coefficient)
+        adjusted_reactance = base_reactance * (1 + self.bias_coefficient * self.bias)
+
+        return self.simulate_noise(adjusted_reactance)
+
+    def simulate_noise(self, value: float | np.ndarray) -> float | np.ndarray:
+        """Add relative noise of up to +/- noise_level to the value; the mean stays at the value."""
+        return value * (1 + self.noise_level * (2 * random() - 1))  # noqa: S311 - simulated noise

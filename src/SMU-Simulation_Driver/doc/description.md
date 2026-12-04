@@ -56,7 +56,7 @@ The driver exposes the following GUI parameters:
 
 - "Compliance": float (A)
   - Maximum allowed current (positive scalar). Values above 1.0 A are rejected
-	by the driver initialize routine.
+	when the run starts.
 - "Average": int
   - Number of repeated measurements averaged (1..100)
 - "Speed": str
@@ -67,13 +67,13 @@ The driver exposes the following GUI parameters:
 - "Temperature in K": float (T)
 - "Parallel Shunt in Ohm": float (R_shunt)
 - "Photocurrent in A": float (I_photo)
-- "Random Noise in a.u.": float (noise)
-- "Linear Leakage in a.u.": float (leakage)
-- "Hysteresis time constant in a.u.": float (tau)
+- "Random Noise factor": float (noise, a.u.)
+- "Linear Leakage factor": float (leakage, a.u.)
+- "Hysteresis time constant": float (tau, a.u.)
 
 Notes
 -----
-- The simulation currently implements voltage sourcing only.
+- The simulation currently implements voltage sourcing only (SweepMode "Voltage in V").
 - Units for some internal/auxiliary parameters (leakage, noise, hysteresis
   time constant) are arbitrary units (a.u.) chosen to achieve realistic
   behaviour in the model; see the source code for the exact numeric
@@ -83,3 +83,10 @@ Notes
 - Ideality factor n typically ranges from 1 (ideal diode) to 2 (recombination-dominated); values outside this range are allowed but may produce non-physical results.
 - The driver does not currently model temperature dependence of parameters other than the thermal voltage. As visible from the formula, the thermal voltage influences the current in the same way as the ideality factor, so increasing temperature will have a similar effect to decreasing the ideality factor.
 
+Commands
+--------
+
+In Instrument Control the driver offers `set_voltage`, `get_voltage_setpoint`, `set_output`, `get_output`,
+`set_compliance`, `get_compliance`, `set_speed`, `get_speed`, `set_average`, `get_average` and
+`get_voltage_and_current`. They work without a run, right after connecting. As on a real SMU, the output is off after
+connecting: switch it on with `set_output` to measure the diode, otherwise 0 V is forced.

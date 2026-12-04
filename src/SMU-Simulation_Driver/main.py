@@ -29,11 +29,13 @@
 # * Module: SMU
 # * Instrument: Simulation Driver
 
+"""SweepMe! driver of a simulated SMU that measures a diode."""
+
 from __future__ import annotations
 
 import math
 import random
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from pysweepme.commands import Range, Unit, command
@@ -41,6 +43,9 @@ from pysweepme.EmptyDeviceClass import EmptyDevice
 
 MAX_VOLTAGE = 20.0
 """Largest voltage magnitude in V the simulated SMU can force."""
+
+MAX_AVERAGE = 100
+"""Most current readings that are averaged for one measurement."""
 
 Volts = Annotated[float, Unit("V")]
 Amperes = Annotated[float, Unit("A")]
@@ -57,8 +62,8 @@ def proof_average(average: str | float) -> int:
     if avg < 1:
         msg = "Average must be at least 1."
         raise ValueError(msg)
-    if avg > 100:
-        msg = "Average must be at most 100."
+    if avg > MAX_AVERAGE:
+        msg = f"Average must be at most {MAX_AVERAGE}."
         raise ValueError(msg)
     return avg
 
@@ -81,7 +86,7 @@ class Device(EmptyDevice):
 
     def __init__(self) -> None:
         """Initialize the device class and the instrument parameters."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.shortname: str = "Simulation Driver"
 
@@ -99,9 +104,9 @@ class Device(EmptyDevice):
         }
         self.k: float = 1.38e-23  # Boltzmann constant, J/K
         self.q: float = 1.6e-19  # Elementary charge, C
-        # Initialize GUI/configuration related variables with sensible defaults.
-        # These will be overwritten by `get_GUIparameter` before a measurement,
-        # but having defaults avoids AttributeError and documents expected types.
+        # Converted GUI values with sensible defaults: configure() overwrites them before a measurement, the defaults
+        # avoid an AttributeError and document the expected types.
+        self.gui_parameters: dict[str, Any] = {}
         self.source: str = "Voltage in V"
         self.protection: float = 1e-3
         self.speed: str = "Fast"
@@ -123,8 +128,12 @@ class Device(EmptyDevice):
         self.v: float = 0.0  # last measured voltage
         self.i: float = 0.0  # last measured current
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+        # State of the communication commands
+        self._voltage_setpoint: float = 0.0
+        self._output: bool = False
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
             "SweepMode": ["Voltage in V"],
             "Compliance": 1e-3,
@@ -140,71 +149,64 @@ class Device(EmptyDevice):
             "Hysteresis time constant": 0.0,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.source = parameter.get("SweepMode")
-        self.protection = parameter.get("Compliance")
-        self.speed = parameter.get("Speed")
-        self.average = parameter.get("Average")
-        self.saturation_current = parameter.get("Saturation Current in A", 1e-15)
-        self.ideality_factor = parameter.get("Ideality Factor", 1)
-        self.temperature = parameter.get("Temperature in K", 300)
-        self.photocurrent = parameter.get("Photocurrent in A", 0)
-        self.noise = parameter.get("Random Noise factor", 1.0)
-        self.shunt_resistance = parameter.get("Parallel Shunt in Ohm", float("inf"))
-        self.leakage = parameter.get("Linear Leakage factor", 1.0)
-        self.hysteresis = parameter.get("Hysteresis time constant", 0.0)
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts and checks them."""
+        self.gui_parameters = parameters
 
     def configure(self) -> None:
-        """Validate and type-convert the GUI parameters.
+        """Convert and check the GUI parameters.
 
-        This runs at the start of a measurement and again on every reconfigure()
-        (e.g. when a Control Widget changes a value during a running loop). Doing
-        the conversion here - rather than in initialize(), which is called only
-        once - ensures the values stay correctly typed after each live update,
-        when get_GUIparameter() has re-read them as raw strings.
+        This runs at the start of a measurement and again on every reconfigure() (e.g. when a Control Widget changes a
+        value during a running loop), so the values are converted again after each live update.
         """
-        self.protection = float(self.protection)
+        parameters = self.gui_parameters
+        self.source = parameters.get("SweepMode", "Voltage in V")
+        if self.source != "Voltage in V":
+            msg = f"SweepMode '{self.source}' is not supported: this simulation driver only forces a voltage."
+            raise ValueError(msg)
+        self.protection = float(parameters.get("Compliance", 1e-3))
         max_compliance = 1.0
         if self.protection > max_compliance:
-            self.stop_Measurement(
-                f"Compliance {self.protection} is higher than the maximum compliance of {max_compliance}."
-            )
-        self.average = proof_average(self.average)
-        self.saturation_current = float(self.saturation_current)
-        self.ideality_factor = float(self.ideality_factor)
+            msg = f"Compliance {self.protection} A is higher than the maximum compliance of {max_compliance} A."
+            raise ValueError(msg)
+        speed = parameters.get("Speed", "Fast")
+        if speed not in self.speedvalues:
+            msg = f"Speed '{speed}' is not supported. Choose one of {list(self.speedvalues)}."
+            raise ValueError(msg)
+        self.speed = speed
+        self.average = proof_average(parameters.get("Average", 1))
+        self.saturation_current = float(parameters.get("Saturation Current in A", 1e-15))
+        self.ideality_factor = float(parameters.get("Ideality Factor", 1.4))
         if self.ideality_factor <= 0:
-            self.stop_Measurement("Ideality factor must be greater than 0.")
-        self.temperature = float(self.temperature)
+            msg = f"Ideality factor must be greater than 0, not {self.ideality_factor}."
+            raise ValueError(msg)
+        self.temperature = float(parameters.get("Temperature in K", 300))
         if self.temperature <= 0:
-            self.stop_Measurement("Temperature must be greater than 0 K.")
+            msg = f"Temperature must be greater than 0 K, not {self.temperature} K."
+            raise ValueError(msg)
         self.v_t = self.k * self.temperature / self.q
-        self.photocurrent = float(self.photocurrent)
-        self.noise = float(self.noise)
-        self.shunt_resistance = proof_shunt(self.shunt_resistance)
-        self.leakage = float(self.leakage)
-        self.hysteresis = float(self.hysteresis)
+        self.photocurrent = float(parameters.get("Photocurrent in A", 0.0))
+        self.noise = float(parameters.get("Random Noise factor", 1.0))
+        self.shunt_resistance = proof_shunt(parameters.get("Parallel Shunt in Ohm", float("inf")))
+        self.leakage = float(parameters.get("Linear Leakage factor", 1.0))
+        self.hysteresis = float(parameters.get("Hysteresis time constant", 0.0))
 
     def call(self) -> list[float]:
         """Return the measurement results. Must return as many values as defined in self.variables."""
-        if self.source.startswith("Voltage"):
-            measured_currents = []
-            for _ in range(self.average):
-                measured_current = self.simulate_current(self.value)
-                measured_currents.append(measured_current)
-                self.i = measured_current
-            self.v = self.simulate_voltage(self.value)
-            # store mean as float
-            self.i = float(np.mean(measured_currents))
-
-        elif self.source.startswith("Current"):
-            self.stop_Measurement(
-                "Current sourcing is not implemented in this simulation driver."
-            )
+        # configure() allows only "Voltage in V": the value is always the forced voltage
+        applied_voltage = float(self.value)
+        measured_currents = []
+        for _ in range(self.average):
+            measured_current = self.simulate_current(applied_voltage)
+            measured_currents.append(measured_current)
+            self.i = measured_current
+        self.v = self.simulate_voltage(applied_voltage)
+        # store mean as float
+        self.i = float(np.mean(measured_currents))
 
         return [float(self.v), float(self.i)]
 
-    """Simulated Diode"""
+    # --- Simulated diode ---
 
     def simulate_current(self, applied_voltage: float) -> float:
         """Simulate the current of a diode with linear leakage and some resolution noise."""
@@ -214,7 +216,7 @@ class Device(EmptyDevice):
                 self.saturation_current
                 * (np.exp(applied_voltage / self.ideality_factor / self.v_t) - 1)
                 + applied_voltage / 1e10 * (10**self.leakage - 1)
-                + (random.random() - 0.5) / 1e11 * (10**self.noise - 1)
+                + (random.random() - 0.5) / 1e11 * (10**self.noise - 1)  # noqa: S311 - simulated noise
             )
             - self.photocurrent
         ) + applied_voltage / self.shunt_resistance
@@ -254,19 +256,16 @@ class Device(EmptyDevice):
         """Simulate the measured voltage including some noise depending on the measurement speed."""
         return (
             applied_voltage
-            + (random.random() - 0.5) * 1e-2 / self.speedvalues[self.speed]
+            + (random.random() - 0.5) * 1e-2 / self.speedvalues[self.speed]  # noqa: S311 - simulated noise
         )
 
-    """Communication commands, used e.g. by the SweepMe! Instrument Control.
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    #
+    # The simulated SMU forces a voltage on a simulated diode and measures voltage and current. The commands do not need
+    # 'initialize' or 'configure' and therefore also work when the instrument was only connected. As on a real SMU, the
+    # output is off after connecting: switch it on with 'set_output' to measure the diode, otherwise 0 V is forced.
 
-    The simulated SMU forces a voltage on a simulated diode and measures voltage and current. The commands do not need
-    'initialize' or 'configure' and therefore also work when the instrument was only connected. As on a real SMU, the
-    output is off after connecting: switch it on with 'set_output' to measure the diode, otherwise 0 V is forced.
-    """
-
-    _voltage_setpoint: float = 0.0
-    _output: bool = False
-
+    # check_driver: ignore DC012 - a Range is inclusive, but a compliance of 0 A must be refused
     @command
     def set_compliance(self, compliance: Annotated[Amperes, Range(0.0, 1.0)]) -> None:
         """Set the current compliance in A. It must be greater than 0 A and at most 1 A."""
