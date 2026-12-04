@@ -327,6 +327,11 @@ class RawHandle:
         """Set the remote enable line like pyvisa (e.g. go to local); recorded as a call."""
         TRACE.add("C", f"port.control_ren({int(mode)})")
 
+    def read_stb(self) -> int:
+        """Serial poll like pyvisa; the status byte says 'command complete' (bit 0), so polling drivers go on."""
+        TRACE.add("C", "port.read_stb()")
+        return 1
+
     def reset_input_buffer(self) -> None:
         """Drop an unanswered command."""
         self.channel.clear()
