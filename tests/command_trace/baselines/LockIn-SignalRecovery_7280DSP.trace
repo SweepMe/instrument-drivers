@@ -1,0 +1,79 @@
+# driver: LockIn-SignalRecovery_7280DSP
+# parameter: SweepMode = 'Oscillator frequency in Hz'
+# parameter: Source = 'Internal'
+# parameter: Input = 'Voltage A, Front'
+# parameter: Sensitivity = 'Auto sensitivity'
+# parameter: Filter1 = '50 Hz notch filter'
+# parameter: Filter2 = 'Sync filter on'
+# parameter: TimeConstant = '1 µs'
+# parameter: Gain = '20 dB'
+# parameter: Slope = '6 dB/octave'
+# parameter: Coupling = 'Fast'
+# parameter: Ground = 'Ground'
+# parameter: WaitTimeConstants = 1.0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OscillatorFrequency = ''
+# parameter: OscillatorAmplitude = ''
+# parameter: BiasVoltage = ''
+# parameter: Reserve = ''
+# parameter: LowPassFilter = ''
+# parameter: HighPassFilter = ''
+# parameter: Channel1 = ''
+# parameter: Channel2 = ''
+# parameter: Port = 'GPIB0::12::INSTR'
+# parameter: Device = 'LockIn-SignalRecovery_7280DSP'
+parameters	O	variables=['Magnitude', 'Phase', 'Frequency', 'Sensitivity', 'AC Gain', 'Noise density']
+parameters	O	units=['V', 'deg', 'Hz', 'V', 'dB', 'V/sqrt(Hz)']
+port	P	timeout=10
+initialize	W	ST
+initialize	R	0
+initialize	W	REMOTE 1
+initialize	W	LTS 1
+initialize	W	ADF 1
+configure	W	IE 0
+configure	W	IMODE0; VMODE 1; REF FRONT
+configure	W	SLOPE 0
+configure	W	FLOAT 0
+configure	W	CP 0
+configure	W	LF 1 1
+configure	W	SYNC 1
+configure	W	AUTOMATIC 0; ACGAIN 3
+configure	W	TC 0; FASTMODE 1
+configure	W	AQN
+configure	W	OA. 100000
+p1.apply	W	OF. 1.000000000E+03
+p1.adapt	W	AS
+p1.read_result	W	FRQ.
+p1.read_result	R	1.0E+03
+p1.read_result	W	MAG.
+p1.read_result	R	1.0E-03
+p1.read_result	W	PHA.
+p1.read_result	R	45.0
+p1.read_result	W	SEN.
+p1.read_result	R	1.0E-03
+p1.read_result	W	NHZ.
+p1.read_result	R	1.0E-08
+p1.read_result	W	ACGAIN
+p1.read_result	R	3
+p1.call	V	[0.001, 45, 1000, 0.001, 20, 1e-08]
+p2.apply	W	OF. 2.000000000E+03
+p2.adapt	W	AS
+p2.read_result	W	FRQ.
+p2.read_result	R	1.0E+03
+p2.read_result	W	MAG.
+p2.read_result	R	1.0E-03
+p2.read_result	W	PHA.
+p2.read_result	R	45.0
+p2.read_result	W	SEN.
+p2.read_result	R	1.0E-03
+p2.read_result	W	NHZ.
+p2.read_result	R	1.0E-08
+p2.read_result	W	ACGAIN
+p2.read_result	R	3
+p2.call	V	[0.001, 45, 1000, 0.001, 20, 1e-08]
+deinitialize	W	REMOTE 0

@@ -1,0 +1,27 @@
+# driver: Logger-Advantest_R6552
+# parameter: Mode = '4-wire resistance'
+# parameter: Range = 'Auto'
+# parameter: Sampling = 'Hold'
+# parameter: Rate = 'Slow'
+# parameter: Auto zero = 'On'
+# parameter: Input terminal = 'Rear'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::7::INSTR'
+# parameter: Device = 'Logger-Advantest_R6552'
+parameters	O	variables=['Resistance']
+parameters	O	units=['Ohm']
+port	P	timeout=5
+initialize	W	Z
+initialize	W	H1
+configure	W	F4
+configure	W	R0
+configure	W	PR3
+configure	W	M1
+configure	W	AZ1
+configure	W	IN1
+p1.measure	W	E
+p1.read_result	R	NR4+1.2345E+03
+p1.call	V	[1234.5]

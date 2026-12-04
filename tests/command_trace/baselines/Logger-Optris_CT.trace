@@ -1,0 +1,45 @@
+# driver: Logger-Optris_CT
+# parameter: Address = '1'
+# parameter:  = None
+# parameter: Epsilon = 1.0
+# parameter: Transmission = 1.0
+# parameter: Temperature unit = '°C'
+# parameter: Averaging mode = 'Smart averaging'
+# parameter: Averaging time in s = 0.2
+# parameter:   = None
+# parameter: Laser on during run = False
+# parameter: Laser on afterwards = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Optris_CT'
+parameters	O	variables=['Temperature', 'Temperature Head']
+parameters	O	units=['°C', '°C']
+port	P	EOL=''
+port	P	baudrate=115200
+port	P	rstrip=False
+port	P	timeout=5
+configure	WB	b'\\xb1\\x9c\\x01\\x9d'
+configure	RB	b'\\x01'
+configure	WB	b'\\xb1\\x86\\x00\\x02\\x84'
+configure	RB	b'\\x00\\x02'
+configure	WB	b'\\xb1\\x84\\x03\\xe8o'
+configure	RB	b'\\x03\\xe8'
+configure	WB	b'\\xb1\\x85\\x03\\xe8n'
+configure	RB	b'\\x03\\xe8'
+configure	WB	b'\\xb1\\xa5\\x00\\xa5'
+configure	RB	b'\\x00'
+p1.measure	WB	b'\\xb1\\x01'
+p1.measure	RB	b'\\x04\\xd3'
+p1.measure	WB	b'\\xb1\\x02'
+p1.measure	RB	b'\\x04\\xe2'
+p1.call	V	[23.5, 25]
+p2.measure	WB	b'\\xb1\\x01'
+p2.measure	RB	b'\\x04\\xd3'
+p2.measure	WB	b'\\xb1\\x02'
+p2.measure	RB	b'\\x04\\xe2'
+p2.call	V	[23.5, 25]
+unconfigure	WB	b'\\xb1\\xa5\\x00\\xa5'
+unconfigure	RB	b'\\x00'

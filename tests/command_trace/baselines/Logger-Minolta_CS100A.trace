@@ -1,0 +1,22 @@
+# driver: Logger-Minolta_CS100A
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Minolta_CS100A'
+parameters	O	variables=['Luminance', 'CIEx', 'CIEy']
+parameters	O	units=['cd/m^2', '', '']
+port	P	EOL='\\r\\n'
+port	P	baudrate=4800
+port	P	bytesize=7
+port	P	delay=0.01
+port	P	parity='E'
+port	P	stopbits=2
+port	P	timeout=3
+p1.measure	W	MES
+p1.measure	R	OK00, 123.4, 0.3127, 0.3290
+p1.call	V	[123.4, 0.3127, 0.329]
+p2.measure	W	MES
+p2.measure	R	OK00, 123.4, 0.3127, 0.3290
+p2.call	V	[123.4, 0.3127, 0.329]

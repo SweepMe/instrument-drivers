@@ -1,0 +1,74 @@
+# driver: SMU-Agilent_B29xx
+# parameter: SweepMode = 'Current in A'
+# parameter: Channel = 'CH2'
+# parameter: 4wire = True
+# parameter: Speed = 'Slow (10)'
+# parameter: Compliance = 5.0
+# parameter: CheckPulse = False
+# parameter: PulseOnTime = 0.001
+# parameter: PulseDelay = 0
+# parameter: PulseOffLevel = 0.0
+# parameter: PulseCount = 1
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RouteOut = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'USB0::0x0957::0x8C18::MY12345678::INSTR'
+# parameter: Device = 'SMU-Agilent_B29xx'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+initialize	W	*RST
+initialize	W	SYST:BEEP:STAT OFF
+initialize	W	:SYST:LFR 50
+configure	W	:SOUR2:FUNC:MODE CURR
+configure	W	:SOUR2:CURR:MODE FIX
+configure	W	:SENS2:FUNC "VOLT"
+configure	W	:SENS2:VOLT:NPLC 10
+configure	W	:SENS2:VOLT:PROT 5.0
+configure	W	:SENS2:VOLT:RANG:AUTO ON
+configure	W	:SOUR2:VOLT:RANG:AUTO ON
+configure	W	:SENS2:CURR:RANG:AUTO:MODE RES
+configure	W	SENS:REM ON
+configure	W	:FUNC DC
+configure	W	:OUTP2:LOW GRO
+poweron	W	:OUTP2 ON
+p1.apply	W	:SOUR2:CURR 1.2000E-03
+p1.call	W	:MEAS? (@2)
+p1.call	R	+5.000000E-01,+1.234000E-04
+p1.call	V	[0.5, 0.0001234]
+p2.apply	W	:SOUR2:CURR -5.0000E-04
+p2.call	W	:MEAS? (@2)
+p2.call	R	+5.000000E-01,+1.234000E-04
+p2.call	V	[0.5, 0.0001234]
+poweroff	W	:OUTP2 OFF
+deinitialize	W	SENS:REM OFF
+deinitialize	W	:SENS2:CURR:NPLC 1
+deinitialize	W	:SENS2:VOLT:NPLC 1
