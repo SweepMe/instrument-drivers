@@ -1,0 +1,21 @@
+# driver: Logger-CreaPhys_RCU001
+# parameter: Reset thickness = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM4'
+# parameter: Device = 'Logger-CreaPhys_RCU001'
+parameters	O	variables=['Thickness', 'Rate', 'XTAL life']
+parameters	O	units=['nm', 'A/s', '%']
+port	P	EOL='\\r'
+port	P	timeout=0.5
+configure	W	A2zf189
+configure	R	A2zf189
+p1.call	W	A1ft51
+p1.call	R	A1ft1234.57>
+p1.call	W	A1ru5>
+p1.call	R	A1ru1.2524
+p1.call	W	A1ol52
+p1.call	R	A1ol87.5054
+p1.call	V	[123.45, 1.25, 87.5]
