@@ -1,0 +1,34 @@
+# driver: Logger-Rohde&Schwarz_NRT-Zxx
+# parameter: Forward mode = 'Average power in W'
+# parameter: Reverse mode = 'Reverse power in W'
+# parameter: Carrier frequency in Hz = 0.0
+# parameter: Video bandwidth = '4 kHz'
+# parameter: Averaging = 1
+# parameter: Integration time in s = 0.0
+# parameter: Zero offset correction = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM99'
+# parameter: Device = 'Logger-Rohde&Schwarz_NRT-Zxx'
+parameters	O	variables=['Forward', 'Reverse']
+parameters	O	units=['W', 'W']
+port	P	baudrate=38400
+connect	W	APPL
+connect	R	@8E oper
+initialize	W	RESET
+initialize	R	@5D old: 1 new: 2
+configure	W	ZERO
+configure	R	@DE pack 04
+configure	W	FILT:AVER:COUN 1
+configure	R	@5D old: 1 new: 2
+configure	W	DIR AUTO
+configure	R	@5D old: 1 new: 2
+configure	W	FOR:AVER
+configure	R	@5D old: 1 new: 2
+configure	W	REV:POW
+configure	R	@5D old: 1 new: 2
+p1.measure	W	RTRG
+p1.measure	R	@11 +2.1234E-01 +2.1530E+01 __avrl15500
+p1.call	V	[0.21234, 21.53]

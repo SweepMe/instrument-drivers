@@ -1,0 +1,20 @@
+# driver: Switch-Arduino_Servo
+# parameter: SweepMode = 'Motor position'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-Arduino_Servo'
+parameters	O	variables=['Position']
+parameters	O	units=['deg']
+port	P	EOL=''
+port	P	timeout=0.1
+p1.apply	W	45
+p1.call	V	[45]
+p2.apply	W	120
+p2.call	V	[120]

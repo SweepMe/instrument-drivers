@@ -1,0 +1,97 @@
+# driver: NetworkAnalyzer-Rohde&Schwarz_ZNL
+# parameter: Terminals = '1,2'
+# parameter: Sparameters = 'S11;S21'
+# parameter: Average = 4
+# parameter: SourcePower = '-10'
+# parameter: SourceAttenuation = 'Auto'
+# parameter: IFBandwidth = '1000'
+# parameter: Correction = 'On'
+# parameter: Trigger = 'Internal'
+# parameter: TriggerDelay = 0.0
+# parameter: FrequencyStart = 10000000.0
+# parameter: FrequencyEnd = 50000000.0
+# parameter: FrequencyStepPointsType = 'Linear (points)'
+# parameter: FrequencyStepPoints = 5
+# parameter: Display = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Calibration = 'a.cal'
+# parameter: ConversionTouchstone = False
+# parameter: Port = 'TCPIP0::192.168.0.5::inst0::INSTR'
+# parameter: Device = 'NetworkAnalyzer-Rohde&Schwarz_ZNL'
+parameters	O	variables=['Frequency', 'S11', 'S21']
+parameters	O	units=['Hz', '', '']
+port	P	timeout=5
+initialize	W	*IDN?
+initialize	R	Rohde-Schwarz,ZNL6,1234,2.10
+initialize	W	*CLS
+initialize	W	*RST
+initialize	W	CALC:PAR:DEL:ALL
+initialize	W	INIT:CONT 0
+initialize	W	SYSTem:ERRor:CLEar:ALL
+initialize	W	SYSTem:ERRor:CLEar:REMote
+initialize	W	:FORM:DATA REAL,32
+configure	W	Calc1:PAR:SDEF 'TrC1_S11', 'S11'
+configure	W	Calc1:PAR:SDEF 'TrC1_S21', 'S21'
+configure	W	SOUR1:POW -10
+configure	W	SENS1:BWID 1000
+configure	W	:SENS1:SWE:TYPE LIN
+configure	W	SENS1:FREQ:START 10000000.0
+configure	W	SENS1:FREQ:STOP 50000000.0
+configure	W	:SENS1:SWE:POIN 5
+configure	W	:SENS1:SWE:DWELL 0
+configure	W	:SENS1:SWE:TIME:AUTO ON
+configure	W	:SYSTEM:DISPLAY:UPDATE 1
+configure	W	:DISP:WIND1:STAT ON
+configure	W	:DISP:WIND1:NAME 'SweepMe!'
+configure	W	Calc1:PAR:SEL 'TrC1_S11'
+configure	W	:DISP:WIND1:STAT ON
+configure	W	DISP:WIND1:TRACe:EFEED 'TrC1_S11'
+configure	W	DISP:WIND1:TRACe:SHOW 'TrC1_S11', ON
+configure	W	Calc1:PAR:SEL 'TrC1_S21'
+configure	W	:DISP:WIND1:STAT ON
+configure	W	DISP:WIND1:TRACe:EFEED 'TrC1_S21'
+configure	W	DISP:WIND1:TRACe:SHOW 'TrC1_S21', ON
+configure	W	:SENS1:AVER:COUN 4; :AVER ON; *WAI
+configure	W	SENS1:SWE:COUN 4
+configure	W	:SENS1:AVER:CLE;*WAI
+configure	W	TRIG1:SOURCE IMM
+configure	W	*TRG;*OPC
+configure	W	TRIG1:HOLD 0.0
+configure	W	:INIT1:CONT OFF
+configure	W	SENSe1:CORRection:SSTate?
+configure	R	CAL
+configure	W	SENSe1:CORR ON
+configure	W	:MMEM:LOAD:CORR 1, 'a.cal'
+poweron	W	OUTP ON
+poweron	W	*OPC?
+poweron	R	1
+p1.measure	W	SENSE1:SWE:TIME?
+p1.measure	R	0.05
+p1.measure	P	port.timeout=320.00000000000006
+p1.measure	W	:INIT1:IMM
+p1.measure	W	*OPC?
+p1.measure	R	1
+p1.measure	P	port.timeout=5000
+p1.request_result	W	*OPC?
+p1.request_result	R	1
+p1.read_result	W	CALC1:DATA:STIM?
+p1.read_result	RB	b'#220\\x80\\x96\\x18K\\x80\\x96\\x98K\\xc0\\xe1\\xe4K\\x80\\x96\\x18L \\xbc>L\\n'
+p1.read_result	W	:CALCULATE1:DATA:TRAC? 'TrC1_S11', SDAT
+p1.read_result	RB	b'#240\\x00\\x00\\x00\\x00\\xcd\\xcc\\xcc=\\xcd\\xccL>\\x9a\\x99\\x99>\\xcd\\xcc\\xcc>\\x00\\x00\\x00?\\x9a\\x99\\x19?333?\\xcd\\xccL?fff?\\n'
+p1.read_result	W	*OPC?
+p1.read_result	R	1
+p1.read_result	W	:CALCULATE1:DATA:TRAC? 'TrC1_S21', SDAT
+p1.read_result	RB	b'#240\\x00\\x00\\x00\\x00\\xcd\\xcc\\xcc=\\xcd\\xccL>\\x9a\\x99\\x99>\\xcd\\xcc\\xcc>\\x00\\x00\\x00?\\x9a\\x99\\x19?333?\\xcd\\xccL?fff?\\n'
+p1.read_result	W	*OPC?
+p1.read_result	R	1
+p1.call	V	[array(shape=(5,), [10000000, 20000000, 30000000, 40000000, ...]), array(shape=(5,), [0.10000000149011612j, (0.20000000298023224+0.30000001192092896j), (0.4000000059604645+0.5j), (0.6000000238418579+0.699999988079071j), ...]), array(shape=(5,), [0.10000000149011612j, (0.20000000298023224+0.30000001192092896j), (0.4000000059604645+0.5j), (0.6000000238418579+0.699999988079071j), ...])]
+poweroff	W	OUTP OFF
+poweroff	W	*OPC?
+poweroff	R	1
+unconfigure	W	SYST:ERR:LIST? REMote
+unconfigure	R	"0|No error|"
+unconfigure	W	TRIG1:SOURCE IMMediate
+unconfigure	W	*TRG;*OPC
+unconfigure	W	INIT:CONT ON
+unconfigure	W	:SYSTEM:DISPLAY:UPDATE 1

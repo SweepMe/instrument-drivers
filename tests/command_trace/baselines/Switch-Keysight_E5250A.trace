@@ -1,0 +1,27 @@
+# driver: Switch-Keysight_E5250A
+# parameter: SweepMode = 'Channels'
+# parameter: Switch settling time in ms = 20
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::22::INSTR'
+# parameter: Device = 'Switch-Keysight_E5250A'
+parameters	O	variables=['Channels']
+parameters	O	units=['#']
+port	P	timeout=5
+initialize	W	*IDN?
+initialize	R	Agilent Technologies,E5250A,0,B.01.00
+initialize	W	*RST
+initialize	W	:OPEN:CARD ALL
+p1.apply	W	:OPEN:CARD ALL
+p1.apply	W	:CLOS (@10102, 10203)
+p1.call	V	['10102, 10203']
+p2.apply	W	:OPEN:CARD ALL
+p2.apply	W	:CLOS (@10304)
+p2.call	V	['10304']
+unconfigure	W	:OPEN:CARD ALL

@@ -1,0 +1,31 @@
+# driver: Logger-Rohde&Schwarz_NRT
+# parameter: Forward mode = 'Average power'
+# parameter: Reverse mode = 'Reflected power'
+# parameter: Channel = 1
+# parameter: Zero offset correction = True
+# parameter: Power unit = 'dBm'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'GPIB0::5::INSTR'
+# parameter: Device = 'Logger-Rohde&Schwarz_NRT'
+parameters	O	variables=['Forward', 'Reverse']
+parameters	O	units=['dBm', 'dBm']
+port	P	baudrate=38400
+port	P	timeout=50
+initialize	W	*RST
+initialize	W	*CLS
+initialize	W	*WAI
+configure	W	:CAL1:ZERO
+configure	W	*WAI
+configure	W	SYST:ERR?
+configure	R	0,"No error"
+configure	W	:SENS1:FUNC:OFF:ALL1
+configure	W	:SENS1:FUNC:OFF:ALL2
+configure	W	:SENS1:FUNC "POWer:FORWard:AVERage"
+configure	W	:SENS1:FUNC "POWer:REVerse"
+configure	W	UNIT1:POWER DBM
+p1.call	W	TRIG:IMM
+p1.call	W	SENS1:DATA?
+p1.call	R	+1.234E+01,+2.5E-02
+p1.call	V	[12.34, 0.025]

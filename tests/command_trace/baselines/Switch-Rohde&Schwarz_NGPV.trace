@@ -1,0 +1,30 @@
+# driver: Switch-Rohde&Schwarz_NGPV
+# parameter: NGPV Model = 'NGPV 20/5'
+# parameter: Current Mode = 'High, 0-4.99A'
+# parameter: SweepMode = 'Voltage in V'
+# parameter: RouteOut = 'Front and Rear'
+# parameter: Compliance = 1.25
+# parameter: Output Capacitor = 'Enabled'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::7::INSTR'
+# parameter: Device = 'Switch-Rohde&Schwarz_NGPV'
+parameters	O	variables=['requested Voltage']
+parameters	O	units=['V']
+port	P	delay=0.1
+port	P	timeout=3
+configure	W	4R
+configure	W	1.25A
+poweron	W	C
+p1.apply	W	0.00V
+p1.call	V	[0]
+p2.apply	W	12.35V
+p2.call	V	[12.35]
+poweroff	W	S
+deinitialize	W	GTL

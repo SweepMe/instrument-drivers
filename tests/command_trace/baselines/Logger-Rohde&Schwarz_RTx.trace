@@ -1,0 +1,47 @@
+# driver: Logger-Rohde&Schwarz_RTx
+# parameter: Number of places = 2
+# parameter: Waveform count = 10
+# parameter:   = None
+# parameter: Place 1 channel = 'CH1'
+# parameter:    = None
+# parameter: Place 2 channel = 'CH2'
+# parameter:     = None
+# parameter: Place 3 channel = 'None'
+# parameter:      = None
+# parameter: Place 4 channel = 'None'
+# parameter:       = None
+# parameter: Place 5 channel = 'None'
+# parameter:        = None
+# parameter: Place 6 channel = 'None'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Place 1 mode = 'Frequency in Hz'
+# parameter: Place 1 statistics = 'Average'
+# parameter: Place 2 mode = 'Amplitude in V'
+# parameter: Place 2 statistics = 'Current'
+# parameter: Port = 'TCPIP0::192.168.0.5::inst0::INSTR'
+# parameter: Device = 'Logger-Rohde&Schwarz_RTx'
+parameters	O	variables=['CH1 Frequency', 'CH2 Amplitude']
+parameters	O	units=['Hz', 'V']
+port	P	timeout=20
+initialize	W	*CLS
+configure	W	MEAS1:SOUR CH1
+configure	W	MEAS1:MAIN FREQ
+configure	W	MEAS1:ENAB ON
+configure	W	MEAS2:SOUR CH2
+configure	W	MEAS2:MAIN AMPL
+configure	W	MEAS2:ENAB ON
+configure	W	MEAS1:STAT:ENAB ON
+p1.measure	W	MEAS1:STAT:RES
+p1.measure	W	MEAS2:STAT:RES
+p1.request_result	W	MEAS1:RES:WFMCount?
+p1.request_result	R	10
+p1.request_result	W	MEAS2:RES:WFMCount?
+p1.request_result	R	10
+p1.read_result	W	MEAS1:RES:AVG?
+p1.read_result	R	2.5E-01
+p1.read_result	W	MEAS2:RES:ACT? AMPL
+p1.read_result	R	1.5E+03
+p1.call	V	[0.25, 1500]
