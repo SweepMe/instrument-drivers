@@ -134,6 +134,7 @@ answers. Add answers until the trace shows no `E` events, except errors the driv
 | `store=False` | switch off the SCPI store, e.g. when queries must get the case's answers only |
 | `terminator` | appended to text answers on a connection the driver opens itself (`serial.Serial`, sockets), e.g. `"\n"` for a driver that reads until a line break; pysweepme ports strip it, so it is not used there |
 | `answer_queue=True` | the instrument keeps the answers of several queries and returns them in order (write five queries, then read five answers); by default a new command drops an unread answer, as SCPI instruments do |
+| `status_byte` | the answer to a serial poll (`port.port.read_stb()`); default 1, 'command complete' on many instruments |
 | `libraries` | a function returning fake modules for `sys.modules`, for vendor libraries (see `library_fakes.py`) |
 | `prepare` | a function called with the driver folder before loading, e.g. to create a file the driver expects |
 | `not_covered` | a reason why the driver is not traced; the test skips it |

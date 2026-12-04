@@ -212,6 +212,7 @@ def run(src: Path, driver_name: str, parameters: dict[str, Any] | None) -> dict[
         store=case.store,
         terminator=case.terminator,
         queue=case.answer_queue,
+        status_byte=case.status_byte,
     )
 
     alias_sweepme_modules()

@@ -328,9 +328,9 @@ class RawHandle:
         TRACE.add("C", f"port.control_ren({int(mode)})")
 
     def read_stb(self) -> int:
-        """Serial poll like pyvisa; the status byte says 'command complete' (bit 0), so polling drivers go on."""
+        """Serial poll like pyvisa: the case's status byte (default 1, bit 0 'command complete' on many instruments)."""
         TRACE.add("C", "port.read_stb()")
-        return 1
+        return self.channel.responder.status_byte
 
     def reset_input_buffer(self) -> None:
         """Drop an unanswered command."""

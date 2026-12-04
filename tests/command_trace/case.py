@@ -34,6 +34,8 @@ class Case:
         answer_queue: The instrument keeps the answers of several queries in its output queue and returns them in
             order (e.g. Stanford lock-ins: write five queries, then read five answers). Otherwise a new command drops
             an unread answer, as SCPI instruments do.
+        status_byte: The answer to a serial poll (`port.port.read_stb()`), e.g. 32 for 'data available' on a Fluke
+            8842A; the default 1 is 'command complete' on many instruments.
         libraries: Returns the fake modules to put into sys.modules, for drivers that use a vendor library.
         prepare: Called with the driver folder before the driver is loaded, e.g. to create a file the driver needs.
         not_covered: Why the driver is not traced; the tests skip it with this reason.
@@ -48,6 +50,7 @@ class Case:
     store: bool = True
     terminator: str = ""
     answer_queue: bool = False
+    status_byte: int = 1
     libraries: Callable[[], dict[str, Any]] | None = None
     prepare: Callable[[Path], None] | None = None
     not_covered: str = ""

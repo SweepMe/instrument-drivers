@@ -68,6 +68,7 @@ class Responder:
         terminator: Appended to text answers on connections a driver opens itself (serial.Serial, sockets), whose
             reads see the terminator, unlike the reads of a pysweepme port.
         queue: Answers of several unread queries are returned in order instead of only the last one.
+        status_byte: The answer to a serial poll (pyvisa's read_stb).
     """
 
     def __init__(
@@ -78,6 +79,7 @@ class Responder:
         store: bool = True,
         terminator: str = "",
         queue: bool = False,
+        status_byte: int = 1,
     ) -> None:
         self.answers = [(re.compile(pattern, re.IGNORECASE), answer) for pattern, answer in answers]
         self.generic = [(re.compile(pattern), answer) for pattern, answer in GENERIC_ANSWERS]
@@ -86,6 +88,7 @@ class Responder:
         self.store = store
         self.terminator = terminator
         self.queue = queue
+        self.status_byte = status_byte
         self.values: dict[str, str] = {}
 
     def written(self, command: str) -> None:
