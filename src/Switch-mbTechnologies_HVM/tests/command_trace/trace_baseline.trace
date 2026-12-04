@@ -1,0 +1,77 @@
+# driver: Switch-mbTechnologies_HVM
+# parameter: SweepMode = 'Channels'
+# parameter: Discharge = True
+# parameter: Discharge time in s = '0.01'
+# parameter: Use resistance box = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM5'
+# parameter: Device = 'Switch-mbTechnologies_HVM'
+parameters	O	variables=['Channels']
+parameters	O	units=['#']
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	timeout=3
+connect	W	*IDN?
+connect	R	mb-Technologies,HVM0412,1234,1.0,2.0
+initialize	W	*RST
+initialize	R	OK
+initialize	W	*OPC?
+initialize	R	1
+initialize	W	COVER?
+initialize	R	1
+initialize	W	COV:LOCK
+initialize	W	COVER?
+initialize	R	2
+configure	W	CONN:RULE ALL,FREE
+configure	R	OK
+configure	W	DIG:OUT 1
+configure	R	OK
+configure	W	DIG 1,1
+configure	R	OK
+configure	W	*OPC?
+configure	R	1
+p1.apply	W	OPEN ALL
+p1.apply	R	OK
+p1.apply	W	CLOS A1,B2
+p1.apply	R	OK
+p1.apply	W	*OPC?
+p1.apply	R	1
+p1.call	V	['A1: B2']
+p2.apply	W	OPEN ALL
+p2.apply	R	OK
+p2.call	V	['0']
+p3.apply	W	OPEN ALL
+p3.apply	R	OK
+p3.apply	W	CLOS 10101,10203
+p3.apply	R	OK
+p3.apply	W	*OPC?
+p3.apply	R	1
+p3.call	V	['10101, 10203']
+unconfigure	W	ROUT:DIS 1
+unconfigure	R	OK
+unconfigure	W	*OPC?
+unconfigure	R	1
+unconfigure	W	ROUT:DIS 0
+unconfigure	R	OK
+unconfigure	W	*OPC?
+unconfigure	R	1
+unconfigure	W	DIG:OUT 1
+unconfigure	R	OK
+unconfigure	W	DIG 1,0
+unconfigure	R	OK
+unconfigure	W	*OPC?
+unconfigure	R	1
+unconfigure	W	OPEN ALL
+unconfigure	R	OK
+unconfigure	W	*OPC?
+unconfigure	R	1
+deinitialize	W	COVER?
+deinitialize	R	2
+deinitialize	W	COV:UNLOCK
