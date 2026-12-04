@@ -1,0 +1,66 @@
+# driver: Logger-LUMILOOP_LSPM
+# parameter: Serial number = '11'
+# parameter: Channel 1 = True
+# parameter: Channel 2 = True
+# parameter: Channel 3 = False
+# parameter: Compensation frequency in Hz = '1e9'
+# parameter: Mode = '1'
+# parameter: Crossover frequency in Hz (Mode 1) = '1e9'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'TCPIP0::lspm.example::10001::SOCKET'
+# parameter: Device = 'Logger-LUMILOOP_LSPM'
+parameters	O	variables=['Power 1', 'Power 2']
+parameters	O	units=['dBm', 'dBm']
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+initialize	W	*IDN?
+initialize	R	LUMILOOP GmbH,LSPM TCP Server,0,20240718
+initialize	W	*CLS
+initialize	W	*STB?
+initialize	R	0
+initialize	W	*OPC?
+initialize	R	1
+initialize	W	:SYST:COU?
+initialize	R	1
+initialize	W	:MPM:SER 11, 11
+initialize	W	:SYST:RDY? 11
+initialize	R	1
+initialize	W	:MEAS:RDY? 11
+initialize	R	1
+initialize	W	SYST:CHAN? 11
+initialize	R	3
+initialize	W	:SYST:ERR?
+initialize	R	0,"No error"
+configure	W	:SYST:MOD 1, 11
+configure	W	:SYST:MOD? 11
+configure	R	1
+configure	W	:SYST:FREQ:MAX? 11
+configure	R	6e9
+configure	W	:SYST:FREQ:MIN? 11
+configure	R	1e7
+configure	W	:SYST:FREQ 1000000000.0, 11
+configure	W	:SYST:FREQ? 11
+configure	R	1000000000.0
+configure	W	:SYST:ERR?
+configure	R	0,"No error"
+configure	W	:SYST:LHF? 11
+configure	R	1000000000.0
+configure	W	:SYST:LHF 1000000000.0, 11
+configure	W	:SYST:LHF? 11
+configure	R	1000000000.0
+configure	W	:MEAS:RDY? 11
+configure	R	1
+configure	W	:MEAS:AUTOVBW 1, 11
+configure	W	:SYST:ERR?
+configure	R	0,"No error"
+p1.measure	W	:MEAS:ALL? 11
+p1.measure	R	-10.5,-20.25,-30.125
+p1.call	V	[-10.5, -20.25]
+p2.measure	W	:MEAS:ALL? 11
+p2.measure	R	-10.5,-20.25,-30.125
+p2.call	V	[-10.5, -20.25]
+deinitialize	W	:SYST:ERR?
+deinitialize	R	0,"No error"
