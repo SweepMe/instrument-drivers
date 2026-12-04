@@ -61,7 +61,7 @@ The comparison (`trace_diff.py`) ignores what does not change the behaviour:
   numeric suffix 1 (`TRIGger1:MODE` is `TRIGger:MODE`);
 - integer enum members passed to a library count as their number;
 - `ON`/`OFF` against `1`/`0`;
-- how numbers are written (`1`, `1.0`, `1E0`);
+- how numbers are written (`1`, `1.0`, `1E0`), also with a unit right after them (`1E-6S` is `1E-06S`);
 - commands chained with `;` count as separate commands;
 - bytes that are plain text count like the same text written to a port;
 - reads count only as "a read happened", because the answers follow from what was written;
