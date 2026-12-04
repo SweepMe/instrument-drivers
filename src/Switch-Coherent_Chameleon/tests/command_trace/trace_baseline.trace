@@ -1,0 +1,110 @@
+# driver: Switch-Coherent_Chameleon
+# parameter: Close shutter while tuning = True
+# parameter: Open shutter at start = True
+# parameter: Close shutter at end = True
+# parameter:  = None
+# parameter: Modelock search timeout in s = '10.0'
+# parameter: Alignment mode = False
+# parameter: SweepMode = 'Wavelength in nm'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM5'
+# parameter: Device = 'Switch-Coherent_Chameleon'
+parameters	O	variables=['Wavelength', 'Shutter open', 'Power', 'Mode locked']
+parameters	O	units=['nm', '', 'mW', '']
+port	P	EOL='\\r\\n'
+port	P	baudrate=19200
+port	P	timeout=10
+initialize	W	ECHO=0
+initialize	R	
+initialize	W	PROMPT=0
+initialize	R	
+initialize	W	?F
+initialize	R	System OK
+initialize	W	?K
+initialize	R	1
+initialize	W	?L
+initialize	R	1
+initialize	W	?S
+initialize	R	1
+configure	W	?ALIGN
+configure	R	0
+configure	W	SHUTTER=1
+configure	R	
+poweron	W	Laser=1
+poweron	R	
+p1.apply	W	SHUTTER=0
+p1.apply	R	
+p1.apply	W	?ALIGN
+p1.apply	R	0
+p1.apply	W	WAVELENGTH=700
+p1.apply	R	
+p1.reach	W	?TS
+p1.reach	R	0
+p1.reach	W	?MDLK
+p1.reach	R	1
+p1.reach	W	SHUTTER=1
+p1.reach	R	
+p1.reach	W	?L
+p1.reach	R	1
+p1.call	W	?VW
+p1.call	R	700
+p1.call	W	?S
+p1.call	R	1
+p1.call	W	PRINT UF POWER
+p1.call	R	1234.56
+p1.call	V	[700, True, 1234.56, True]
+p2.apply	W	SHUTTER=0
+p2.apply	R	
+p2.apply	W	?ALIGN
+p2.apply	R	0
+p2.apply	W	WAVELENGTH=750
+p2.apply	R	
+p2.reach	W	?TS
+p2.reach	R	0
+p2.reach	W	?MDLK
+p2.reach	R	1
+p2.reach	W	SHUTTER=1
+p2.reach	R	
+p2.reach	W	?L
+p2.reach	R	1
+p2.call	W	?VW
+p2.call	R	750
+p2.call	W	?S
+p2.call	R	1
+p2.call	W	PRINT UF POWER
+p2.call	R	1234.56
+p2.call	V	[750, True, 1234.56, True]
+p3.apply	W	SHUTTER=0
+p3.apply	R	
+p3.apply	W	?ALIGN
+p3.apply	R	0
+p3.apply	W	WAVELENGTH=800
+p3.apply	R	
+p3.reach	W	?TS
+p3.reach	R	0
+p3.reach	W	?MDLK
+p3.reach	R	1
+p3.reach	W	SHUTTER=1
+p3.reach	R	
+p3.reach	W	?L
+p3.reach	R	1
+p3.call	W	?VW
+p3.call	R	800
+p3.call	W	?S
+p3.call	R	1
+p3.call	W	PRINT UF POWER
+p3.call	R	1234.56
+p3.call	V	[800, True, 1234.56, True]
+poweroff	W	SHUTTER=0
+poweroff	R	
+deinitialize	W	?F
+deinitialize	R	System OK
+disconnect	W	SHUTTER=0
+disconnect	R	
