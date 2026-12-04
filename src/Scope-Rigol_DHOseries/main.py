@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -26,25 +26,128 @@
 # SOFTWARE.
 
 # SweepMe! driver
-# *Module: Scope
+# * Module: Scope
 # * Instrument: Rigol DHO1000 Series
 
+"""SweepMe! Scope driver for the Rigol DHO1000 series oscilloscopes."""
+
+from __future__ import annotations
 
 import time
+from typing import Annotated, Any, Literal
 
 import numpy as np
+from pysweepme.commands import Elements, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+Seconds = Annotated[float, Unit("s")]
+SecondsPerDivision = Annotated[float, Unit("s/div")]
+Volts = Annotated[float, Unit("V")]
+VoltsPerDivision = Annotated[float, Unit("V/div")]
+Voltages = Annotated[np.ndarray, Elements(Volts)]
+Bits = Annotated[int, Unit("bit")]
+Channel = Annotated[int, Selector(), Range(1, 4)]
+TriggerSource = Literal["CHAN1", "CHAN2", "CHAN3", "CHAN4", "EXT", "ACL"]
+TriggerCoupling = Literal["AC", "DC", "LFReject", "HFReject"]
+TriggerSlope = Literal["POS", "NEG"]
+TriggerSweep = Literal["AUTO", "NORM", "SING"]
+AcquisitionType = Literal["NORM", "PEAK", "AVER", "HRES"]
+WaveformFormat = Literal["ASC", "BYTE", "WORD"]
+WaveformMode = Literal["NORM", "MAX", "RAW"]
+
+AS_IS = "As is"
+"""GUI option that leaves the setting of the instrument unchanged."""
+
+TRIGGER_SLOPES: dict[str, str] = {AS_IS: "", "Rising": "POS", "Falling": "NEG"}
+
+TRIGGER_SOURCES: dict[str, str] = {
+    AS_IS: "",
+    "CHAN1": "CHAN1",
+    "CHAN2": "CHAN2",
+    "CHAN3": "CHAN3",
+    "CHAN4": "CHAN4",
+    "EXT": "EXT",
+    "ACL": "ACL",
+}
+
+TRIGGER_COUPLINGS: dict[str, str] = {
+    AS_IS: "",
+    "AC": "AC",
+    "DC": "DC",
+    "LFReject": "LFReject",
+    "HFReject": "HFReject",
+}
+
+# Time range type -> the divisor from the GUI value to the time scale in s/div (10 horizontal divisions)
+TIME_RANGE_TYPES: dict[str, int] = {"Time range in s": 10, "Time scale in s/div": 1}
+
+TIME_RANGE_VALUES: list[str] = [
+    AS_IS,
+    "20e-09",
+    "50e-09",
+    "100e-09",
+    "200e-09",
+    "500e-09",
+    "1e-06",
+    "2e-06",
+    "5e-06",
+    "10e-06",
+    "20e-06",
+    "50e-06",
+    "100e-06",
+    "200e-06",
+    "500e-06",
+    "1e-03",
+    "2e-03",
+    "5e-03",
+    "10e-03",
+    "20e-03",
+    "50e-03",
+    "100e-03",
+    "200e-03",
+]
+
+# ADC resolution in bit; 14 and 16 bit use the bandwidth limited high resolution acquisition
+ADC_RESOLUTIONS: dict[str, int] = {"12bit": 12, "14bit BW limited": 14, "16bit BW limited": 16}
+
+# Acquisition -> starts continuous (:RUN) or single (:SING) acquisitions; "As is" starts none
+ACQUISITIONS: dict[str, str] = {AS_IS: "", "Continuous": "continuous", "Single": "single"}
+
+AVERAGES: list[str] = ["None", "2", "4", "8", "16", "32", "64", "128", "256", "512", "1024"]
+
+# The vertical range covers 8 divisions; the channel scale is the range divided by 8
+VOLTAGE_RANGE_TYPES: list[str] = ["Voltage range in V"]
+
+CHANNEL_RANGES: list[str] = ["2e-2", "4e-2", "8e-2", "2e-1", "4e-1", "8e-1", "2", "4", "8", "20", "40", "80", "200"]
+
+CHANNELS: range = range(1, 5)
+"""The analog channels offered in the GUI."""
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
+
+
+def to_float(key: str, text: Any) -> float:  # noqa: ANN401 - a GUI value of any type
+    """Convert a GUI value to float, or raise a ValueError naming the field."""
+    try:
+        return float(text)
+    except (TypeError, ValueError) as e:
+        msg = f"{key} must be a number, not '{text}'."
+        raise ValueError(msg) from e
 
 
 class Device(EmptyDevice):
+    """Driver for the Rigol DHO1000 series oscilloscopes; basic functionality only."""
 
-    description = """
-                     Basic functionality only.
-                  """
-
-    def __init__(self):
-
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
+        super().__init__()
 
         self.shortname = "DHO1000"
 
@@ -58,303 +161,388 @@ class Device(EmptyDevice):
         self.port_identifications = ["RIGOL,DHO1*"]
 
         self.port_properties = {
-                                "timeout": 10.0,
-                                }
+            "timeout": 10.0,
+        }
 
+        # GUI parameters, converted and checked in configure()
+        self.gui_parameters: dict[str, Any] = {}
+        self.channels: list[int] = []
+        self.trigger_source: str = ""
+        self.trigger_coupling: str = ""
+        self.trigger_slope: str = ""
+        self.trigger_level: float = 0.0
+        self.trigger_delay: float = 0.0
+        self.trigger_timeout: float = 3.0
+        self.time_scale: float | None = None
+        self.time_offset: float | None = 0.0
+        self.adc_resolution: int = 12
+        self.acquisition: str = ""
+        self.average_count: int | None = None
+        self.channel_scales: dict[int, float] = {}
+        self.channel_offsets: dict[int, float | None] = {}
 
-        self.commands = {
-                        "Channel 1": "CH1",
-                        "Channel 2": "CH2",
-                        "Channel 3": "CH3",
-                        "Channel 4": "CH4",
-                        "External": "EXT",
-                        "Line": "ACL",
-                        "None": "NONE",
-                        "Rising": "POS",
-                        "Falling": "NEG",
-                        }
+        # measured data
+        self.timecode: np.ndarray = np.zeros(0)
+        self.voltages: np.ndarray = np.zeros((0, 0))
 
-        self.aquisitiontypes = {
-                                "As is": "As is",
-                                "Continuous": ":RUN",
-                                "Single": ":SING",
-                                }
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
+        # The sampling rate can only be queried: the DHO sets it from the memory depth and the time scale.
+        gui_parameters: dict[str, Any] = {
+            "SweepMode": ["None"],
+            "TriggerSlope": list(TRIGGER_SLOPES),
+            "TriggerSource": list(TRIGGER_SOURCES),
+            "TriggerCoupling": list(TRIGGER_COUPLINGS),
+            "TriggerLevel": 0,
+            "TriggerDelay": 0,
+            "TriggerTimeout": 3,
+            "TimeRange": list(TIME_RANGE_TYPES),
+            "TimeRangeValue": TIME_RANGE_VALUES,
+            "TimeOffsetValue": 0.0,
+            "ADCResolution": list(ADC_RESOLUTIONS),
+            "Acquisition": list(ACQUISITIONS),
+            "Average": AVERAGES,
+            "VoltageRange": VOLTAGE_RANGE_TYPES,
+        }
 
-    def set_GUIparameter(self):
+        for i in CHANNELS:
+            gui_parameters[f"Channel{i}"] = i == 1
+            gui_parameters[f"Channel{i}_Name"] = f"CH{i}"
+            gui_parameters[f"Channel{i}_Range"] = CHANNEL_RANGES
+            gui_parameters[f"Channel{i}_Offset"] = 0.0
 
-        gui_parameter = {
-                         "SweepMode": ["None"],
+        return gui_parameters
 
-                         "TriggerSlope": ["As is", "Rising", "Falling"],
-                         "TriggerSource": ["As is", "CHAN1", "CHAN2", "CHAN3", "CHAN4", "EXT", "ACL"],
-                         "TriggerCoupling": ["As is", "AC", "DC", "LFReject", "HFReject"],
-                         "TriggerLevel": 0,
-                         "TriggerDelay": 0,
-                         "TriggerTimeout": 3,
-                         "TimeRange": ["Time range in s", "Time scale in s/div"],
-                         "TimeRangeValue": ["As is", "20e-09", "50e-09", "100e-09", "200e-09", "500e-09", \
-                         "1e-06", "2e-06", "5e-06", "10e-06", "20e-06", "50e-06", "100e-06", "200e-06", "500e-06", \
-                         "1e-03", "2e-03", "5e-03", "10e-03", "20e-03", "50e-03", "100e-03", "200e-03"],
-                         "TimeOffsetValue": 0.0,
-                         "ADCResolution": ["12bit", "14bit BW limited", "16bit BW limited"],
-                         #"SamplingRate": int(16e9), #just supported as a query by SCPI command set; Rigol sets sampling rate via SCPI in relation to chosen memory depth and timebase scale
-                         "Acquisition": list(self.aquisitiontypes.keys()),
-                         "Average": ["None", "2", "4", "8", "16", "32", "64", "128", "256", "512", "1024"],
-                         "VoltageRange": ["Voltage range in V"],
-                       }
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set one returned variable per selected channel."""
+        self.gui_parameters = parameters
 
-        for i in range(1,5):
-            gui_parameter["Channel%i" % i] = i == 1
-            gui_parameter["Channel%i_Name" % i] = "CH%i" % i
-            gui_parameter["Channel%i_Range" % i] = ["2e-2", "4e-2", "8e-2", "2e-1", "4e-1", "8e-1", "2", "4", "8", "20", "40", "80", "200"]
-            gui_parameter["Channel%i_Offset" % i] = 0.0
-
-        return gui_parameter
-
-
-    def get_GUIparameter(self, parameter: dict):
-
-        self.triggersource = parameter["TriggerSource"]
-        self.triggercoupling = parameter["TriggerCoupling"]
-        self.triggerslope = parameter["TriggerSlope"]
-        self.triggerlevel = parameter["TriggerLevel"]
-        self.triggerdelay = parameter["TriggerDelay"]
-        self.triggertimeout = int(parameter["TriggerTimeout"])
-        self.adcresolution = parameter["ADCResolution"]
-        self.aquisitiontype = parameter["Acquisition"]
-
-        self.timerange = parameter["TimeRange"]
-        self.timerangevalue = parameter["TimeRangeValue"]
-        self.timeoffsetvalue = parameter["TimeOffsetValue"]
-        #self.samplingrate = parameter["SamplingRate"]
-
-        self.average = parameter["Average"]
+        self.variables = ["Time"]
+        self.units = ["s"]
+        self.plottype = [True]
+        self.savetype = [True]
 
         self.channels = []
-        self.channel_names = {}
-        self.channel_ranges = {}
-        self.channel_divs = {}
-        self.channel_offsets = {}
-
-        for i in range(1,5):
-
-            if parameter["Channel%i" % i]:
+        for i in CHANNELS:
+            if parameters.get(f"Channel{i}", i == 1):
                 self.channels.append(i)
-
-                self.variables.append(self.commands["Channel %i" % i] + " " + parameter["Channel%i_Name" % i])
+                self.variables.append(f"CH{i} {parameters.get(f'Channel{i}_Name', f'CH{i}')}")
                 self.units.append("V")
                 self.plottype.append(True)
                 self.savetype.append(True)
 
-                self.channel_names[i] = parameter["Channel%i_Name" % i]
-                self.channel_ranges[i] = float(parameter["Channel%i_Range" % i])
-                self.channel_divs[i] = self.channel_ranges[i] / 8
-                self.channel_offsets[i] = parameter["Channel%i_Offset" % i]
+    def initialize(self) -> None:
+        """Clear the screen, stop running acquisitions and select the waveform transfer."""
+        # The driver does not reset the instrument, so that the user can change options manually.
 
+        # Clears the waveform on the screen and, not documented in the programming manual, also in the memory.
+        # Without it, a run that times out without a trigger returns the waveform of the last successful run again.
+        self.clear_display()
 
-    def initialize(self):
-        # This driver does not use Reset yet so that user can do measurements with changing options manually
-        #self.port.write("*RST")
+        # stops running acquisitions, if any are active
+        self.stop_acquisition()
 
-        # clears waveform on screen;
-        # IMPORTANT! While it is not documented in the programming manual, this also seems to clear the waveform in the memory.
-        # If this step is skipped and the driver is run without a successful trigger, essentially running into timeout,
-        # it will return the same waveform again that was aquired on the last successful run before as that is still persistent in memory.
-        self.port.write(":CLE")
+        # ASCII instead of BYTE or WORD
+        self.set_waveform_format("ASC")
+        # normal waveform capture: the screen content
+        self.set_waveform_mode("NORM")
 
-        # stops running aquisitions, if any are active
-        self.port.write(":STOP")
+    def configure(self) -> None:  # noqa: C901, PLR0912 - one block per GUI setting, in the order they are sent
+        """Convert and check the GUI values, then write them to the instrument."""
+        self._read_gui_parameters()
 
-        if len(self.channels) == 0:
-            msg=("Please select at least one channel to be read out")
-            raise Exception(msg)
-
-        # sets encoding to ASCii insetad of BYTE or WORD
-        self.port.write("WAV:FORM ASC")
-        # normal waveform capture, means capturing screen content
-        self.port.write("WAV:MODE NORM")
-
-
-    def configure(self):
-
-        ### Acquisition ###
-        # setting averaging and bit depth for aquisition
-        if self.adcresolution.startswith("12"):
-            # activate AVERAGING function in standard 12bit ADC resolution mode, the only one wherein it is allowed
-            if self.average !="None":
-                self.port.write("ACQ:TYPE AVER")
-                self.port.write("ACQ:AVER %s" % self.average)
+        # Acquisition
+        if self.adc_resolution == 12:  # noqa: PLR2004 - the standard ADC resolution
+            # averaging is only allowed with the standard 12 bit ADC resolution
+            if self.average_count is not None:
+                self.set_acquisition_type("AVER")
+                self.set_average_count(self.average_count)
         else:
-            # if in any other ADC resolution than 12bit, throw an error if AVERAGING is selected
-            if self.average !="None":
-                msg=("This scope does not allow combining averaging with HighRes ADC mode")
-                raise Exception(msg)
+            # the bandwidth limited high resolution mode for a bit depth higher than 12
+            self.set_acquisition_type("HRES")
+            self.set_adc_resolution(self.adc_resolution)
 
-            # use BW limited HighRes Mode if bit depth higher than 12 is selected and AVERAGING is not activated
-            self.port.write("ACQ:TYPE HRES")
-            # use only first two letters to extract bit depth and use it as SCPI command parameter
-            self.port.write("ACQ:BITS %.2s" % self.adcresolution)
+        # sets the memory depth automatically and with that the sampling rate as well
+        self.set_memory_depth_auto()
 
-        # sets the memory depth automatically and with that, sampling rate as well
-        self.port.write("ACQ:MDEP AUTO")
+        # Trigger
+        if self.trigger_coupling:
+            self.set_trigger_coupling(self.trigger_coupling)  # type: ignore[arg-type]  # checked by lookup()
 
-        ### Trigger ###
-        # setting trigger coupling
-        self.port.write("TRIG:COUP %s" % self.triggercoupling)
+        if self.trigger_source:
+            self.set_trigger_source(self.trigger_source)  # type: ignore[arg-type]  # checked by lookup()
 
-        # setting trigger slope and level
-        if self.triggersource == "As is":
-            pass
-        else:
-            self.port.write("TRIG:EDGE:SOUR %s" % self.triggersource)
+        self.set_trigger_level(self.trigger_level)
 
-        # set trigger level and makes sure its format fits into SCPI standard
-        self.port.write("TRIG:EDGE:LEV %s" % str("{:.4E}".format(float(self.triggerlevel))))
+        if self.trigger_slope:
+            self.set_trigger_slope(self.trigger_slope)  # type: ignore[arg-type]  # checked by lookup()
 
-        # set trigger slope
-        if self.triggerslope == "As is":
-            pass
-        elif self.triggerslope== "Rising":
-            self.port.write("TRIG:EDGE:SLOP POS")
-        elif self.triggerslope == "Falling":
-            self.port.write("TRIG:EDGE:SLOP NEG")
+        # NORMAL sweep (only triggered events) instead of AUTO for continuous triggering
+        if self.acquisition == "continuous":
+            self.set_trigger_sweep("NORM")
 
-        # makes sure that NORMAL sweep (showing only triggered events) instead of AUTO is chosen for continuous triggering
-        if self.aquisitiontype == "Continuous":
-            self.port.write("TRIG:SWE NORM")
+        # Time range
+        if self.time_scale is not None:
+            self.set_time_scale(self.time_scale)
 
-        ### Time range ###
-        # setting time range
-        if self.timerangevalue == "As is":
-            pass
-        else:
-            t_s = str("{:.3E}".format(float(self.timerangevalue)/10))
-            t_div = str("{:.3E}".format(float(self.timerangevalue)))
+        if self.time_offset is not None:
+            self.set_time_offset(self.time_offset)
 
-        if self.timerange == "Time range in s":
-            # set timebase range
-            self.port.write("TIM:MAIN:SCAL %s" % t_s)
-        elif self.timerange == "Time scale in s/div":
-            # set timebase scale
-            self.port.write("TIM:MAIN:SCAL %s" % t_div)
-
-        # setting timebase offset
-        self.port.write("TIM:MAIN:OFFS %s" % self.timeoffsetvalue)
-
-        ### Channel properties ###
-        # switch display of channels on/off and set vertical properties
-        for i in range(1,5):
+        # only the selected channels are displayed
+        for i in CHANNELS:
             if i in self.channels:
-                # turn on selected channels
-                self.port.write("CHAN%s:DISP ON" % i)
-                self.port.write("CHAN%s:SCAL %s" % (i, self.channel_divs[i]))
-                # scale of channel
-                if self.channel_offsets[i] != "As is":
-                    # define offset of channel
-                    self.port.write("CHAN%s:OFFS %s" % (i, self.channel_offsets[i]))
+                self.set_channel_display(i, True)
+                self.set_channel_scale(i, self.channel_scales[i])
+                channel_offset = self.channel_offsets[i]
+                if channel_offset is not None:
+                    self.set_channel_offset(i, channel_offset)
             else:
-                # turn off unselected channels
-                self.port.write("CHAN%s:DISP OFF" % i)
+                self.set_channel_display(i, False)
 
+    def measure(self) -> None:
+        """Start the acquisition, wait for the trigger and read the waveforms of the selected channels."""
+        time.sleep(self.trigger_delay)
 
-    def apply(self):
-        pass
-
-    def measure(self):
-
-        time.sleep(float(self.triggerdelay))
-        trigcounter = 0
-
-        # setting trigger sweep mode / trigger aquisition
-        if self.aquisitiontype == "As is":
-            pass
-        else:
-            if self.average !="None" and self.aquisitiontype == "Single":
-                msg=("Averaging has to be used with continuous triggering")
-                raise Exception(msg)
-            # will execute either :RUN oder :SINGle SCPI command depending on choice of aquisition type (continuous or single)
-            self.port.write("%s" % self.aquisitiontypes[self.aquisitiontype])
+        if self.acquisition == "continuous":
+            self.run_continuous()
+        elif self.acquisition == "single":
+            self.run_single()
 
         time.sleep(0.4)
-        # The RIGOL does not allow to determine the amount of successful acquired averaging samples.
-        # It also returns TD for trigger status during continuous triggering when a trigger was successful, but already waiting for a new one.
-        # Therefore, the only solution is to STOP the scope after a manual set trigger timeout period which has to be adjusted accordingly.
-        # For normal (non-averaging) use, this is not a problem.
+        self._wait_for_trigger()
 
-        while True:
-            # check if trigger counter ran into timeout limit;
-            if trigcounter >= self.triggertimeout:
-                self.port.write(":STOP")
-                break
+        # the preamble describes the stored waveform: format, type, points, count, x increment, x origin, ...
+        preamble = self.get_waveform_preamble()
+        x_increment = float(preamble[4])
+        x_origin = float(preamble[5])
 
-            # query the status of the trigger to determine success of triggering
-            self.port.write("TRIG:STAT?")
-            triggerstat=self.port.read()
-            # observing the trigger status in the debug window
-            print ("Trigger Status: ", triggerstat)
-            # check if trigger is still running; for exiting SINGLE triggering as well as manual stopping the scope via button on instrument
-            # also: trigger status TD is only available shortly after triggering. For events with a low frequency of appearance, TD trigger state might be missed and exiting relies on the timeout counter.
-            if triggerstat == "STOP":
-                break
-            # check if an event was triggered in CONTINUOUS mode
-            elif self.aquisitiontype.startswith("Cont") == 1 and triggerstat == "TD":
-                break
-            else:
-                trigcounter += 1
-                time.sleep(1)
+        for column, channel in enumerate(self.channels):
+            self.set_waveform_channel(channel)
+            data = self.fetch_waveform()
 
+            if column == 0:
+                number_of_points = len(data)
+                self.voltages = np.zeros((number_of_points, len(self.channels)))
+                # The end point x_origin + x_increment * number_of_points makes the step slightly larger than
+                # x_increment; kept as in the tested version of the driver.
+                self.timecode = np.linspace(
+                    x_origin,
+                    x_origin + x_increment * number_of_points,
+                    number_of_points,
+                )
 
-        self.port.write("WAV:PRE?")
-        preamble = self.port.read().split(",")
+            self.voltages[:, column] = data
 
-        # splitting preamble values into seperate variables for further use
-        wav_format=preamble[0]
-        acq_mode=preamble[1]
-        numberpoints=int(preamble[2])
-        av_count=int(preamble[3])
-        x_inc=float(preamble[4])
-        x_orig=float(preamble[5])
-        x_ref=float(preamble[6])
-        y_inc=float(preamble[7])
-        y_orig=float(preamble[8])
-        y_ref=float(preamble[9])
+    def call(self) -> list[Any]:
+        """Return the time and the voltages of the selected channels."""
+        return [self.timecode] + [self.voltages[:, i] for i in range(self.voltages.shape[1])]
 
-        slot = 0
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
 
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
+
+    @command
+    def clear_display(self) -> None:
+        """Clear the waveforms on the screen; this also clears the waveform in the memory."""
+        self.port.write(":CLE")
+
+    @command
+    def run_continuous(self) -> None:
+        """Start continuous acquisitions."""
+        self.port.write(":RUN")
+
+    @command
+    def run_single(self) -> None:
+        """Start a single acquisition."""
+        self.port.write(":SING")
+
+    @command
+    def stop_acquisition(self) -> None:
+        """Stop the acquisition."""
+        self.port.write(":STOP")
+
+    @command
+    def set_waveform_format(self, waveform_format: WaveformFormat) -> None:
+        """Set the data format of the waveform transfer; fetch_waveform reads ASC only."""
+        self.port.write(f"WAV:FORM {waveform_format}")
+
+    @command
+    def set_waveform_mode(self, waveform_mode: WaveformMode) -> None:
+        """Set the waveform mode of the transfer; NORM transfers the waveform shown on the screen."""
+        self.port.write(f"WAV:MODE {waveform_mode}")
+
+    @command
+    def set_acquisition_type(self, acquisition_type: AcquisitionType) -> None:
+        """Set the acquisition type: normal, peak detect, average or high resolution."""
+        self.port.write(f"ACQ:TYPE {acquisition_type}")
+
+    @command
+    def set_average_count(self, average_count: int) -> None:
+        """Set the number of acquisitions that are averaged in the acquisition type AVER."""
+        self.port.write(f"ACQ:AVER {average_count}")
+
+    @command
+    def set_adc_resolution(self, adc_resolution: Bits) -> None:
+        """Set the bit depth of the high resolution acquisition (acquisition type HRES)."""
+        self.port.write(f"ACQ:BITS {adc_resolution}")
+
+    @command
+    def set_memory_depth_auto(self) -> None:
+        """Set the memory depth to AUTO, which also sets the sampling rate."""
+        self.port.write("ACQ:MDEP AUTO")
+
+    @command
+    def set_trigger_coupling(self, trigger_coupling: TriggerCoupling) -> None:
+        """Set the coupling of the trigger."""
+        self.port.write(f"TRIG:COUP {trigger_coupling}")
+
+    @command
+    def set_trigger_source(self, trigger_source: TriggerSource) -> None:
+        """Set the source of the edge trigger."""
+        self.port.write(f"TRIG:EDGE:SOUR {trigger_source}")
+
+    @command
+    def set_trigger_level(self, trigger_level: Volts) -> None:
+        """Set the level of the edge trigger."""
+        self.port.write(f"TRIG:EDGE:LEV {trigger_level:.4E}")
+
+    @command
+    def set_trigger_slope(self, trigger_slope: TriggerSlope) -> None:
+        """Set the slope of the edge trigger: POS rising, NEG falling."""
+        self.port.write(f"TRIG:EDGE:SLOP {trigger_slope}")
+
+    @command
+    def set_trigger_sweep(self, trigger_sweep: TriggerSweep) -> None:
+        """Set the trigger sweep: AUTO, NORM (only triggered events) or SING."""
+        self.port.write(f"TRIG:SWE {trigger_sweep}")
+
+    @command(returns=("trigger_status",), reads="state")
+    def get_trigger_status(self) -> str:
+        """Return the trigger status, e.g. TD (triggered), WAIT, RUN, AUTO or STOP."""
+        return self.port.query("TRIG:STAT?")
+
+    @command
+    def set_time_scale(self, time_scale: SecondsPerDivision) -> None:
+        """Set the horizontal time scale per division of the main timebase."""
+        self.port.write(f"TIM:MAIN:SCAL {time_scale:.3E}")
+
+    @command
+    def set_time_offset(self, time_offset: Seconds) -> None:
+        """Set the time offset of the main timebase."""
+        self.port.write(f"TIM:MAIN:OFFS {time_offset}")
+
+    @command
+    def set_channel_display(self, channel: Channel, channel_display: bool) -> None:
+        """Switch the display of a channel on or off."""
+        self.port.write(f"CHAN{channel}:DISP {'ON' if channel_display else 'OFF'}")
+
+    @command
+    def set_channel_scale(self, channel: Channel, channel_scale: VoltsPerDivision) -> None:
+        """Set the vertical scale per division of a channel."""
+        self.port.write(f"CHAN{channel}:SCAL {channel_scale}")
+
+    @command
+    def set_channel_offset(self, channel: Channel, channel_offset: Volts) -> None:
+        """Set the vertical offset of a channel."""
+        self.port.write(f"CHAN{channel}:OFFS {channel_offset}")
+
+    @command(returns=("waveform_preamble",), reads="last")
+    def get_waveform_preamble(self) -> list[str]:
+        """Return the fields of the waveform preamble, which describes the stored waveform."""
+        return self.port.query("WAV:PRE?").split(",")
+
+    @command
+    def set_waveform_channel(self, waveform_channel: int) -> None:
+        """Select the channel whose waveform fetch_waveform reads."""
+        self.port.write(f"WAV:SOUR CHAN{waveform_channel}")
+
+    @command(returns=("voltage",), reads="last")
+    def fetch_waveform(self) -> Voltages:
+        """Return the voltages of the waveform of the selected channel (ASC format)."""
+        return np.array(self.port.query("WAV:DATA?").split(","), dtype=float)
+
+    # --- Helpers ---
+
+    def _read_gui_parameters(self) -> None:
+        """Convert and check the GUI parameters."""
+        parameters = self.gui_parameters
+
+        if len(self.channels) == 0:
+            msg = "Please select at least one channel to be read out."
+            raise ValueError(msg)
+
+        self.trigger_source = lookup(TRIGGER_SOURCES, "Trigger source", parameters.get("TriggerSource", AS_IS))
+        self.trigger_coupling = lookup(TRIGGER_COUPLINGS, "Trigger coupling", parameters.get("TriggerCoupling", AS_IS))
+        self.trigger_slope = lookup(TRIGGER_SLOPES, "Trigger slope", parameters.get("TriggerSlope", AS_IS))
+        self.trigger_level = to_float("Trigger level", parameters.get("TriggerLevel", 0))
+        self.trigger_delay = to_float("Trigger delay", parameters.get("TriggerDelay", 0))
+        self.trigger_timeout = to_float("Trigger timeout", parameters.get("TriggerTimeout", 3))
+
+        time_range_divisor = lookup(TIME_RANGE_TYPES, "Time range", parameters.get("TimeRange", "Time range in s"))
+        time_range_value = parameters.get("TimeRangeValue", AS_IS)
+        if time_range_value == AS_IS:
+            self.time_scale = None
+        else:
+            self.time_scale = to_float("Time range value", time_range_value) / time_range_divisor
+
+        time_offset = parameters.get("TimeOffsetValue", 0.0)
+        # an empty field or "As is" leaves the offset unchanged
+        self.time_offset = None if time_offset in (AS_IS, "") else to_float("Time offset", time_offset)
+
+        self.adc_resolution = lookup(ADC_RESOLUTIONS, "ADC resolution", parameters.get("ADCResolution", "12bit"))
+        self.acquisition = lookup(ACQUISITIONS, "Acquisition", parameters.get("Acquisition", AS_IS))
+
+        average = parameters.get("Average", "None")
+        if average == "None":
+            self.average_count = None
+        else:
+            try:
+                self.average_count = int(average)
+            except (TypeError, ValueError) as e:
+                msg = f"Average must be 'None' or a whole number, not '{average}'."
+                raise ValueError(msg) from e
+            if self.adc_resolution != 12:  # noqa: PLR2004 - the standard ADC resolution
+                msg = (
+                    f"Averaging is only possible with the ADC resolution '12bit', not with "
+                    f"'{parameters.get('ADCResolution')}'. Set Average to 'None' or the ADC resolution to '12bit'."
+                )
+                raise ValueError(msg)
+            if self.acquisition == "single":
+                msg = "Averaging needs the acquisition 'Continuous'. Set Average to 'None' or choose 'Continuous'."
+                raise ValueError(msg)
+
+        self.channel_scales = {}
+        self.channel_offsets = {}
         for i in self.channels:
-            if "inputarray" in locals():
-                del inputarray
+            channel_range = to_float(f"Channel {i} range", parameters.get(f"Channel{i}_Range", CHANNEL_RANGES[0]))
+            # the vertical range covers 8 divisions
+            self.channel_scales[i] = channel_range / 8
+            offset = parameters.get(f"Channel{i}_Offset", 0.0)
+            # an empty field or "As is" leaves the offset unchanged
+            self.channel_offsets[i] = None if offset in (AS_IS, "") else to_float(f"Channel {i} offset", offset)
 
-            #create empty inputarray array
-            inputarray = []
+    def _wait_for_trigger(self) -> None:
+        """Poll the trigger status once per second; stop the acquisition after the trigger timeout or a run stop."""
+        # The DHO cannot report the number of acquired averages, and during continuous triggering it reports TD
+        # also when a trigger was successful but it already waits for the next one. Therefore, the acquisition is
+        # stopped after the trigger timeout, which has to be adjusted to the averaging. Without averaging, a
+        # successful trigger ends the wait.
+        trigger_counter = 0
+        while True:
+            if trigger_counter >= self.trigger_timeout or self.is_run_stopped():
+                self.stop_acquisition()
+                break
 
-            # select channel to be read
-            self.port.write("WAV:SOUR CHAN%s" % i)
-
-            self.port.write("WAV:DATA?")
-            inputarray=self.port.read().split(",")
-
-            # only for first measurement
-            if slot == 0:
-                # number of measured channels
-                channels = len(self.channels)
-                # generate empty array of correct size for channels + data
-                self.voltages = np.zeros((len(inputarray), len(self.channels)))
-                # generate linear time array FROM, TO, STEPSAMOUNT
-                self.timecode = np.linspace(x_orig, (x_orig+x_inc*(len(inputarray))), len(inputarray))
-
-            data = []
-            for n in np.arange(len(inputarray)):
-                # sort the values as data
-                data.append(inputarray[n])
-
-            # convert list to data array
-            data = np.array(data)
-
-            # inputs voltage data for channel i into correct column of data array
-            self.voltages[:, slot] = data
-            # set correct column for next channel
-            slot += 1
-
-    def call(self):
-        return [self.timecode] + [self.voltages[:,i] for i in range(self.voltages.shape[1])]
+            trigger_status = self.get_trigger_status()
+            debug(f"Trigger status: {trigger_status}")
+            # STOP: a single acquisition is done or the scope was stopped at the instrument.
+            # TD is reported only shortly after a trigger; rare events can be missed and then end with the timeout.
+            if trigger_status == "STOP":
+                break
+            if self.acquisition == "continuous" and trigger_status == "TD":
+                break
+            trigger_counter += 1
+            time.sleep(1)
