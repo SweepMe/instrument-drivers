@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2021 SweepMe! GmbH
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,605 +26,318 @@
 # SOFTWARE.
 
 
-# SweepMe! device class
-# Type: Switch
-# Device: Nanotec SMCI
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Nanotec SMCI
 
+from __future__ import annotations
 
-from ErrorMessage import error, debug
+from typing import Any
 
-from EmptyDeviceClass import EmptyDevice # Class comes with SweepMe!
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+CHANNELS = list(range(1, 256))
+RAMP_MODES = {
+    0: "Trapez",
+    1: "Sinus",
+    2: "Jerkfree",
+}
+# position modes: 1 relative, 2 absolute, 3 internal reference move, 4 external reference move
+RELATIVE_MODE = 1
+ABSOLUTE_MODE = 2
+EXTERNAL_REFERENCE_MODE = 4
+SPEED_MODE = 5
 
 
 class Device(EmptyDevice):
+    """Driver for the Nanotec SMCI stepper motor controllers; positions are given in steps in absolute mode."""
 
-    description =   """
-                    <p><strong>Usage</strong></p>
-                    <ul>
-                    <li>Position values are given in steps in absolute mode.</li>
-                    <li>This driver does not support all motor parameters. Use the software NanoPro 1.70 to adjust other parameters and write them to the memory of the motor controller.</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Caution</strong></p>
-                    <ul>
-                    <li>Before you use this driver, please make sure that the motor controller is correctly configured. For example, home positioning (reference mode) only works if all end position switches are set in the right manner.</li>
-                    </ul>
-                    <ul>
-                    <li>Reference mode is done with the set moving direction. If this direction is changed in the memory of the motor controller to wrong direction, accidental moves can happen as no reference switch is found in the other direction or the reference position is incorrect!</li>
-                    </ul>
-                    """
+    def __init__(self) -> None:
+        """Define the port and the variables."""
+        super().__init__()
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
-        
-        self.shortname = "SMCI" # short name will be shown in the sequencer
-        self.variables = ["Position"] # define as many variables you need
-        self.units = ["steps"] # make sure that you have as many units as you have variables
-        self.plottype = [True]   # True to plot data, corresponding to self.variables
-        self.savetype = [True]   # True to save data, corresponding to self.variables
-        
-        
-        ### use/uncomment the next line to use the port manager
-        self.port_manager = True 
-           
-        ### use/uncomment the next line to let SweepMe! search for ports of these types. Also works if self.port_manager is False or commented.
+        self.shortname = "SMCI"
+        self.variables = ["Position"]
+        self.units = ["steps"]
+        self.plottype = [True]
+        self.savetype = [True]
+
+        self.port_manager = True
         self.port_types = ["COM"]
-        
         self.port_properties = {
-                                "baudrate": 115200, # default
-                                "timeout": 10.0,
-                                "EOL": "\r",
-                                }
-                                
-        self._verbose_mode = True
-                                
-        self.ramp_modes = {
-                            0: "Trapez",
-                            1: "Sinus",
-                            2: "Jerkfree",
-                          }
-            
-    def set_GUIparameter(self):
-        
-        GUIparameter = {
-                        "SweepMode": ["Absolute position in steps"],
-                        "Channel": list(range(1, 256, 1)),
-                        
-                        "Minimum frequency in Hz": 400,
-                        "Maximum frequency in Hz": 1000,
-                        "Go home after run": True,
-                        }
+            "baudrate": 115200,  # default
+            "timeout": 10.0,
+            "EOL": "\r",
+        }
 
-        return GUIparameter
+        self.ramp_modes = RAMP_MODES
 
-    def get_GUIparameter(self, parameter):
+        self.channel_string: str = "1"
+        self.frequency_min_string: str = "400"
+        self.frequency_max_string: str = "1000"
+        self.channel: int = 1
+        self.go_home_after_run: bool = True
+        self.frequency_min: int = 400
+        self.frequency_max: int = 1000
 
-        self.channel = int(parameter["Channel"])
-        self.go_home_after_run = parameter["Go home after run"]
-        
-        self.frequency_min = parameter["Minimum frequency in Hz"]
-        self.frequency_max = parameter["Maximum frequency in Hz"]
-        
-    def connect(self):
-        
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": ["Absolute position in steps"],
+            "Channel": CHANNELS,
+            "Minimum frequency in Hz": 400,
+            "Maximum frequency in Hz": 1000,
+            "Go home after run": True,
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store motor address, frequencies and whether to go home after the run."""
+        self.channel_string = str(parameters.get("Channel", 1))
+        self.go_home_after_run = bool(parameters.get("Go home after run", True))
+        self.frequency_min_string = str(parameters.get("Minimum frequency in Hz", 400))
+        self.frequency_max_string = str(parameters.get("Maximum frequency in Hz", 1000))
+
+    def connect(self) -> None:
+        """Check the motor address, read the configuration and reset a position error."""
+        try:
+            self.channel = int(self.channel_string)
+        except ValueError:
+            msg = f"Channel '{self.channel_string}' must be a motor address from 1 to 255."
+            raise ValueError(msg) from None
+
         self.get_firmware()
-        
-        ready, zero, error = self.get_status()
-        
-        if error:
-            self.set_position(0) # if there is an error, we have to reset the position to also remove position error
-        
+
+        _ready, _at_zero, position_error = self.get_status()
+        if position_error:
+            self.set_position(0)  # if there is an error, we have to reset the position to also remove position error
+
         self.get_parameter_configuration()
         self.get_last_error()
-        self.get_position_mode() 
+        self.get_position_mode()
         self.get_direction()
         self.get_move_position()
-        
-        
-    def initialize(self):
-        
-        
-        self.set_automatic_status(0) # this is need to get an automatic status update once the move of the motor has finished
-        self.is_motor_referenced() # needs latest firmware
-        
-        # self.set_direction(0)  # !!! only for now needs to be removed later !!!
-        
-        self.set_maximum_frequency(self.frequency_max)
-        self.set_minimum_frequency(self.frequency_min)
-        
-        self.set_position_mode(4) # change to external reference mode
-        self.start_motor()       
-        self.reach()
-                
-        self.set_position_mode(2) # change to absolute positions
-               
-                
-    def deinitialize(self):
-                
-        if self.go_home_after_run:
-              
-            self.set_move_position(0)
-            self.start_motor()  
-        
-            """
-            self.set_position_mode(4) # change to external reference mode
-            self.start_motor()
-            """
-            # print("Auto status:", self.port.read())
-        
-            self.reach()
-                    
-            self.set_position_mode(2) # change to absolute positions
-            
-            self.stop_motor_decel()   
 
-        
-    def configure(self):
-           
+    def initialize(self) -> None:
+        """Set the frequencies, do the reference move and switch to absolute positions."""
+        try:
+            self.frequency_min = int(float(self.frequency_min_string))
+            self.frequency_max = int(float(self.frequency_max_string))
+        except ValueError:
+            msg = "Minimum and maximum frequency in Hz must be numbers."
+            raise ValueError(msg) from None
+
+        # needed to get an automatic status update once the move of the motor has finished
+        self.set_automatic_status(0)
+        self.is_motor_referenced()  # needs latest firmware
+
         self.set_maximum_frequency(self.frequency_max)
         self.set_minimum_frequency(self.frequency_min)
-        
-    def unconfigure(self):
-        pass
-        # self.stop_motor_decel()
-        
-        
-    def apply(self):
+
+        self.set_position_mode(EXTERNAL_REFERENCE_MODE)
+        self.start_motor()
+        self.reach()
+
+        self.set_position_mode(ABSOLUTE_MODE)
+
+    def deinitialize(self) -> None:
+        """Move to position 0 and stop with deceleration, if selected."""
+        if self.go_home_after_run:
+            self.set_move_position(0)
+            self.start_motor()
+            self.reach()
+            self.set_position_mode(ABSOLUTE_MODE)
+            self.stop_motor_decel()
+
+    def configure(self) -> None:
+        """Set the frequencies."""
+        self.set_maximum_frequency(self.frequency_max)
+        self.set_minimum_frequency(self.frequency_min)
+
+    def apply(self) -> None:
+        """Start the move to the new position."""
         self.set_move_position(int(float(self.value)))
         self.start_motor()
-      
-    def reach(self):
-        # print("Auto status:", self.port.read())
-        
+
+    def reach(self) -> None:
+        """Wait until the controller is ready, i.e. the move is finished."""
         while True:
-            ready, zero, error = self.get_status()
-            
-            # print(ready)
-            
+            ready, _at_zero, position_error = self.get_status()
             if ready:
                 break
-            if error:
-                self.stop_measurement("Error during reaching position")
-                return False
+            if position_error:
+                msg = "Nanotec SMCI: error during reaching position"
+                raise RuntimeError(msg)
 
+    def call(self) -> list[int]:
+        """Return the position."""
+        return [self.get_position()]
 
-    def call(self):
-   
-        pos = self.get_position()
-        
-        return [pos]
-        
-        
-    def write_command(self, cmd, val = ""):
-    
-        self.port.write("#%i"% int(self.channel) + cmd + val)
+    # --- Internal helpers ---
 
+    def _write_command(self, cmd: str, val: str = "") -> None:
+        """Send a command to the motor with the address of the channel."""
+        self.port.write("#%i" % int(self.channel) + cmd + val)  # noqa: UP031
 
-    def get_status(self):
-        """\
-            get status byte with the following bit mask: 
-        
-            Die Bitmaske hat 8 Bit.
-            Bit 0: 1: Steuerung bereit
-            Bit 1: 1: Nullposition erreicht
-            Bit 2: 1: Positionsfehler
-            Bit 3: 1: Eingang 1 ist gesetzt während Steuerung wieder bereit ist. Tritt dann auf, wenn die Steuerung über Eingang 1 gestartet wurde und die Steuerung schneller wieder bereit ist, als der Eingang zurückgesetzt wurde.
-            Bit 4 und 6 sind immer auf 0, Bit 5 und 7 immer auf 1 gestellt.
-            
-        """
-        
-        cmd = "$"
-        self.write_command(cmd)
-            
+    def _query(self, cmd: str, val: str = "", offset: int = 0) -> str:
+        """Send a command and return the answer after the echoed command, skipping offset more characters."""
+        self._write_command(cmd + val)
         answer = self.port.read()
-        self.verboseprint("Status:", answer)
+        debug(f"Nanotec SMCI {cmd}{val}: {answer}")
         index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-        
-        bit_string = '{:08b}'.format(value)[::-1]
-        
-        self.verboseprint("Status:", bit_string)
-        
-        self.verboseprint("Ready:", bit_string[0])
-        self.verboseprint("At zero position:", bit_string[0])
-        self.verboseprint("Position error:", bit_string[2])
-       
+        return answer[index + len(cmd) + offset :]
 
+    # --- Commands ---
+
+    @command(returns=("ready", "at_zero_position", "position_error"), reads="state")
+    def get_status(self) -> tuple[bool, bool, bool]:
+        """Return whether the controller is ready, the zero position is reached and a position error occurred.
+
+        Bit 3 of the status byte is set if the controller was started via input 1 and became ready again before the
+        input was reset. Bits 4 and 6 are always 0, bits 5 and 7 always 1.
+        """
+        bit_string = f"{int(self._query('$')):08b}"[::-1]
         return bit_string[0] == "1", bit_string[1] == "1", bit_string[2] == "1"
-        
-        
-    def set_automatic_status(self, val = 1):
-        """\
-            sets whether the status is automatically sent after the end of a move
 
-            0: don't send status automatically
-            1: send status automatically
+    @command
+    def set_automatic_status(self, automatic_status: int = 1) -> None:
+        """Set whether the status is sent automatically after the end of a move: 0 no, 1 yes."""
+        self._query("J", str(int(automatic_status)))
+
+    @command(returns=("firmware",), reads="state")
+    def get_firmware(self) -> str:
+        """Return the firmware version."""
+        return self._query("v", offset=1)  # +1 to remove space after command v
+
+    @command
+    def set_position_mode(self, position_mode: int) -> None:
+        """Set the position mode.
+
+        1: relative; the move position 's' is relative to the current position, the direction is set with 'd'.
+        2: absolute; the move position 's' is the target position relative to the reference position.
+        3: internal reference move; the motor runs with the minimum frequency in the set direction until it reaches
+           the index of the encoder. Only for motors with encoder.
+        4: external reference move; the motor runs with the maximum frequency in the set direction until it reaches
+           the end switch, then it moves free depending on the end switch behaviour 'l'.
+        5: speed mode, not supported.
         """
-                
-        cmd = "J"
-        self.write_command(cmd + str(int(val)))
-            
-        answer = self.port.read()
-        self.verboseprint("Set automatic status:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
+        position_mode = int(position_mode)
+        if position_mode == SPEED_MODE:
+            msg = "Nanotec SMCI: engine speed mode (p=5) is not supported, yet."
+            raise ValueError(msg)
+        if position_mode < 0 or position_mode > EXTERNAL_REFERENCE_MODE:
+            msg = "Nanotec SMCI: position mode index out of range."
+            raise ValueError(msg)
+        self._query("p", str(position_mode))
 
-    def get_firmware(self):
-        
-        cmd = "v"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Firmware:",answer)
-        
-        index = answer.find(cmd)
-        
-        value = answer[index+len(cmd)+1:] # +1 to remove space after command v
+    @command(returns=("position_mode",), reads="setpoint")
+    def get_position_mode(self) -> int:
+        """Return the position mode, see set_position_mode."""
+        return int(self._query("Zp"))
 
-        return value
-    
-    def set_position_mode(self, val):
-        """ \
-            sets the positions mode with val being in an index from 1 to 4:
-                   
-            1: Relative Positionierung; Der Befehl 2.6.7 Verfahrweg einstellen 's' gibt den Verfahrweg relativ zur aktuellen Position an. Der Befehl 2.6.15 Drehrichtung einstellen 'd' gibt die Richtung an. Der Parameter 2.6.7 Verfahrweg einstellen 's' muss positiv sein.
-            2: Absolute Positionierung; Der Befehl 2.6.7 Verfahrweg einstellen 's' gibt die Zielposition relativ zur Referenzposition an. Der Befehl 2.6.15 Drehrichtung einstellen 'd' wird ignoriert.
-            3: Interne Referenzfahrt; Der Motor läuft mit der unteren Geschwindigkeit in die Richtung, die in Befehl 2.6.15 Drehrichtung einstellen 'd' eingestellt ist, bis er den Indexstrich des Drehgeber erreicht. Danach läuft der Motor eine feste Anzahl von Schritten, so dass er den Indexstrich wieder verlässt. Für die Richtung des Freifahrens siehe Befehl 2.5.9 Endschalterverhalten einstellen 'l'. Dieser Modus macht nur bei Motoren mit eingebautem und angeschlossenem Drehgeber Sinn.
-            4: Externe Referenzfahrt; Der Motor läuft mit der oberen Geschwindigkeit in die Richtung, die in Befehl 2.6.15 Drehrichtung einstellen 'd' eingestellt ist, bis er den Endschalter erreicht hat. Danach wird je nach Einstellung eine Freifahrt durchgeführt. Siehe Befehl 2.5.9 Endschalterverhalten einstellen 'l'.
-            
-            Drehzahlmodus not supported
-            5: Drehzahlmodus; Wird der Motor gestartet, dreht der Motor bis zur Maximaldrehzahl mit der eingestellten Rampe hoch. Änderungen in der Geschwindigkeit oder Drehrichtung werden mit der eingestellten Rampe sofort angefahre
-        """
-        
-        val = int(val)
-        
-        if val == 5:
-            raise ValueError("Nanotec SMCI: engine speed mode (p=5) is not supported, yet.")
-        
-        if val < 0 or val > 4:
-            raise ValueError("Nanotec SMCI: position mode index out of range.")
-        
-        cmd = "p"
-        self.write_command(cmd + str(val))
-            
-        answer = self.port.read()
-        self.verboseprint("Set position mode:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-    
-    def get_position_mode(self):
-        
-        cmd = "Zp"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Position mode", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
-        
-    def set_minimum_frequency(self, val):
-        """ sets the minimum frequency in Hz """
-                
-        cmd = "u"
-        self.write_command(cmd + str(int(val)))
-            
-        answer = self.port.read()
-        self.verboseprint("Set minimum frequency:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
-    
-    def get_minimum_frequency(self):
-        """ gets the minimum frequency in Hz """
-    
-        cmd = "Zu"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Minimum frequency:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value    
-        
-    
-    def set_maximum_frequency(self, val):
-        """ sets the maximum frequency in Hz """
-                
-        cmd = "o"
-        self.write_command(cmd + str(int(val)))
-            
-        answer = self.port.read()
-        self.verboseprint("Set maximum frequency:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
-    
-    def get_maximum_frequency(self):
-        """ gets the maximum frequency in Hz """
-    
-        cmd = "Zu"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Maximum frequency:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value  
-        
-    def set_move_position(self, val):
-        """ sets the move position according to absolute or relative mode that is used when motor is started """
-                
-        cmd = "s"
-        self.write_command(cmd + str(int(val)))
-            
-        answer = self.port.read()
-        self.verboseprint("Set move position:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
-    
-    def get_move_position(self):
-        """ gets the move position according to absolute or relative mode that is when motor is started """
-    
-        cmd = "Zs"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Move position:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
+    @command
+    def set_minimum_frequency(self, minimum_frequency: float) -> None:
+        """Set the minimum frequency in Hz."""
+        self._query("u", str(int(minimum_frequency)))
 
-    def set_direction(self, val):
-        """\
-            sets the rotation direction for relative mode
+    @command(returns=("minimum_frequency",), reads="setpoint")
+    def get_minimum_frequency(self) -> int:
+        """Return the minimum frequency in Hz."""
+        return int(self._query("Zu"))
 
-            0: left
-            1: right
-            
-        """
-        
-        cmd = "d"
-        self.write_command(cmd + str(int(val)))
-            
-        answer = self.port.read()
-        self.verboseprint("Set direction:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-    
-    def set_direction_left(self):
-        """ sets the rotation direction for relative mode to left """
-        
-        return self.set_direction(0)
-        
-    def set_direction_right(self):
-        """ sets the rotation direction for relative mode to right """
-        
-        return self.set_direction(1)
-        
+    @command
+    def set_maximum_frequency(self, maximum_frequency: float) -> None:
+        """Set the maximum frequency in Hz."""
+        self._query("o", str(int(maximum_frequency)))
 
-    
-    def get_direction(self):
-        
-        cmd = "Zd"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Direction:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
-    def start_motor(self):
-        """ starts the motor move with the current set parameters """
-                
-        cmd = "A"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Start motor:", answer)
-           
-    def stop_motor(self, val=0):
-        """\
-            stops the motor move with the following modes:
-            
-            0: quick stop
-            1: stop with deceleration
-        """
-                
-        cmd = "S"
-        self.write_command(cmd+str(int(val)))
-            
-        answer = self.port.read()
-        self.verboseprint("Stop motor:", answer)
-        
-    def stop_motor_quick(self):
-        """ stops the motor quickly """
-        
-        self.stop_motor(0)
-        
-    def stop_motor_decel(self):
-        """ stops the motor with a deceleration phase """
-        
-        self.stop_motor(1)
-        
-        
-    def set_ramp_mode(self, val):
-        """ sets the ramp mode where val ia an index from 0 to 2 """
-        
-        cmd = ":ramp_mode="
-        self.write_command(cmd + str(int(val)))
-            
-        answer = self.port.read()
-        self.verboseprint("Set ramp mode:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
+    @command(returns=("maximum_frequency",), reads="setpoint")
+    def get_maximum_frequency(self) -> int:
+        """Return the maximum frequency in Hz."""
+        return int(self._query("Zo"))
 
-    def get_ramp_mode(self):
-        """ get the current ramp mode """
-        
-        cmd = ":ramp_mode"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Ramp mode:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
-        
-        
-    def set_position(self, val):
-        """ sets the position according to absolute or relative mode """
-        
-        cmd = "D"
-        self.write_command(cmd + str(int(val)))
-            
-        answer = self.port.read()
-        self.verboseprint("Set position:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
-    
-    def get_position(self):
-        """ gets the absolute position of the internal position counter, counter is zeroed after reference move """
-    
-        cmd = "C"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Position:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = int(answer[index+len(cmd):])
-            
-        return value
-        
-    def move_to_position(self):
-        """ move to position by setting by setting move position and start motor """
-        
-        pass
-        
-        
-        
-    def is_motor_referenced(self):
-        """\
-            queries whether motor already did a reference positioning
+    @command
+    def set_move_position(self, move_position: int) -> None:
+        """Set the move position in steps, absolute or relative depending on the position mode, used by start_motor."""
+        self._query("s", str(int(move_position)))
 
-            Return values:
-            
-            0: is not referenced
-            1: is referenced
-            """
-        
-        cmd = ":is_referenced"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Is referenced:", answer)
-       
-        index = answer.find(cmd)
-        value = (answer[index+len(cmd):]) == "1"
-            
-        return value
-        
-        
-    def get_parameter_configuration(self):
-    
-        cmd = "Z|"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Configuration:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = answer[index+len(cmd):]
-            
-        return value
-        
-        
-    def get_last_error(self):
-        
-        cmd = "E"
-        self.write_command(cmd)
-            
-        answer = self.port.read()
-        self.verboseprint("Last error index:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = answer[index+len(cmd):]
-        
-        cmd = "Z"
-        self.write_command(cmd + str(value) + "E")
-            
-        answer = self.port.read()
-        self.verboseprint("Last error:", answer)
-       
-        index = answer.find(cmd)
-        
-        value = answer[index+len(cmd):]
+    @command(returns=("move_position",), reads="setpoint")
+    def get_move_position(self) -> int:
+        """Return the move position in steps that is used when the motor is started."""
+        return int(self._query("Zs"))
 
-        return value
-        
-    def verboseprint(self, *args, **kwargs):
-        if self._verbose_mode:
-            print(*args, **kwargs)
-            
-""" """
+    @command
+    def set_direction(self, direction: int) -> None:
+        """Set the rotation direction for relative mode: 0 left, 1 right."""
+        self._query("d", str(int(direction)))
+
+    @command(kind="run")
+    def set_direction_left(self) -> None:
+        """Set the rotation direction for relative mode to left."""
+        self._query("d", "0")
+
+    @command(kind="run")
+    def set_direction_right(self) -> None:
+        """Set the rotation direction for relative mode to right."""
+        self._query("d", "1")
+
+    @command(returns=("direction",), reads="setpoint")
+    def get_direction(self) -> int:
+        """Return the rotation direction for relative mode: 0 left, 1 right."""
+        return int(self._query("Zd"))
+
+    @command(kind="run")
+    def start_motor(self) -> None:
+        """Start the move with the current parameters."""
+        self._query("A")
+
+    @command
+    def stop_motor(self, stop_mode: int = 0) -> None:
+        """Stop the move: 0 quick stop, 1 stop with deceleration."""
+        self._query("S", str(int(stop_mode)))
+
+    @command(kind="run")
+    def stop_motor_quick(self) -> None:
+        """Stop the motor quickly."""
+        self._query("S", "0")
+
+    @command(kind="run")
+    def stop_motor_decel(self) -> None:
+        """Stop the motor with a deceleration phase."""
+        self._query("S", "1")
+
+    @command
+    def set_ramp_mode(self, ramp_mode: int) -> None:
+        """Set the ramp mode: 0 trapezoid, 1 sine, 2 jerk-free."""
+        self._query(":ramp_mode=", str(int(ramp_mode)))
+
+    @command(returns=("ramp_mode",), reads="setpoint")
+    def get_ramp_mode(self) -> int:
+        """Return the ramp mode: 0 trapezoid, 1 sine, 2 jerk-free."""
+        return int(self._query(":ramp_mode"))
+
+    @command
+    def set_position(self, position: int) -> None:
+        """Set the internal position counter in steps; this does not move the motor."""
+        self._query("D", str(int(position)))
+
+    @command(returns=("position",), reads="measurement")
+    def get_position(self) -> int:
+        """Return the position of the internal position counter in steps; it is zeroed after a reference move."""
+        return int(self._query("C"))
+
+    @command(returns=("referenced",), reads="state")
+    def is_motor_referenced(self) -> bool:
+        """Return whether the motor already did a reference move."""
+        return self._query(":is_referenced") == "1"
+
+    @command(returns=("parameter_configuration",), reads="state")
+    def get_parameter_configuration(self) -> str:
+        """Return the parameter configuration."""
+        return self._query("Z|")
+
+    @command(returns=("last_error",), reads="state")
+    def get_last_error(self) -> str:
+        """Return the last error, read with the index of the last error."""
+        error_index = self._query("E")
+        return self._query("Z", error_index + "E")
