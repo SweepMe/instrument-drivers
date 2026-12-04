@@ -26,34 +26,46 @@
 # SOFTWARE.
 
 # SweepMe! driver
-# * Module: Logger
+# * Module: Switch
 # * Instrument: Bronkhorst Propar
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
-# must be done before 'import propar' to make sure libs folder is added to PATH
-from pysweepme.EmptyDeviceClass import EmptyDevice
-from pysweepme import FolderManager as FoMa
+from typing import Annotated, Any, Literal
 
-FoMa.addFolderToPATH()
+from pysweepme import EmptyDevice, debug
+from pysweepme.commands import Selector, Unit, command
+from pysweepme.FolderManager import addFolderToPATH
 
-import propar
+# must be done before 'import propar' so that the propar package of this driver is found
+addFolderToPATH()
+
+import propar  # noqa: E402
+
+Percent = Annotated[float, Unit("%")]
+Celsius = Annotated[float, Unit("°C")]
+Bar = Annotated[float, Unit("bar")]
+GasType = Literal["N2", "Air", "O2", "H2", "Ar", "He", "CH4", "CO2"]
+ParameterId = Annotated[int | str, Selector()]  # a dde_nr index or a parameter name of the propar database
+ParameterData = int | float | str
+
+# GUI gas name -> fluidset index (dde_nr 24)
+GAS_INDEX: dict[str, int] = {
+    "N2": 0,
+    "Air": 1,
+    "O2": 2,
+    "H2": 3,
+    "Ar": 4,
+    "He": 5,
+    "CH4": 6,
+    "CO2": 7,
+}
+
+SETPOINT_FULL_SCALE = 32000  # the raw setpoint and measure value at 100 %
 
 
 class Device(EmptyDevice):
     """Driver for Bronkhorst Propar devices such as EL-Flow, ES-Flow, (mini) CORI-FLOW, IQ+FLOW, and EL-PRESS."""
-
-    GAS_INDEX: ClassVar[dict[str, int]] = {
-        "N2": 0,
-        "Air": 1,
-        "O2": 2,
-        "H2": 3,
-        "Ar": 4,
-        "He": 5,
-        "CH4": 6,
-        "CO2": 7,
-    }
 
     def __init__(self) -> None:
         """Initialize the device class and the instrument parameters.
@@ -62,7 +74,12 @@ class Device(EmptyDevice):
         """
         super().__init__()
 
-        self.shortname = "Bronkhorst" # short name will be shown in the sequencer
+        self.shortname = "Bronkhorst"  # short name will be shown in the sequencer
+
+        self.variables = ["Flow", "Flow setpoint", "Temperature", "Density"]
+        self.units = ["%", "%", "°C", "g/l"]
+        self.plottype = [True, True, True, True]
+        self.savetype = [True, True, True, True]
 
         # Communication Parameters
         self.port_types = ["COM"]  # Show COM ports in the find ports interface
@@ -83,8 +100,9 @@ class Device(EmptyDevice):
         self.sweepmode: str = "Flow in %"
 
         self.custom_unit: str = ""
-        self.use_custom_unit: str = ""
-        self.conversion_factor: str | float = "1.0"
+        self.use_custom_unit: bool = False
+        self.flow_at_100_percent: str = "1.0"
+        self.conversion_factor: float = 1.0  # in c.u. per %, set in configure()
 
         self.flow_rate: float = 0.0
         self.temperature: float = 0.0
@@ -105,29 +123,32 @@ class Device(EmptyDevice):
     def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
         """Determine the new GUI parameters of the driver depending on the current parameters."""
         new_parameters: dict[str, Any] = {
-                "SweepMode": ["Flow in %", "Flow in custom unit"],  # 'None' ??
-                # "Model": ["EL-FLOW"], # can be later used to make a difference between different models
-                "Address" : ["RS232"] + ["FLOW-BUS address %i" % (i+1) for i in range(120)],
+            "SweepMode": ["Flow in %", "Flow in custom unit"],
+            "Address": ["RS232"] + [f"FLOW-BUS address {i + 1}" for i in range(120)],
         }
 
         if parameters.get("Address", "RS232") == "RS232":
             new_parameters["Baudrate"] = ["38400", "115200"]
 
         if parameters.get("SweepMode", "Flow in %") == "Flow in custom unit":
-            new_parameters.update({
-                "": None,  # empty line
-                "Custom unit (c.u.)": "",
-                "Flow in c.u. at 100%": "",
-            })
+            new_parameters.update(
+                {
+                    "": None,  # empty line
+                    "Custom unit (c.u.)": "",
+                    "Flow in c.u. at 100%": "",
+                },
+            )
 
-        new_parameters.update({
-            " ": None,  # empty line
-            "Gas type": ["Do not set", "Read only", *self.GAS_INDEX],
-            "Measure capacity": False,
-            "Measure valve output": False,
-            "Measure inlet pressure": False,
-            "Measure outlet pressure": False,
-        })
+        new_parameters.update(
+            {
+                " ": None,  # empty line
+                "Gas type": ["Do not set", "Read only", *GAS_INDEX],
+                "Measure capacity": False,
+                "Measure valve output": False,
+                "Measure inlet pressure": False,
+                "Measure outlet pressure": False,
+            },
+        )
 
         return new_parameters
 
@@ -140,29 +161,27 @@ class Device(EmptyDevice):
 
         self.custom_unit = parameters.get("Custom unit (c.u.)", "")
         self.use_custom_unit = self.custom_unit != ""
-        self.conversion_factor = parameters.get("Flow in c.u. at 100%", "1.0")
+        self.flow_at_100_percent = parameters.get("Flow in c.u. at 100%", "1.0")
 
         if self.use_custom_unit:
-
             self.variables = ["Flow", "Flow", "Flow setpoint", "Flow setpoint", "Temperature", "Density"]
             self.units = [self.custom_unit, "%", self.custom_unit, "%", "°C", "g/l"]
             self.plottype = [True, True, True, True, True, True]
             self.savetype = [True, True, True, True, True, True]
-
         else:
             self.variables = ["Flow", "Flow setpoint", "Temperature", "Density"]
             self.units = ["%", "%", "°C", "g/l"]
             self.plottype = [True, True, True, True]
             self.savetype = [True, True, True, True]
 
-        if parameters.get("Measure capacity", False):
-            # TODO: Retrieve the capacity unit before starting the run
-            self.measure_capacity = True
-            self.add_return_variable("Capacity", "ln/min", plottype = True, savetype = True)
+        self.measure_capacity = parameters.get("Measure capacity", False)
+        if self.measure_capacity:
+            # the capacity unit of the instrument is not read before the run, so the unit is fixed here
+            self.add_return_variable("Capacity", "ln/min", plottype=True, savetype=True)
 
-        if parameters.get("Measure valve output", False):
-            self.measure_valve_output = True
-            self.add_return_variable("Valve output", "%", plottype = True, savetype = True)
+        self.measure_valve_output = parameters.get("Measure valve output", False)
+        if self.measure_valve_output:
+            self.add_return_variable("Valve output", "%", plottype=True, savetype=True)
 
         self.gas_mode = parameters.get("Gas type", "Do not set")
         if self.gas_mode == "Read only":
@@ -183,73 +202,66 @@ class Device(EmptyDevice):
         self.plottype.append(plottype)
         self.savetype.append(savetype)
 
-    """ here, semantic standard function start """
-
     def connect(self) -> None:
-        """Connect to the device. This function is called only once at the start of the measurement."""
+        """Open the connection through the propar package, which opens the COM port itself."""
         self.database = propar.database()
         self.create_friendly_parameter_list()
 
         if self.address == "RS232":
-            self.flow_controller = propar.instrument(self.port_string, baudrate = int(self.baudrate))
+            self.flow_controller = propar.instrument(self.port_string, baudrate=int(self.baudrate))
 
         elif self.address.startswith("FLOW-BUS"):
             address_number = int(self.address.split()[-1])
-            self.flow_controller = propar.instrument(self.port_string, address = address_number)
+            self.flow_controller = propar.instrument(self.port_string, address=address_number)
 
-        # Can be used to find nodes
-        # self.flow_controller.get_nodes()
+        else:
+            msg = f"Unknown address '{self.address}': use 'RS232' or 'FLOW-BUS address <1 to 120>'."
+            raise ValueError(msg)
 
         self.flow_controller.master.start()
 
     def disconnect(self) -> None:
-        """Disconnect from the device. This function is called only once at the end of the measurement."""
+        """Stop the propar master, which closes the COM port."""
         # check in case there is an exception in connect before flow_controller is created
         if self.flow_controller is not None:
             self.flow_controller.master.stop()
 
-    def initialize(self) -> None:
-        """Initialize the device. This function is called only once at the start of the measurement."""
+    def configure(self) -> None:
+        """Convert and check the GUI parameters, then set the gas type if selected."""
         if self.sweepmode == "Flow in custom unit" and not self.use_custom_unit:
-            msg = "Please use a custom unit to use sweep mode 'Flow in custom unit'."
+            msg = "Sweep mode 'Flow in custom unit' needs a custom unit: enter one in 'Custom unit (c.u.)'."
             raise ValueError(msg)
 
-    def configure(self) -> None:
-        """Configure the device. This function is called every time the device is used in the sequencer."""
+        self.conversion_factor = 1.0
+        if self.use_custom_unit:
+            try:
+                flow_at_100_percent = float(self.flow_at_100_percent)
+            except (ValueError, TypeError) as exc:
+                msg = f"'Flow in c.u. at 100%' must be a number, not '{self.flow_at_100_percent}'."
+                raise ValueError(msg) from exc
+
+            if flow_at_100_percent == 0.0:
+                msg = "'Flow in c.u. at 100%' must not be zero."
+                raise ValueError(msg)
+
+            # in c.u. per %, so that it can be multiplied directly with any flow value in %
+            self.conversion_factor = flow_at_100_percent / 100.0
+
         if self.gas_mode not in ("Do not set", "Read only"):
             self.set_fluid_index(self.gas_mode)
 
-        if self.use_custom_unit:
-            try:
-                # we divide by 100.0 to have the conversion factor in c.u per %, so that it can be multiplied directly
-                # with any flow value in %
-                self.conversion_factor = float(self.conversion_factor)/100.0
-            except (ValueError, TypeError):
-                msg = f"Cannot convert conversion factor '{self.conversion_factor}' to float."
-                raise ValueError(msg)
-
-            if self.conversion_factor == 0.0:
-                msg = f"Conversion factor '{self.conversion_factor}' cannot be zero."
-                raise ValueError(msg)
-
     def apply(self) -> None:
-        """This function is called if the set value has changed. Applies the new value available as self.value."""
+        """Set the new flow setpoint, available as self.value."""
         self.value = float(self.value)
 
         if self.sweepmode == "Flow in %":
             self.set_flow_rate(self.value)
 
         elif self.sweepmode == "Flow in custom unit":
-            self.set_flow_rate(self.value/float(self.conversion_factor))
-
-    def reach(self) -> None:
-        """'reach' can be added to make sure the latest setvalue applied during 'apply' is reached.
-
-        We might have to add some code here to ensure the new flow value has been reached
-        """
+            self.set_flow_rate(self.value / self.conversion_factor)
 
     def request_result(self) -> None:
-        """Write command to ask the instrument to send measured data.
+        """Read the measured values.
 
         Inlet/outlet pressure readout requires a Flexi-Flow or other device with pressure sensors.
         Enable them via 'Measure inlet pressure' / 'Measure outlet pressure' in the GUI.
@@ -275,13 +287,14 @@ class Device(EmptyDevice):
 
     def call(self) -> list[float | str]:
         """Return the measurement results. Must return as many values as defined in self.variables."""
+        results: list[float | str]
         if self.use_custom_unit:
-            results = [self.flow_rate*self.conversion_factor, self.flow_rate]
+            results = [self.flow_rate * self.conversion_factor, self.flow_rate]
 
             if self.sweepmode == "Flow in %":
-                results.extend([self.value*self.conversion_factor, self.value])
+                results.extend([self.value * self.conversion_factor, self.value])
             elif self.sweepmode == "Flow in custom unit":
-                results.extend([self.value, self.value/float(self.conversion_factor)])
+                results.extend([self.value, self.value / self.conversion_factor])
 
             results.extend([self.temperature, self.density])
 
@@ -305,13 +318,102 @@ class Device(EmptyDevice):
 
         return results
 
-    # Device specific functions
+    # Communication commands
 
-    # get all parameters
-    # print(self.database.get_all_parameters())
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string including the serial number."""
+        return self._read_parameter("Identification string")
 
-    # returns a dictionary with dde number, process number, parameter number, parameter type, and parameter name
-    # print(self.database.get_parameter(8))#
+    @command(returns=("parameter_data",), reads="setpoint")
+    def get_parameter(self, parameter: ParameterId) -> ParameterData:
+        """Read a parameter given by its dde_nr index or its name in the propar database."""
+        return self._read_parameter(parameter)
+
+    @command
+    def set_parameter(self, parameter: ParameterId, parameter_data: ParameterData) -> None:
+        """Write a parameter given by its dde_nr index or its name in the propar database."""
+        self._write_parameter(parameter, parameter_data)
+
+    @command(returns=("flow_rate",), reads="setpoint")
+    def get_flow_rate_setpoint(self) -> Percent:
+        """Read back the flow rate setpoint in % (dde_nr 9)."""
+        flow_rate = self._read_parameter(9)
+        return float(flow_rate) / SETPOINT_FULL_SCALE * 100.0
+
+    @command
+    def set_flow_rate(self, flow_rate: Percent) -> None:
+        """Set the flow rate setpoint in % (dde_nr 9)."""
+        self._write_parameter(9, int(float(flow_rate) / 100.0 * SETPOINT_FULL_SCALE))
+
+    @command(returns=("flow_rate",))
+    def get_measured_flow_rate(self) -> Percent:
+        """Measure the flow rate in % (dde_nr 8)."""
+        flow_rate = self._read_parameter(8)
+        return float(flow_rate) / SETPOINT_FULL_SCALE * 100.0
+
+    @command(returns=("temperature",))
+    def get_temperature(self) -> Celsius:
+        """Measure the temperature of the sensor (dde_nr 142)."""
+        return self._read_parameter(142)
+
+    @command(returns=("density",))
+    def get_density(self) -> float:
+        """Measure the density (dde_nr 170), returned in the unit of the instrument."""
+        return self._read_parameter(170)
+
+    @command
+    def set_density(self, density: float) -> None:
+        """Write the density (dde_nr 170) in the unit of the instrument."""
+        self._write_parameter(170, density)
+
+    @command(returns=("capacity",), reads="state")
+    def get_capacity(self) -> float:
+        """Read the value at 100 % in the capacity unit (dde_nr 21); -1 if the answer is no number."""
+        capacity = self._read_parameter(21)
+        try:
+            return float(capacity)
+        except (TypeError, ValueError):
+            debug(f"Bronkhorst: Cannot convert capacity value {capacity} to float. Returning -1.")
+            return -1
+
+    @command(returns=("capacity_unit",), reads="state")
+    def get_capacity_unit(self) -> str:
+        """Read the capacity unit (dde_nr 129)."""
+        return self._read_parameter(129)
+
+    @command(returns=("fluid_name",), reads="state")
+    def get_fluid_name(self) -> str:
+        """Read the name of the active fluid (dde_nr 25)."""
+        return self._read_parameter(25)
+
+    @command
+    def set_fluid_index(self, gas_name: GasType) -> None:
+        """Select the gas by name: writes its fluidset index (dde_nr 24)."""
+        self._write_parameter(24, GAS_INDEX[gas_name])
+
+    @command(returns=("inlet_pressure",))
+    def get_inlet_pressure(self) -> Bar:
+        """Measure the inlet pressure (process 34, parameter 0)."""
+        return float(self._get_flow_controller().read(34, 0, 65))
+
+    @command(returns=("outlet_pressure",))
+    def get_outlet_pressure(self) -> Bar:
+        """Measure the outlet pressure (process 35, parameter 0)."""
+        return float(self._get_flow_controller().read(35, 0, 65))
+
+    @command(returns=("valve_output",))
+    def get_valve_output(self) -> Percent:
+        """Measure the valve output signal in % (dde_nr 55); -1 if the answer is no number."""
+        # Value is given as 24-bit number in range 0..14.3Vdc/0..23.3Vdc
+        valve_output = self._read_parameter(55)
+        try:
+            return float(valve_output) / 2**24 * 100  # conversion to %
+        except (TypeError, ValueError):
+            debug(f"Bronkhorst: Cannot convert valve output value {valve_output} to float. Returning -1.")
+            return -1
+
+    # Helpers
 
     def create_friendly_parameter_list(self) -> dict[str, int]:
         """Create a dictionary self.parameters_dict with parameter names as keys and their dde_nr index as values."""
@@ -321,136 +423,58 @@ class Device(EmptyDevice):
                 params = self.database.get_parameter(index)
                 self.parameters_dict[params["parm_name"]] = index
             except (IndexError, KeyError):
-                # We skip errors related to non-existing items
-                # IndexError is needed for SweepMe! 1.5.5/Python 3.6
-                # KeyError is needed for SweepMe! 1.5.6/Python 3.9
+                # skip indices that do not exist in the database
                 pass
 
         return self.parameters_dict
 
+    # check_driver: ignore DC004 - a lookup in the propar database, no instrument command
     def get_index_from_friendly_name(self, name: str) -> int:
         """Get the dde_nr index of a parameter by its friendly name."""
         if name not in self.parameters_dict:
             msg = f"Bronkhorst: Parameter name '{name}' unknown. Please check use of capital letters."
-            raise Exception(msg % name)
+            raise ValueError(msg)
 
         return self.parameters_dict[name]
 
-    def get_parameter(self, *args) -> str:
-        """Convenience function to get the value of a parameter indicated by the dde_nr index.
+    def _get_flow_controller(self) -> propar.instrument:
+        """Return the propar instrument, raising if the driver is not connected."""
+        if self.flow_controller is None:
+            msg = "Bronkhorst: not connected, call connect() first."
+            raise RuntimeError(msg)
+        return self.flow_controller
 
-        Later on multiple indices can be handed over and returned
-        """
-        if isinstance(args[0], (int, float)):
-            index = int(args[0])
-            params = self.database.get_parameter(index)
-        elif isinstance(args[0], str):
-            index = self.get_index_from_friendly_name(args[0])
-            params = self.database.get_parameter(index)
+    def _get_parameter_description(self, parameter: int | float | str) -> dict[str, Any]:
+        """Return the propar database entry of a parameter given by its dde_nr index or its name."""
+        if self.database is None:
+            msg = "Bronkhorst: not connected, call connect() first."
+            raise RuntimeError(msg)
+
+        if isinstance(parameter, (int, float)):
+            index = int(parameter)
+        elif isinstance(parameter, str):
+            index = self.get_index_from_friendly_name(parameter)
         else:
-            msg = (f"Bronkhorst: Data type '{type(args[0])}' not defined in get_parameter. Please use int, float for "
-                   f"dde_nr index or string of a variable name to identify a parameter.")
-            raise Exception(msg)
+            msg = (
+                f"Bronkhorst: Data type '{type(parameter)}' not supported. Please use int or float for the dde_nr "
+                f"index or a string of a parameter name to identify a parameter."
+            )
+            raise TypeError(msg)
 
-        values = self.flow_controller.read_parameters([params])
+        return self.database.get_parameter(index)
 
+    def _read_parameter(self, parameter: int | float | str) -> Any:  # noqa: ANN401 - the type depends on the parameter
+        """Read the value of a parameter given by its dde_nr index or its name."""
+        params = self._get_parameter_description(parameter)
+        values = self._get_flow_controller().read_parameters([params])
         return values[0]["data"]
 
-    def set_parameter(self, index: int | float | str, value) -> None:
-        """Convenience function to set the value of a parameter indicated by the dde_nr index."""
-        if isinstance(index, (int, float)):
-            index = int(index)
-            params = self.database.get_parameter(index)
-        elif isinstance(index, str):
-            params = self.database.get_parameters_like("value")
-        else:
-            msg = (f"Bronkhorst: Data type '{type(index)}' not defined in set_parameter. Please use int, float for "
-                   f"dde_nr index or string of a variable name to identify a parameter.")
-            raise Exception(msg)
+    def _write_parameter(self, parameter: int | float | str, parameter_data: ParameterData) -> None:
+        """Write the value of a parameter given by its dde_nr index or its name."""
+        params = self._get_parameter_description(parameter)
+        params.update({"data": parameter_data})
+        self._get_flow_controller().write_parameters([params])
 
-        params.update({"data": value})
-        self.flow_controller.write_parameters([params])
-
-    """ setter/getter functions start here """
-
-    # Wrapped Functions
-
-    def get_identification(self) -> str:
-        """Returns the identification number including the serial number as string."""
-        return self.get_parameter("Identification string")
-
-    def get_flow_rate_setpoint(self) -> float:
-        """Get the setpoint flowrate in %."""
-        value = self.get_parameter(9)
-        return float(value)/32000 * 100.0  # conversion to %
-
-    def set_flow_rate(self, rate: float) -> None:
-        """Set the setpoint flow rate in %."""
-        rate = int(float(rate) / 100.0 * 32000)
-
-        self.set_parameter(9, rate)
-        # self.flow_controller.setpoint = value
-
-    def get_measured_flow_rate(self) -> float:
-        """Get the measured flow rate in %."""
-        value = self.get_parameter(8)
-        return float(value)/32000 * 100.0  # conversion to %
-
-    def get_temperature(self) -> str:
-        """Returns the temperature of the sensor in °C."""
-        return self.get_parameter(142)
-
-    def get_density(self) -> str:
-        """Returns the density in g/cm^3?"""
-        return self.get_parameter(170)
-
-    def set_density(self, density: float) -> str:
-        """Sets the density in g/cm^3?"""
-        return self.get_parameter(170, density)
-
-    def get_capacity(self) -> float:
-        """Get the readout value at 100% in capacity (readout) unit."""
-        value = self.get_parameter(21)
-        try:
-            value = float(value)
-        except:
-            print(f"Bronkhorst: Cannot convert capacity value {value} to float. Returning -1.")
-            value = -1
-
-        return value
-
-    def get_capacity_unit(self) -> str:
-        """Get the capacity readout unit."""
-        # TODO: retrieve unit before starting the run
-        return self.get_parameter(129)
-
-    def get_fluid_name(self) -> str:
-        """Get the fluid name as string."""
-        return self.get_parameter(25)
-
-    def set_fluid_index(self, gas_name: str) -> None:
-        """Set the gas/fluid type by name. Writes the fluidset index (dde_nr 24)."""
-        self.set_parameter(24, self.GAS_INDEX[gas_name])
-
-    def get_inlet_pressure(self) -> float:
-        """Get the inlet pressure in bar."""
-        return float(self.flow_controller.read(34, 0, 65))
-
-    def get_outlet_pressure(self) -> float:
-        """Get the outlet pressure in bar."""
-        return float(self.flow_controller.read(35, 0, 65))
-
-    def get_valve_output(self) -> float:
-        """Get the valve output signal in % ."""
-        # Value is given as 24-bit number in range 0..14.3Vdc/0..23.3Vdc
-        value = self.get_parameter(55)
-        try:
-            value = float(value) / 2**24 * 100  # conversion to %
-        except:
-            print(f"Bronkhorst: Cannot convert valve output value {value} to float. Returning -1.")
-            value = -1
-
-        return value
 
 """
 {'dde_nr': 1, 'proc_nr': 0, 'parm_nr': 0, 'parm_type': 96, 'parm_name': 'Identification string'}
