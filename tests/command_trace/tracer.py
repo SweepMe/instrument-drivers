@@ -206,7 +206,12 @@ def run(src: Path, driver_name: str, parameters: dict[str, Any] | None) -> dict[
     """Load a driver from src, run the lifecycle and return the trace."""
     case = load_case(driver_name)
     responder = Responder(
-        case.answers, idn=case.idn, default=case.default, store=case.store, terminator=case.terminator,
+        case.answers,
+        idn=case.idn,
+        default=case.default,
+        store=case.store,
+        terminator=case.terminator,
+        queue=case.answer_queue,
     )
 
     alias_sweepme_modules()

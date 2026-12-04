@@ -34,14 +34,14 @@ class Channel:
         self.responder = responder
         self.raw = raw  # a connection of its own (serial, socket): text answers end with the case's terminator
         self.pending: str | bytes | None = None
+        self.queued: list[str | bytes] = []  # earlier unanswered commands, kept only with the responder's queue
         self.buffer = b""
 
     def write_text(self, cmd: str) -> None:
-        """Record a text command; unread bytes of an earlier answer are dropped."""
+        """Record a text command; unread bytes of an earlier answer are dropped unless answers are queued."""
         TRACE.add("W", cmd)
         self.responder.written(cmd)
-        self.pending = cmd
-        self.buffer = b""
+        self.set_pending(cmd)
 
     def write_bytes(self, data: bytes) -> None:
         """Record bytes; bytes that are text (e.g. a SCPI command sent over a socket) are also stored as text."""
@@ -50,25 +50,37 @@ class Channel:
         text = as_text(data)
         if text is not None:
             self.responder.written(text.strip("\r\n"))
-        self.pending = data
-        self.buffer = b""
+        self.set_pending(data)
+
+    def set_pending(self, cmd: str | bytes) -> None:
+        """Make cmd the command to answer; with a queue, earlier unread answers of queries stay and come first."""
+        if self.responder.queue:
+            pending = self.pending
+            if pending is not None and ("?" in pending if isinstance(pending, str) else b"?" in pending):
+                self.queued.append(pending)
+        else:
+            self.buffer = b""
+        self.pending = cmd
 
     def clear(self) -> None:
         """Drop an unanswered command and unread bytes, like a device clear."""
         self.pending = None
+        self.queued = []
         self.buffer = b""
 
     def fill(self) -> None:
-        """Put the answer to the last command into the buffer, if the buffer is empty."""
+        """Put the answer to the next unanswered command into the buffer, if the buffer is empty."""
         if not self.buffer:
-            pending = self.pending
+            if self.queued:
+                pending = self.queued.pop(0)
+            else:
+                pending, self.pending = self.pending, None
             if isinstance(pending, bytes):
                 text = as_text(pending)
                 pending = text.strip("\r\n") if text is not None else pending
             answer = self.responder.answer(pending)
             if self.raw and isinstance(answer, str):
                 answer += self.responder.terminator
-            self.pending = None
             self.buffer = answer.encode("latin-1") if isinstance(answer, str) else bytes(answer)
 
     def take(self, count: int | None = None) -> bytes:
@@ -88,7 +100,7 @@ class Channel:
     def waiting(self) -> int:
         """Return how many bytes are waiting: the answer to a command once one was sent. A poll takes 1 ms."""
         time.sleep(0.001)  # the fake clock: a driver polling with a timeout gets there, an endless loop is stopped
-        if not self.buffer and self.pending is not None:
+        if not self.buffer and (self.pending is not None or self.queued):
             self.fill()
         return len(self.buffer)
 

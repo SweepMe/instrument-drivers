@@ -133,6 +133,7 @@ answers. Add answers until the trace shows no `E` events, except errors the driv
 |---|---|
 | `store=False` | switch off the SCPI store, e.g. when queries must get the case's answers only |
 | `terminator` | appended to text answers on a connection the driver opens itself (`serial.Serial`, sockets), e.g. `"\n"` for a driver that reads until a line break; pysweepme ports strip it, so it is not used there |
+| `answer_queue=True` | the instrument keeps the answers of several queries and returns them in order (write five queries, then read five answers); by default a new command drops an unread answer, as SCPI instruments do |
 | `libraries` | a function returning fake modules for `sys.modules`, for vendor libraries (see `library_fakes.py`) |
 | `prepare` | a function called with the driver folder before loading, e.g. to create a file the driver expects |
 | `not_covered` | a reason why the driver is not traced; the test skips it |
@@ -150,3 +151,9 @@ the driver sends is intended. Commit it with the driver change, so the differenc
 - State machines that need a sequence of different answers (homing, trigger polling) need answer functions with
   state in the case.
 - ctypes output buffers and .NET libraries need fakes per library.
+- `port.read(digits)` returns the whole answer: the fake port ignores `digits`, while pysweepme's COM port reads
+  exactly `digits` bytes and its SOCKET port stops after `digits` bytes or the terminator. Drivers that read framed
+  answers byte by byte (`port.read(1)` until a sync character) cannot be traced yet; their cases are `not_covered`.
+  Byte reads through `port.read_bytes(n)` and the raw handle work.
+- Values a module hands to the driver outside the GUI parameters are not set. WaferProber drivers read
+  `self.sweepvalues` (`Wafer`, `Die`, `Subsite`) in `apply()`, so their cases run without sweep values (no apply).

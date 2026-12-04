@@ -31,6 +31,9 @@ class Case:
         store: Whether written SCPI values are read back by the matching query.
         terminator: Appended to text answers on connections the driver opens itself (serial.Serial, sockets), e.g.
             a line feed for a driver that reads until a line break. Not used for pysweepme ports.
+        answer_queue: The instrument keeps the answers of several queries in its output queue and returns them in
+            order (e.g. Stanford lock-ins: write five queries, then read five answers). Otherwise a new command drops
+            an unread answer, as SCPI instruments do.
         libraries: Returns the fake modules to put into sys.modules, for drivers that use a vendor library.
         prepare: Called with the driver folder before the driver is loaded, e.g. to create a file the driver needs.
         not_covered: Why the driver is not traced; the tests skip it with this reason.
@@ -44,6 +47,7 @@ class Case:
     default: str | bytes = "1"
     store: bool = True
     terminator: str = ""
+    answer_queue: bool = False
     libraries: Callable[[], dict[str, Any]] | None = None
     prepare: Callable[[Path], None] | None = None
     not_covered: str = ""

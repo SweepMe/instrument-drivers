@@ -67,6 +67,7 @@ class Responder:
         store: Whether written SCPI values are stored and answered to the matching query.
         terminator: Appended to text answers on connections a driver opens itself (serial.Serial, sockets), whose
             reads see the terminator, unlike the reads of a pysweepme port.
+        queue: Answers of several unread queries are returned in order instead of only the last one.
     """
 
     def __init__(
@@ -76,6 +77,7 @@ class Responder:
         default: str | bytes = "1",
         store: bool = True,
         terminator: str = "",
+        queue: bool = False,
     ) -> None:
         self.answers = [(re.compile(pattern, re.IGNORECASE), answer) for pattern, answer in answers]
         self.generic = [(re.compile(pattern), answer) for pattern, answer in GENERIC_ANSWERS]
@@ -83,6 +85,7 @@ class Responder:
         self.default = default
         self.store = store
         self.terminator = terminator
+        self.queue = queue
         self.values: dict[str, str] = {}
 
     def written(self, command: str) -> None:
