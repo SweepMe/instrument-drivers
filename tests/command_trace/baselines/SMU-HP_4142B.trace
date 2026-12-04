@@ -1,0 +1,70 @@
+# driver: SMU-HP_4142B
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = 'CH5'
+# parameter: RouteOut = 'Rear'
+# parameter: Range = 'Auto'
+# parameter: Compliance = '100e-6'
+# parameter: Average = '4'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'GPIB0::17::INSTR'
+# parameter: Device = 'SMU-HP_4142B'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	timeout=5
+initialize	W	*IDN?
+initialize	R	HEWLETT-PACKARD,4142B,0,0
+initialize	W	*RST
+initialize	W	BC
+initialize	W	FMT 2
+configure	W	CN 5
+configure	W	DV 5,0,0.0000E+00,0.0001, 0
+configure	W	AV 4
+p1.apply	W	DV 5,0,5.0000E-01
+p1.measure	W	TI5,0
+p1.measure	W	TV5,0
+p1.call	R	5.0000E-01
+p1.call	R	1
+p1.call	V	[1, 0.5]
+p2.apply	W	DV 5,0,1.0000E+00
+p2.measure	W	TI5,0
+p2.measure	W	TV5,0
+p2.call	R	5.0000E-01
+p2.call	R	1
+p2.call	V	[1, 0.5]
+poweroff	W	CL 5
+unconfigure	W	IN5

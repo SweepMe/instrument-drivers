@@ -1,0 +1,42 @@
+# driver: Logger-LakeShore_M81-VM-10
+# parameter: Channel = 'M1'
+# parameter: Mode = 'DC'
+# parameter: Range = '1 V'
+# parameter: Averaging time (NPLC) = 1.0
+# parameter: Input configuration = 'A-B'
+# parameter: Coupling = 'DC'
+# parameter: Resistance source = 'S1'
+# parameter:   = None
+# parameter: Analog input filter = False
+# parameter:    = None
+# parameter: Turn off LED = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'GPIB0::31::INSTR'
+# parameter: Device = 'Logger-LakeShore_M81-VM-10'
+parameters	O	variables=['Voltage DC', 'Resistance']
+parameters	O	units=['V', 'Ohm']
+port	P	SOCKET_EOLread='\\n'
+port	P	SOCKET_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	baudrate=921600
+port	P	timeout=30
+initialize	W	SENSe1:MODel?
+initialize	R	VM-10
+initialize	W	SENSe1:PRESet
+configure	W	SENSe1:MODE DC
+configure	W	SENSe1:CONFiguration AB
+configure	W	SENSe1:COUPling DC
+configure	W	SENSe1:FILTer:STATe 0
+configure	W	SENSe1:VOLTage:RANGe:AUTO 0
+configure	W	SENSe1:VOLTage:RANGe 1.0
+configure	W	SENSe1:NPLCycles 1.0
+configure	W	CALCulate:SENSe1:RESistance:SOURce S1
+configure	W	SENSe1:DMODe 0
+p1.measure	W	READ:SENSe1:DC?
+p1.read_result	R	0.123
+p1.read_result	W	CALCulate:SENSe1:RESistance:DC?
+p1.read_result	R	9.91e37
+p1.call	V	[0.123, nan]
