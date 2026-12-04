@@ -1,0 +1,52 @@
+# driver: Switch-TOFRA_Filterwheel
+# parameter: Filter position = '1'
+# parameter: End position = '3'
+# parameter: SweepMode = 'Filter'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM4'
+# parameter: Device = 'Switch-TOFRA_Filterwheel'
+parameters	O	variables=['Filter']
+parameters	O	units=['']
+port	P	EOL='\\r\\n'
+port	P	timeout=1.0
+connect	W	/1&
+connect	R	/0`
+configure	W	/1j16R
+configure	R	/0`
+configure	W	/1h10R
+configure	R	/0`
+configure	W	/1m75R
+configure	R	/0`
+configure	W	/1V1000R
+configure	R	/0`
+configure	W	/1L12R
+configure	R	/0`
+configure	W	/1f0R
+configure	R	/0`
+configure	W	/1n0R
+configure	R	/0`
+configure	W	/1Z30000R
+configure	R	/0`
+configure	W	/1?0
+configure	R	/0`x0y
+p1.apply	W	/1A266R
+p1.apply	R	/0`
+p1.apply	W	/1?0
+p1.apply	R	/0`x266y
+p1.call	V	[2]
+p2.apply	W	/1A1066R
+p2.apply	R	/0`
+p2.apply	W	/1?0
+p2.apply	R	/0`x1066y
+p2.call	V	[5]
+unconfigure	W	/1A533R
+unconfigure	R	/0`
+unconfigure	W	/1?0
+unconfigure	R	/0`x533y
