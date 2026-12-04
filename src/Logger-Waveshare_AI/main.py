@@ -24,20 +24,56 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-#
+
 # SweepMe! driver
 # * Module: Logger
 # * Instrument: Waveshare AI
+
+"""SweepMe! driver for the Waveshare Modbus RTU analog input modules."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from pysweepme.commands import command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+MODES: list[str] = ["Current in A", "Voltage in V"]
+
+# Current in A per measured voltage in V of the current mode: 20 A at 5 V
+CURRENT_PER_VOLTAGE = 20 / 5
+
+READ_INPUT_REGISTERS = 0x04
+"""Modbus function code to read input registers (FC04)."""
+
+RESPONSE_HEAD_LENGTH = 5
+"""Bytes that every answer has: address, function code, byte count (or exception code), then 2 data or CRC bytes."""
+
+RESPONSE_LENGTH = 7
+"""Bytes of the answer to reading one register: address, function code, byte count, 2 data bytes, 2 CRC bytes."""
+
+EXCEPTION_FLAG = 0x80
+"""Set in the function code of an exception answer, whose third byte is the exception code."""
+
+
+def calculate_crc16(data: bytes) -> bytes:
+    """Return the Modbus RTU CRC16 of data, low byte first."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    return bytes([crc & 0xFF, (crc >> 8) & 0xFF])
+
+
+def parse_channels(channels: str) -> list[int]:
+    """Return the channel numbers of a comma-separated string such as '1,2,3,4'."""
+    return [int(channel.strip()) for channel in str(channels).split(",")]
 
 
 class Device(EmptyDevice):
-    """Driver for the Waveshare AI."""
+    """Driver for the Waveshare Modbus RTU analog input modules."""
 
     def __init__(self) -> None:
         """Initialize the driver class and the instrument parameters."""
@@ -52,7 +88,6 @@ class Device(EmptyDevice):
         self.savetype = [True]
 
         # Communication Parameters
-        self.port_string: str = ""
         self.port_manager = True
         self.port_types = ["COM"]
 
@@ -65,110 +100,92 @@ class Device(EmptyDevice):
             "bytesize": 8,
         }
 
-        self.modbus_address: int = 1
-
         # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.modbus_address: int = 1
         self.mode: str = "Voltage in V"
         self.channels: list[int] = [1, 2, 3, 4]
 
-    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
-        """Determine the new GUI parameters of the driver depending on the current parameters."""
-        del parameters
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
             "Modbus address": 1,
             "Channel": "1,2,3,4",
-            "Mode": ["Current in A", "Voltage in V"],
+            "Mode": MODES,
         }
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.modbus_address = parameters.get("Modbus address", 1)
-        self.mode = parameters.get("Mode", "Voltage in V")
+        self.gui_parameters = parameters
+
+        # One variable per channel; invalid channels give no variables here and are refused in configure
+        try:
+            channels = parse_channels(parameters.get("Channel", "1,2,3,4"))
+        except ValueError:
+            channels = []
+        mode = parameters.get("Mode", "Voltage in V")
+
+        self.variables = [f"Ch {channel}" for channel in channels]
+        self.units = ["V" if mode == "Voltage in V" else "A"] * len(channels)
+        self.plottype = [True] * len(channels)
+        self.savetype = [True] * len(channels)
+
+    def configure(self) -> None:
+        """Check the Modbus address, the channels and the mode."""
+        parameters = self.gui_parameters
+
+        address = parameters.get("Modbus address", 1)
+        try:
+            self.modbus_address = int(address)
+        except (TypeError, ValueError):
+            msg = f"Modbus address must be a whole number from 1 to 247, not '{address}'."
+            raise ValueError(msg) from None
+        if not 1 <= self.modbus_address <= 247:  # noqa: PLR2004 - Modbus slave addresses
+            msg = f"Modbus address must be from 1 to 247, not {self.modbus_address}."
+            raise ValueError(msg)
 
         channels = parameters.get("Channel", "1,2,3,4")
         try:
-            self.channels = [int(ch.strip()) for ch in channels.split(",")]
-        except:
-            self.channels = []
-
-        self.variables = [f"Ch {num}" for num in self.channels]
-        self.units = ["V" if self.mode == "Voltage in V" else "A"] * len(self.channels)
-        self.plottype = [True] * len(self.channels)
-        self.savetype = [True] * len(self.channels)
-
-    def call(self) -> list:
-        """Return the measurement results. Must return as many values as defined in self.variables."""
-        results = []
-        for channel in self.channels:
-            voltage = self.read_channel(channel)
-            if self.mode == "Current in A":
-                current = voltage / 5 * 20  # 20A/5V
-                results.append(current)
-            else:
-                results.append(voltage)
-
-        return results
-
-    def read_channel(self, channel: int) -> float:
-        """Read the value of the given channel in V, which measures with 1 mV resolution."""
-        # Waveshare AI channel mapping: channel 1 = register 0, channel 2 = register 1, etc.
-        # TODO: use minimalmodbus library for Modbus communication instead of manual command generation and parsing
-        register_address = channel - 1
-
-        cmd = self.generate_read_command(
-            slave_address=int(self.modbus_address),
-            function_code=4,  # read input register (FC04)
-            register_address=register_address,
-            num_registers=1,  # read 1 register (16-bit value)
-        )
-        self.port.port.write(cmd)
-        # TODO: test with correct response length (7) and validate CRC16
-        response = self.port.port.read(32)
-
-        # Validate response length
-        # Response structure: [slave_addr][func_code][byte_count][data...][CRC_low][CRC_high]
-        # For 1 register: [addr][0x04][0x02][high_byte][low_byte][CRC][CRC] = 7 bytes
-        if len(response) < 5:
-            msg = f"Invalid response length: {len(response)} bytes, expected at least 5"
+            self.channels = parse_channels(channels)
+        except ValueError:
+            msg = f"Channel must be a comma-separated list of channel numbers such as '1,2,3,4', not '{channels}'."
+            raise ValueError(msg) from None
+        if any(channel < 1 for channel in self.channels):
+            msg = f"Channel numbers start at 1, not {self.channels}."
             raise ValueError(msg)
 
-        # Extract the 16-bit value from bytes 3-4 (after addr, func_code, byte_count)
-        word = response[3:5]
-        value = int.from_bytes(word, byteorder='big')
-        return value / 1000  # Convert from mV to V
+        self.mode = parameters.get("Mode", "Voltage in V")
+        if self.mode not in MODES:
+            msg = f"Mode '{self.mode}' is not supported. Choose one of {MODES}."
+            raise ValueError(msg)
 
-    def generate_read_command(self, slave_address: int, function_code: int, register_address: int,
-                              num_registers: int) -> bytes:
-        """
-        Generate a Modbus RTU command for reading registers.
+    def call(self) -> list[float]:
+        """Return the voltage, or the current of the current mode, of each channel."""
+        results = []
+        for channel in self.channels:
+            voltage = self.get_voltage(channel)
+            results.append(voltage * CURRENT_PER_VOLTAGE if self.mode == "Current in A" else voltage)
+        return results
 
-        Args:
-            slave_address: Modbus slave address (1-247)
-            function_code: Modbus function code (e.g., 0x04 for read input registers)
-            register_address: Starting register address to read from
-            num_registers: Number of registers to read
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
 
-        Returns:
-            Complete Modbus RTU command with CRC16 checksum
-        """
-        command = bytes([slave_address, function_code])
-        command += register_address.to_bytes(2, byteorder='big')
-        command += num_registers.to_bytes(2, byteorder='big')
-        command += self.calculate_crc16(command)
-        return command
+    @command(returns=("voltage",))
+    def get_voltage(self, channel: int) -> float:
+        """Return the voltage of a channel in V, measured with 1 mV resolution; channel 1 is register 0."""
+        request = bytes([self.modbus_address, READ_INPUT_REGISTERS])
+        request += (channel - 1).to_bytes(2, byteorder="big")
+        request += (1).to_bytes(2, byteorder="big")  # number of registers
+        request += calculate_crc16(request)
+        self.port.write_raw(request)
 
-    @staticmethod
-    def calculate_crc16(data: bytes) -> bytes:
-        """Calculate CRC16 for Modbus RTU."""
-        # TODO: use minimalmodbus or a standard library for CRC16 calculation instead of manual implementation
-        crc = 0xFFFF
-        for byte in data:
-            crc ^= byte
-            for _ in range(8):
-                if crc & 1:
-                    crc = (crc >> 1) ^ 0xA001
-                else:
-                    crc >>= 1
-        # Return as bytes (low byte first, high byte second - little endian)
-        return bytes([crc & 0xFF, (crc >> 8) & 0xFF])
+        # [address][0x04][byte count][high byte][low byte][CRC low][CRC high]
+        # An exception answer has only the 5 bytes of the head
+        response = self.port.read_bytes(RESPONSE_HEAD_LENGTH)
+        if response[1] & EXCEPTION_FLAG:
+            msg = f"Modbus exception code {response[2]} in the answer to reading channel {channel}."
+            raise ValueError(msg)
+        response += self.port.read_bytes(RESPONSE_LENGTH - RESPONSE_HEAD_LENGTH)
+        if calculate_crc16(response[:5]) != response[5:7]:
+            debug(f"Waveshare AI: CRC mismatch in the answer {response.hex(' ')}.")
 
+        return int.from_bytes(response[3:5], byteorder="big") / 1000  # mV to V

@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2021 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,282 +26,289 @@
 # SOFTWARE.
 
 
-# SweepMe! device class
-# Type: Logger
-# Device: Optris CT 
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Optris CT
 
+from __future__ import annotations
 
+from typing import Annotated, Any
 
+from pysweepme.commands import Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
 
-from ErrorMessage import error, debug
+# The multidrop address prefix is 0xB0 plus the device address; it has to fit into one byte.
+ADDRESS_PREFIX = 0xB0
+MAX_ADDRESS = 0xFF - ADDRESS_PREFIX
+# the largest number of the two data bytes of a set command
+MAX_WORD = 0xFFFF
 
-from EmptyDeviceClass import EmptyDevice # Class comes with SweepMe!
-# If you like to see the source code of EmptyDevice, take a look at the pysweepme package that contains this file
+# GUI label -> unit of the returned temperatures
+TEMPERATURE_UNITS = {"°C": "°C", "K": "K", "°F": "°F"}
+
+# GUI label -> averaging mode
+AVERAGING_MODES = {"Smart averaging": "smart", "Normal": "normal", "Off": "off"}
+
+Celsius = Annotated[float, Unit("°C")]
+Seconds = Annotated[float, Unit("s")]
+
 
 class Device(EmptyDevice):
+    """Driver for the Optris CT, CTlaser and CTvideo infrared thermometers."""
 
-    ## here you can add html formatted description to your device class that is shown by modules like 'Logger' or 'Switch' that have a description field.
-    description =   """
-                    <p><strong>Communication:</strong></p>
-                    <ul>
-                    <li>The address number is only needed for RS-485 where each unit has a unique address. In case of RS-232 or USB, the address can be any number and thus the default value 1 can simply be used.</li>
-                    <li>The driver uses the default baudrate of 115200.</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Parameters:</strong></p>
-                    <ul>
-                    <li>Epsilon is the emission coefficient in the range 0.1&nbsp; - 1.1 describing the object to be measured.</li>
-                    <li>Transmission is a coefficient in the range 0.1 - 1.1, that can be used if the signal is weakened by a medium between sensor and point of interest. Default value is 1.0 which means that no medium or object attenuates the signal.</li>
-                    <li>There are two averaging modes:&nbsp;Smart averaging (default) and&nbsp;Normal<br />Smart averaging stops the averaging if there are larger signal changes. Values can be between 0.1 s and 65 s. A value of 0.0 s means that averaging is switched off.</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Laser:</strong></p>
-                    <p>You can automatically switch on the laser during the measurement and/or after the measurement. Please take care about appropriate laser safety measures.</p>
-                    """
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
+        super().__init__()
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
-        self.shortname = "Optris CT" # short name will be shown in the sequencer
-        self.variables = ["Temperature", "Temperature Head"] # define as many variables you need
-        # self.units = ["°C", "°C"] # make sure that you have as many units as you have variables
-        self.plottype = [True, True]   # True to plot data, corresponding to self.variables
-        self.savetype = [True, True]   # True to save data, corresponding to self.variables
-        
-        
-        ### use/uncomment the next line to use the port manager
-        self.port_manager = True 
-           
-        # use/uncomment the next line to let SweepMe! search for ports of these types. Also works if self.port_manager is False or commented.
+        self.shortname = "Optris CT"
+
+        self.variables = ["Temperature", "Temperature Head"]
+        self.units = ["°C", "°C"]
+        self.plottype = [True, True]
+        self.savetype = [True, True]
+
+        self.port_manager = True
         self.port_types = ["COM"]
         self.port_properties = {
-                                "timeout": 5,
-                                "baudrate": 115200,
-                                "EOL": "",
-                                "rstrip": False,
-                                }
-            
-            
-    def set_GUIparameter(self):
-    
-        GUIparameter = {
-                        "Address": ["%i" % i for i in range(1,256,1)],
-                        "": None,
-                        "Epsilon": 1.0,
-                        "Transmission": 1.0,
-                        "Temperature unit": ["°C", "K", "°F"],
-                        "Averaging mode": ["Smart averaging", "Normal", "Off"],
-                        "Averaging time in s": 0.2,
-                        " ": None,
-                        "Laser on during run": False,
-                        "Laser on afterwards": False,
-                        
-                        
-                        }
+            "timeout": 5,
+            "baudrate": 115200,
+            "EOL": "",
+            "rstrip": False,
+        }
 
-        return GUIparameter
+        self.gui_parameters: dict[str, Any] = {}
+        self.address: int = 1
+        self.epsilon: float = 1.0
+        self.transmission: float = 1.0
+        self.temperature_unit: str = "°C"
+        self.averaging_mode: str = "smart"
+        self.averaging_time: float = 0.2
+        self.laser_on_during_run: bool = False
+        self.laser_on_afterwards: bool = False
 
-    def get_GUIparameter(self, parameter):
+        self.temperature: float = float("nan")
+        self.temperature_head: float = float("nan")
 
-        self.address = int(parameter["Address"])
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
+            "Address": [str(address) for address in range(1, 256)],
+            "": None,
+            "Epsilon": 1.0,
+            "Transmission": 1.0,
+            "Temperature unit": list(TEMPERATURE_UNITS),
+            "Averaging mode": list(AVERAGING_MODES),
+            "Averaging time in s": 0.2,
+            " ": None,
+            "Laser on during run": False,
+            "Laser on afterwards": False,
+        }
 
-        self.epsilon = float(parameter["Epsilon"])
-        self.transmission = float(parameter["Transmission"])
-        
-        self.temperature_unit = parameter["Temperature unit"]
-        self.units = [self.temperature_unit, self.temperature_unit]
-        
-        self.laser_on_during_run = parameter["Laser on during run"]
-        self.laser_on_afterwards = parameter["Laser on afterwards"]
-        
-        self.averaging_mode = parameter["Averaging mode"]
-        self.averaging_time = float(parameter["Averaging time in s"])
-        
-    def initialize(self):
-        
-        self.ADDR = chr(ord("\xb0") + self.address)  # this is the address prefix character, only needed for RS-485 communication
-        # print(self.ADDR)
-        
-    def configure(self):
-               
-        if self.averaging_mode != "Off":     
-            self.set_smart_average_mode(self.averaging_mode == "Smart averaging")
-            # print(self.is_smart_average_mode())
-        
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections and set the unit of the returned temperatures."""
+        self.gui_parameters = parameters
+        temperature_unit = str(parameters.get("Temperature unit", "°C"))
+        self.units = [temperature_unit, temperature_unit]
+
+    def initialize(self) -> None:
+        """Set the address prefix, so that commands sent before configure() reach the selected device."""
+        self._apply_address()
+
+    def configure(self) -> None:
+        """Convert and check the GUI parameters, then write them to the instrument."""
+        self.laser_on_during_run = bool(self.gui_parameters.get("Laser on during run", False))
+        self.laser_on_afterwards = bool(self.gui_parameters.get("Laser on afterwards", False))
+
+        self._apply_address()
+        self.epsilon = float(self.gui_parameters.get("Epsilon", 1.0))
+        self.transmission = float(self.gui_parameters.get("Transmission", 1.0))
+        self.averaging_time = float(self.gui_parameters.get("Averaging time in s", 0.2))
+
+        temperature_unit = str(self.gui_parameters.get("Temperature unit", "°C"))
+        if temperature_unit not in TEMPERATURE_UNITS:
+            msg = f"Temperature unit '{temperature_unit}' is not supported. Choose one of {list(TEMPERATURE_UNITS)}."
+            raise ValueError(msg)
+        self.temperature_unit = TEMPERATURE_UNITS[temperature_unit]
+
+        averaging_mode = str(self.gui_parameters.get("Averaging mode", "Smart averaging"))
+        if averaging_mode not in AVERAGING_MODES:
+            msg = f"Averaging mode '{averaging_mode}' is not supported. Choose one of {list(AVERAGING_MODES)}."
+            raise ValueError(msg)
+        self.averaging_mode = AVERAGING_MODES[averaging_mode]
+
+        if self.averaging_mode != "off":
+            self.set_smart_average_mode(self.averaging_mode == "smart")
             self.set_average_time(self.averaging_time)
-            # print(self.get_average_time())
-            
         else:
             self.set_average_time(0.0)
-            # print(self.get_average_time())
-                       
-        self.set_epsilon(self.epsilon)
-        # print(self.get_epsilon())
-        
-        self.set_transmission(self.transmission)
-        # print(self.get_transmission())
 
-        if self.laser_on_during_run:
-            self.activate_laser()
-            # print(self.is_laser_activated())
-        else:
-            self.deactivate_laser()
-            
-        # print(self.port.in_waiting())
-        
-    def unconfigure(self):
-        
-        if self.laser_on_afterwards:
-            self.activate_laser()
-            # print(self.is_laser_activated())
-        else:
-            self.deactivate_laser()
-            
-    def measure(self):
-        
-        
+        self.set_epsilon(self.epsilon)
+        self.set_transmission(self.transmission)
+        self.set_laser(self.laser_on_during_run)
+
+    def unconfigure(self) -> None:
+        """Switch the laser on or off as selected for the time after the run."""
+        self.set_laser(self.laser_on_afterwards)
+
+    def measure(self) -> None:
+        """Read the object and the head temperature and convert them to the selected unit."""
         self.temperature = self.get_temperature()
         self.temperature_head = self.get_temperature_head()
-        
-        if self.temperature_unit == "°C":
-            pass
-        elif self.temperature_unit == "K":
+
+        if self.temperature_unit == "K":
             self.temperature += 273.15
             self.temperature_head += 273.15
         elif self.temperature_unit == "°F":
-            self.temperature = 9/5 * self.temperature + 32
-            self.temperature_head = 9/5 * self.temperature_head + 32
-             
-    def read_result(self):
-        
-        pass
-          
-          
-    def call(self):
-   
+            self.temperature = 9 / 5 * self.temperature + 32
+            self.temperature_head = 9 / 5 * self.temperature_head + 32
+
+    def call(self) -> list[float]:
+        """Return the object and the head temperature."""
         return [self.temperature, self.temperature_head]
 
+    # --- Communication commands ----------------------------------------------------------------------------------
 
-    def get_checksum(self, cmd):
-        
+    @command(returns=("identification",), reads="state", composite=True)
+    def get_identification(self) -> str:
+        """Return the serial number and the firmware revision of the instrument."""
+        return f"Serial number {self.get_serial_number()}, firmware revision {self.get_firmware_revision()}"
+
+    @command(returns=("serial_number",), reads="state")
+    def get_serial_number(self) -> int:
+        """Return the serial number of the instrument."""
+        answer = self._query(0x0E, 3)
+        return answer[0] * 65536 + answer[1] * 256 + answer[2]
+
+    @command(returns=("firmware_revision",), reads="state")
+    def get_firmware_revision(self) -> int:
+        """Return the firmware revision of the instrument."""
+        answer = self._query(0x0F, 2)
+        return answer[0] * 256 + answer[1]
+
+    @command(returns=("temperature",))
+    def get_temperature(self) -> Celsius:
+        """Measure the object temperature in °C."""
+        answer = self._query(0x01, 2)
+        return ((answer[0] * 256 + answer[1]) - 1000) / 10.0
+
+    @command(returns=("temperature_head",))
+    def get_temperature_head(self) -> Celsius:
+        """Measure the temperature of the sensor head in °C."""
+        answer = self._query(0x02, 2)
+        return ((answer[0] * 256 + answer[1]) - 1000) / 10.0
+
+    @command(returns=("temperature_box",))
+    def get_temperature_box(self) -> Celsius:
+        """Measure the temperature of the electronics box in °C."""
+        answer = self._query(0x03, 2)
+        return ((answer[0] * 256 + answer[1]) - 1000) / 10.0
+
+    @command
+    def set_epsilon(self, epsilon: float) -> None:
+        """Set the emissivity of the measured object."""
+        self._set(0x84, self._word(epsilon, 1000.0, "Epsilon"), 2)
+
+    @command(returns=("epsilon",), reads="setpoint")
+    def get_epsilon(self) -> float:
+        """Read back the emissivity of the measured object."""
+        answer = self._query(0x04, 2)
+        return (answer[0] * 256 + answer[1]) / 1000.0
+
+    @command
+    def set_transmission(self, transmission: float) -> None:
+        """Set the transmission of a medium between the sensor and the measured object."""
+        self._set(0x85, self._word(transmission, 1000.0, "Transmission"), 2)
+
+    @command(returns=("transmission",), reads="setpoint")
+    def get_transmission(self) -> float:
+        """Read back the transmission of a medium between the sensor and the measured object."""
+        answer = self._query(0x05, 2)
+        return (answer[0] * 256 + answer[1]) / 1000.0
+
+    @command
+    def activate_laser(self) -> None:
+        """Switch the aiming laser on."""
+        self._set(0xA5, b"\x01", 1)
+
+    @command
+    def deactivate_laser(self) -> None:
+        """Switch the aiming laser off."""
+        self._set(0xA5, b"\x00", 1)
+
+    @command(composite=True)
+    def set_laser(self, laser: bool) -> None:
+        """Switch the aiming laser on or off."""
+        if laser:
+            self.activate_laser()
+        else:
+            self.deactivate_laser()
+
+    @command(returns=("laser",), reads="setpoint")
+    def is_laser_activated(self) -> bool:
+        """Return whether the aiming laser is on."""
+        answer = self._query(0x25, 1)
+        return answer[0] == 0x01
+
+    @command
+    def set_average_time(self, average_time: Seconds) -> None:
+        """Set the averaging time; 0 s switches averaging off."""
+        self._set(0x86, self._word(average_time, 10.0, "Averaging time in s"), 2)
+
+    @command(returns=("average_time",), reads="setpoint")
+    def get_average_time(self) -> Seconds:
+        """Read back the averaging time."""
+        answer = self._query(0x06, 2)
+        return (answer[0] * 256 + answer[1]) / 10.0
+
+    @command
+    def set_smart_average_mode(self, smart_average_mode: bool) -> None:
+        """Switch between smart averaging (True) and normal averaging (False)."""
+        self._set(0x9C, b"\x01" if smart_average_mode else b"\x00", 1)
+
+    @command(composite=True)
+    def set_normal_average_mode(self, normal_average_mode: bool) -> None:
+        """Switch between normal averaging (True) and smart averaging (False)."""
+        self.set_smart_average_mode(not normal_average_mode)
+
+    @command(returns=("smart_average_mode",), reads="setpoint")
+    def is_smart_average_mode(self) -> bool:
+        """Return whether smart averaging is used instead of normal averaging."""
+        answer = self._query(0x1C, 1)
+        return answer[0] == 0x01
+
+    # --- Helpers ---------------------------------------------------------------------------------------------------
+
+    def _apply_address(self) -> None:
+        """Convert and check the address of the GUI, which sets the multidrop prefix of every command."""
+        address = int(self.gui_parameters.get("Address", "1"))
+        if not 1 <= address <= MAX_ADDRESS:
+            msg = f"Address must be between 1 and {MAX_ADDRESS}, not {address}."
+            raise ValueError(msg)
+        self.address = address
+
+    def _prefix(self) -> bytes:
+        """Return the multidrop address prefix, needed for RS-485 and accepted with any address by RS-232 and USB."""
+        return bytes([ADDRESS_PREFIX + self.address])
+
+    def _query(self, code: int, length: int) -> bytes:
+        """Send a read command, which needs no checksum, and return its answer of length bytes."""
+        self.port.write_raw(self._prefix() + bytes([code]))
+        return self.port.read_bytes(length)
+
+    def _set(self, code: int, data: bytes, length: int) -> None:
+        """Send a set command with its checksum and read its echo of length bytes, which is not checked."""
+        message = bytes([code]) + data
         checksum = 0
-        for char in cmd:
-            checksum ^= ord(char)
+        for byte in message:
+            checksum ^= byte
+        self.port.write_raw(self._prefix() + message + bytes([checksum]))
+        self.port.read_bytes(length)
 
-        return chr(checksum)
-        
-
-    def get_temperature(self):
-        
-        self.port.write(self.ADDR + "\x01")
-        answer = self.port.read(2)
-        return ((ord(answer[0]) * 256 + ord(answer[1])) - 1000) / 10.0
-        
-    def get_temperature_head(self):
-        
-        self.port.write(self.ADDR + "\x02")
-        answer = self.port.read(2)       
-        return ((ord(answer[0]) * 256 + ord(answer[1])) - 1000) / 10.0
-        
-    def get_temperature_box(self):
-        
-        self.port.write(self.ADDR + "\x03")
-        answer = self.port.read(2)       
-        return ((ord(answer[0]) * 256 + ord(answer[1])) - 1000) / 10.0
-        
-    def set_epsilon(self, val):
-
-        val = int(val * 1000.0)
-        byte1 = (val - val%256) // 256
-        byte2 = val%256
-        
-        msg = "\x84" + chr(byte1) + chr(byte2)
-        self.port.write(self.ADDR + msg + self.get_checksum(msg))
-        answer = self.port.read(2)
-        
-    def get_epsilon(self):
-        
-        self.port.write(self.ADDR + "\x04")
-        answer = self.port.read(2)       
-        return (ord(answer[0]) * 256 + ord(answer[1])) / 1000.0
-
-
-    def set_transmission(self, val):
-
-        val = int(val * 1000.0)
-        byte1 = (val - val%256) // 256
-        byte2 = val%256
-        
-        msg = "\x85" + chr(byte1) + chr(byte2)
-        self.port.write(self.ADDR + msg + self.get_checksum(msg))
-        answer = self.port.read(2)
-        
-    def get_transmission(self):
-        
-        self.port.write(self.ADDR + "\x05")
-        answer = self.port.read(2)       
-        return (ord(answer[0]) * 256 + ord(answer[1])) / 1000.0
-
-    def activate_laser(self, state = True):
-        
-        if state:
-            msg = "\xa5\x01" 
-        else:
-            msg = "\xa5\x00" 
-            
-        self.port.write(self.ADDR + msg + self.get_checksum(msg))
-        answer = self.port.read(1)
-        
-    def deactivate_laser(self, state = True):
-        
-        self.activate_laser(not state)
-
-    
-    def is_laser_activated(self):
-        
-        self.port.write(self.ADDR + "\x25")
-        answer = self.port.read(1)
-        return answer[0] == "\x01"
-        
-    def set_average_time(self, val):
-        
-        val = int(val * 10.0)
-        byte1 = (val - val%256) // 256
-        byte2 = val%256
-        
-        msg = "\x86" + chr(byte1) + chr(byte2)
-        self.port.write(self.ADDR + msg + self.get_checksum(msg))
-        
-        answer = self.port.read(2)
-        # print(repr(answer))
-        
-        
-    def get_average_time(self):
-        
-        self.port.write(self.ADDR + "\x06")
-        
-        answer = self.port.read(2)
-        # print(repr(answer))
-        return (ord(answer[0]) * 256 + ord(answer[1])) / 10.0
-        
-    def set_smart_average_mode(self, state):
-
-        if state:
-            msg = "\x9c\x01" 
-        else:
-            msg = "\x9c\x00" 
-            
-        self.port.write(self.ADDR + msg + self.get_checksum(msg))
-        answer = self.port.read(1)
-        
-    def set_normal_average_mode(self, state):
-    
-        self.set_smart_average_mode(not state)
-        
-    def is_smart_average_mode(self):
-        
-        self.port.write(self.ADDR + "\x1c")
-        answer = self.port.read(1)       
-        return answer[0] == "\x01"
-  
+    @staticmethod
+    def _word(value: float, scale: float, name: str) -> bytes:
+        """Return int(value * scale) as two bytes, high byte first, raising if it does not fit into them."""
+        number = int(value * scale)
+        if not 0 <= number <= MAX_WORD:
+            msg = f"{name} must be between 0 and {MAX_WORD / scale}, not {value}."
+            raise ValueError(msg)
+        return bytes([number // 256, number % 256])
