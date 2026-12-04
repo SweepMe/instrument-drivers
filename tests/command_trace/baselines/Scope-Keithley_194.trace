@@ -1,0 +1,81 @@
+# driver: Scope-Keithley_194
+# parameter: SamplingRate = '1E+04'
+# parameter: SamplingRateType = 'Samples per s'
+# parameter: TimeRange = 'Time range in s'
+# parameter: TimeRangeValue = '1E-04'
+# parameter: TriggerSource = 'Continuous (int)'
+# parameter: Filter = 'Off'
+# parameter: TriggerDelay = 0.0
+# parameter: Channel1 = True
+# parameter: Channel1_Name = 'CH1'
+# parameter: Channel1_Range = '320 mV'
+# parameter: Channel1_Coupling = 'DC'
+# parameter: Channel2 = False
+# parameter: Channel2_Name = 'CH2'
+# parameter: Channel2_Range = '320 mV'
+# parameter: Channel2_Coupling = 'DC'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: TriggerShowHide = False
+# parameter: TriggerCoupling = ''
+# parameter: TriggerSlope = ''
+# parameter: Acquisition = ''
+# parameter: Average = ''
+# parameter: ADCResolution = ''
+# parameter: TriggerLevel = '0.0'
+# parameter: TriggerHysteresis = '0.0'
+# parameter: TriggerTimeout = '0.0'
+# parameter: TimeOffsetValue = '0.0'
+# parameter: VoltageRange = 'Voltage range in V:'
+# parameter: Channel1_Offset = ''
+# parameter: Channel1_Impedance = ''
+# parameter: Channel1_Probe = ''
+# parameter: Channel1_ACDC = ''
+# parameter: Channel2_Offset = ''
+# parameter: Channel2_Impedance = ''
+# parameter: Channel2_Probe = ''
+# parameter: Channel2_ACDC = ''
+# parameter: Channel3 = False
+# parameter: Channel3_Name = 'Ch3'
+# parameter: Channel3_Range = 'As is'
+# parameter: Channel3_Offset = ''
+# parameter: Channel3_Impedance = ''
+# parameter: Channel3_Probe = ''
+# parameter: Channel3_ACDC = ''
+# parameter: Channel3_Coupling = ''
+# parameter: Channel4 = False
+# parameter: Channel4_Name = 'Ch4'
+# parameter: Channel4_Range = 'As is'
+# parameter: Channel4_Offset = ''
+# parameter: Channel4_Impedance = ''
+# parameter: Channel4_Probe = ''
+# parameter: Channel4_ACDC = ''
+# parameter: Channel4_Coupling = ''
+# parameter: Port = 'GPIB0::7::INSTR'
+# parameter: Device = 'Scope-Keithley_194'
+parameters	O	variables=['Time', 'CH1']
+parameters	O	units=['s', 'V']
+port	P	delay=0.05
+port	P	timeout=10
+initialize	W	K2X
+initialize	W	G7X
+initialize	W	B0X
+configure	W	C1XF0X
+configure	W	C2XF0X
+configure	W	C2T7X
+configure	W	C1X
+configure	W	S1,1.00000E+04X
+configure	W	U6X
+configure	W	N1,1.00000E-04X
+configure	W	U5X
+configure	W	R1X
+configure	W	P0X
+configure	W	I0X
+configure	W	W1,0.0X
+configure	W	Q0X
+p1.measure	W	T26X
+p1.read_result	RB	b'\\x02\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00'
+p1.call	V	[array(shape=(4,), [0, 3.333333333e-05, 6.666666667e-05, 0.0001]), array(shape=(4,), [0, 0, 0, 0])]
+unconfigure	W	T0X

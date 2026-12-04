@@ -1,0 +1,29 @@
+# driver: Logger-Keithley_6514
+# parameter: Range = 'Auto'
+# parameter: Rate = 'Medium'
+# parameter: Average = 10
+# parameter: Line frequency in Hz = '50'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::14::INSTR'
+# parameter: Device = 'Logger-Keithley_6514'
+parameters	O	variables=['Current']
+parameters	O	units=['A']
+port	P	EOL='\\r'
+port	P	timeout=10.0
+initialize	W	*IDN?
+initialize	R	KEITHLEY INSTRUMENTS INC.,MODEL 6514,1234567,A13
+initialize	W	*RST
+configure	W	:SYST:LFR 50
+configure	W	:CONF:CURR
+configure	W	:SENS:MED:STAT OFF
+configure	W	:SENS:AVER:STAT ON
+configure	W	:SENS:AVER:TCON REP
+configure	W	:SENS:AVER:COUN 10
+configure	W	:SENS:CURR:NPLC 1
+configure	W	:SENS:CURR:RANG:AUTO ON
+p1.measure	W	READ?
+p1.read_result	R	-1.234567E-09,+1.000E+00,+0.000000E+00
+p1.call	V	[-1.23457e-09]

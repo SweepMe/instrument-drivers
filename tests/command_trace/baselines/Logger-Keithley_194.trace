@@ -1,0 +1,36 @@
+# driver: Logger-Keithley_194
+# parameter: Function Mode = 'True RMS'
+# parameter: Channel = 'Channel 2'
+# parameter: Sampling Rate in S/s = '5E+04'
+# parameter: Sampling Time in s = '2E-03'
+# parameter: Range = '3.2 V'
+# parameter: Trigger = 'Single (pos. slope)'
+# parameter: Filter = '50kHz'
+# parameter: Coupling = 'AC'
+# parameter: Delay in s = '0.001'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Trigger Level (V) = '0.5'
+# parameter: Port = 'GPIB0::7::INSTR'
+# parameter: Device = 'Logger-Keithley_194'
+parameters	O	variables=['True RMS']
+parameters	O	units=['V']
+port	P	delay=0.05
+port	P	timeout=3
+initialize	W	K2X
+initialize	W	G1X
+configure	W	C1T7X
+configure	W	C2X
+configure	W	F2X
+configure	W	S1,5.00000E+04X
+configure	W	N1,2.00000E-03X
+configure	W	R2X
+configure	W	P2X
+configure	W	I1X
+configure	W	W1,0.001X
+configure	W	Q0X
+p1.measure	W	T21,0.5X
+p1.read_result	R	1.23450E-01
+p1.call	V	[0.12345]
+unconfigure	W	T26X

@@ -1,0 +1,42 @@
+# driver: Logger-Keithley_6517
+# parameter: Range = 'Auto'
+# parameter: Rate = 'Very Fast'
+# parameter: Average = 10
+# parameter: Source voltage in V = '2'
+# parameter: Source voltage limit in V = 5.0
+# parameter: Source voltage connection = 'V-SOURCE HI and INPUT HI'
+# parameter: Line sync = True
+# parameter: Perform zero check = False
+# parameter: Use zero correction = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::27::INSTR'
+# parameter: Device = 'Logger-Keithley_6517'
+parameters	O	variables=['Current']
+parameters	O	units=['A']
+port	P	EOL='\\r'
+port	P	timeout=10.0
+initialize	W	*RST
+initialize	W	:SYST:LSYN:STAT ON
+configure	W	:CONF:CURR
+configure	W	:SENS:CURR:MED:STAT OFF
+configure	W	:SENS:CURR:AVER:STAT ON
+configure	W	:SENS:CURR:AVER:TCON REP
+configure	W	:SENS:CURR:AVER:COUN 10
+configure	W	:SENS:CURR:NPLC 0.01
+configure	W	:SYST:ZCH OFF
+configure	W	:SYST:ZCOR OFF
+configure	W	:SENS:CURR:RANG:AUTO ON
+configure	W	:SOUR:VOLT:LIM:STAT ON
+configure	W	:SOUR:VOLT:LIM 5.000000
+configure	W	:SOUR:VOLT 2.000000
+configure	W	:SOUR:VOLT:MCON ON
+configure	W	SYST:ERR?
+configure	R	0,"No Error"
+poweron	W	:OUTP:STAT ON
+p1.measure	W	READ?
+p1.read_result	R	+1.234567E-12NADC,+0000123.4secs,+00042RDNG#
+p1.call	V	[1.23457e-12]
+poweroff	W	:OUTP:STAT OFF

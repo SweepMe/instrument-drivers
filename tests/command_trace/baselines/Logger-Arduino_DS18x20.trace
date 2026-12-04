@@ -1,0 +1,25 @@
+# driver: Logger-Arduino_DS18x20
+# parameter: Unit = 'K'
+# parameter: Connected sensors = 2
+# parameter: Resolution in bit = 10
+# parameter: Variable names = 'inlet, outlet'
+# parameter: Wait for conversion = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Arduino_DS18x20'
+parameters	O	variables=['inlet', 'outlet']
+parameters	O	units=['K', 'K']
+port	P	timeout=3
+initialize	R	Arduino DS18x20 started
+initialize	W	Sensors?
+initialize	R	2
+configure	W	Resolution=10
+configure	R	10
+configure	W	WaitForConversion=1
+configure	R	1
+p1.measure	W	ReadC?
+p1.call	R	21.50,22.25
+p1.call	V	[294.65, 295.4]

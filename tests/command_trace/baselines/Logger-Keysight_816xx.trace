@@ -1,0 +1,45 @@
+# driver: Logger-Keysight_816xx
+# parameter: Channel = '1'
+# parameter: Slot = '1'
+# parameter: Power unit = 'dBm'
+# parameter: Power range = '-10 dBm'
+# parameter: Averaging in s = '0.1'
+# parameter: Wavelength in nm = '1550'
+# parameter: Mode = 'Parameter Logging'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Data points = '3'
+# parameter: Trigger = 'External'
+# parameter: Port = 'GPIB0::20::INSTR'
+# parameter: Device = 'Logger-Keysight_816xx'
+parameters	O	variables=['Power']
+parameters	O	units=['dBm']
+configure	W	sens1:chan1:pow:unit Watt
+configure	W	*OPC?
+configure	R	1
+configure	W	sens1:pow:rang:auto off
+configure	W	*OPC?
+configure	R	1
+configure	W	sens1:chan1:pow:rang -10 dBm
+configure	W	*OPC?
+configure	R	1
+configure	W	sens1:chan1:pow:wav 1550.0nm
+configure	W	*OPC?
+configure	R	1
+configure	W	trigger:configuration 1
+configure	W	trig1:inp sme
+configure	W	sense1:function:parameter:logging 3,0.1
+p1.start	W	sense1:function:state LOGG,start
+p1.start	W	*OPC?
+p1.start	R	1
+p1.request_result	W	sens1:func:stat?
+p1.request_result	R	LOGGING_STABILITY,COMPLETE
+p1.read_result	W	sens1:chan1:func:res?
+p1.read_result	RB	b'#2'
+p1.read_result	RB	b'12'
+p1.read_result	RB	b'o\\x12\\x83:o\\x12\\x03;\\xfd\\xff\\x7f\\x7f'
+p1.read_result	RB	b'\\n'
+p1.call	W	sens1:func:state logg,stop
+p1.call	V	[[2.06279e-07, 3.0103, nan]]
+unconfigure	W	trig1:inp ign

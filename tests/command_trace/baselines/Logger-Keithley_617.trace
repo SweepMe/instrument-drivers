@@ -1,0 +1,34 @@
+# driver: Logger-Keithley_617
+# parameter: Mode = 'Amps'
+# parameter: Range = 'R5'
+# parameter: Voltage source in V = '1.234'
+# parameter: Auto zero = 'On'
+# parameter: Zero correct = 'Disabled'
+# parameter: Baseline suppression = 'Enabled'
+# parameter: Display mode = 'Voltage source'
+# parameter: Trigger = 'Internal'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::27::INSTR'
+# parameter: Device = 'Logger-Keithley_617'
+parameters	O	variables=['Current']
+parameters	O	units=['A']
+port	P	delay=0.1
+port	P	timeout=3.0
+configure	W	F1X
+configure	W	T2X
+configure	W	R5X
+configure	W	C1XZ1XC0X
+configure	W	Z0X
+configure	W	N1X
+configure	W	B0X
+configure	W	D1X
+configure	W	Q7X
+configure	W	G0X
+configure	W	V1.2500X
+configure	W	O1X
+p1.measure	W	GET
+p1.call	R	NDCA+1.23456E-09
+p1.call	V	[1.23456e-09]

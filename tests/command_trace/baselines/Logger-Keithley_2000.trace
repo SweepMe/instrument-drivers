@@ -1,0 +1,28 @@
+# driver: Logger-Keithley_2000
+# parameter: Mode = 'Temperature'
+# parameter: NPLC = 'Medium (1.0)'
+# parameter: Range = 'Auto'
+# parameter: Display = 'Off'
+# parameter: Temperature unit = 'K'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::16::INSTR'
+# parameter: Device = 'Logger-Keithley_2000'
+parameters	O	variables=['Temperature']
+parameters	O	units=['K']
+port	P	EOL='\\r'
+initialize	W	*RST
+initialize	W	*CLS
+initialize	W	SYST:BEEP:STAT OFF
+configure	W	:SENS:FUNC "TEMP"
+configure	W	:UNIT:TEMP K
+configure	W	:SENS:TEMP:NPLC 1.0
+configure	W	:DISP:ENAB OFF
+configure	W	INIT:CONT OFF
+p1.measure	W	READ?
+p1.call	R	+2.95150E+02
+p1.call	V	[295.15]
+unconfigure	W	:DISP:ENAB ON
+deinitialize	W	SYST:BEEP:STAT ON

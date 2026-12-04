@@ -1,0 +1,14 @@
+# driver: Logger-Arduino_GY-521
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Arduino_GY-521'
+parameters	O	variables=['Acc x', 'Acc y', 'Acc z', 'Temperature', 'Gyr x', 'Gyr y', 'Gyr z']
+parameters	O	units=['', '', '', '', '', '', '']
+port	P	timeout=3
+initialize	R	Arduino initialized
+p1.measure	W	Read?
+p1.call	R	-120,340,16200,24.53,-15,8,3
+p1.call	V	[-120, 340, 16200, 24.53, -15, 8, 3]
