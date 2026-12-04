@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2021 SweepMe! GmbH
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -27,118 +27,123 @@
 
 # The file "ipconnection.py" in the libs folder was provided by Accurion GmbH and is not part of above license.
 
-# SweepMe! device class
-# Type: Logger
-# Device: Accurion ep4
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Accurion ep4
 
-from FolderManager import addFolderToPATH
-addFolderToPATH()
-
-import ipconnection
+from __future__ import annotations
 
 import time
-import os
+from pathlib import Path
+from typing import Any
 
-from ErrorMessage import error, debug
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.FolderManager import addFolderToPATH
 
-from EmptyDeviceClass import EmptyDevice # Class comes with SweepMe!
-# If you like to see the source code of EmptyDevice, take a look at the pysweepme package that contains this file
+addFolderToPATH()
+
+import ipconnection  # noqa: E402
+
+DEFAULT_ADDRESS = "127.0.0.1"  # localhost
+DEFAULT_PORT = 55200
+POLLING_INTERVAL_S = 1.0
+RESULT_EXTENSION = ".ds.dat"
+RESULT_EXTENSIONS = [".ds.dat", ".dsinfo.xml", ".ds.png"]
+
 
 class Device(EmptyDevice):
+    """Driver for the Accurion ep4 ellipsometer: starts a measurement, waits for it and returns the result file."""
 
-    description =   """
-                    <h3>Accurion ep4</h3>
-                    <p>This is a driver that basically triggers the start of a new measurement and waits until the measurement is finished. The driver returns the file path of the saved file so that further scripts can be used to process the data. The parameter "File suffix" is used to add a user-defined string to each file name. By using the parameter syntax {...} one can change the suffix for each variation of the sequencer.</p>
-                    <p><strong>Port</strong></p>
-                    <p>Standard connection is to 127.0.0.1:55200 which is the localhost, i.e. SweepMe! must run on the same computer on which the control software of the ep4 runs.</p>
-                    """
+    def __init__(self) -> None:
+        """Define the variable and the defaults."""
+        super().__init__()
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
-        self.shortname = "ep4" # short name will be shown in the sequencer
-        self.variables = ["File path"] # define as many variables you need
-        self.units = [""] # make sure that you have as many units as you have variables
-        self.plottype = [True]   # True to plot data, corresponding to self.variables
-        self.savetype = [True]   # True to save data, corresponding to self.variables
-        
-            
-    def set_GUIparameter(self):
+        self.shortname = "ep4"
+        self.variables = ["File path"]
+        self.units = [""]
+        self.plottype = [True]
+        self.savetype = [True]
 
-        GUIparameter = {
-                        "Port": "127.0.0.1:55200",
-                        "File suffix": "_myparameter",
-                        }
-                        
-        return GUIparameter
+        self.file_suffix: str = "_myparameter"
+        self.port_string: str = f"{DEFAULT_ADDRESS}:{DEFAULT_PORT}"
+        self.ip_address: str = DEFAULT_ADDRESS
+        self.ip_port: Any = DEFAULT_PORT
+        self.ep4: Any = None
+        self.result_ds_file: str = ""
+        self.result_ds_file_renamed: str = ""
 
-    def get_GUIparameter(self, parameter):
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the address of the ep4 software and the file suffix."""
+        return {
+            "Port": f"{DEFAULT_ADDRESS}:{DEFAULT_PORT}",
+            "File suffix": "_myparameter",
+        }
 
-        self.file_suffix = parameter["File suffix"]
-        
-        self.port_string = parameter["Port"]
-        self.ip_address = self.port_string.split(":")[0].strip()
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the file suffix and split the port into address and port number."""
+        self.file_suffix = str(parameters.get("File suffix", ""))
 
-        if ":" in self.port_string:
-            self.ip_port = int(self.port_string.split(":")[1].strip())
-            if self.ip_port == "":
-                self.ip_port = "127.0.0.1" # localhost
-        else:
-            self.ip_port = 55200
+        self.port_string = str(parameters.get("Port", f"{DEFAULT_ADDRESS}:{DEFAULT_PORT}"))
+        address, _, port = self.port_string.partition(":")
+        self.ip_address = address.strip() or DEFAULT_ADDRESS
+        self.ip_port = port.strip() or DEFAULT_PORT
 
-    def connect(self):
+    def connect(self) -> None:
+        """Connect to the ep4 control software."""
+        try:
+            port = int(self.ip_port)
+        except ValueError:
+            msg = f"Port '{self.port_string}' must be <address>:<port number>, e.g. {DEFAULT_ADDRESS}:{DEFAULT_PORT}."
+            raise ValueError(msg) from None
+        self.ep4 = ipconnection.IPConnection(self.ip_address, port)
 
-        self.result_ds_instance = None
-        self.ep4 = ipconnection.IPConnection(self.ip_address, self.ip_port)
-            
-    def disconnect(self):
+    def disconnect(self) -> None:
+        """Close the connection."""
+        if self.ep4 is not None:
+            self.ep4.close()
 
-        # if self.result_ds_instance is not None:
-            # self.ep4._call_object('__SUPER__', '__destroy_object__', result_ds_instance)
-            
-        self.ep4.close()
-
-    def reconfigure(self, parameters, keys):
-        """ 'reconfigure' is called whenever parameters of the GUI change by using the {...}-parameter system """
-        
+    def reconfigure(self, parameters: dict[str, Any], keys: list[str]) -> None:
+        """Take over a new file suffix set with the {...} parameter syntax."""
         if "File suffix" in keys:
-            self.file_suffix = parameters["File suffix"]
-        
-        # print()
-        # print("reconfigure")
-        # print("Parameters:", parameters)
-        # print("Changed keys:", keys)
-        
+            self.file_suffix = str(parameters.get("File suffix", self.file_suffix))
 
-    def measure(self):
-        
+    def measure(self) -> None:
+        """Start a measurement, wait until it is finished, save the result and add the suffix to its files."""
+        self.result_ds_file_renamed = ""
+        self.start_measurement()
+
+        while self.is_measurement_running():
+            if self.is_run_stopped():
+                return
+            time.sleep(POLLING_INTERVAL_S)
+
+        self.result_ds_file = self.save_result()
+
+        # all result files are renamed by adding the suffix
+        filename = self.result_ds_file.removesuffix(RESULT_EXTENSION)
+        for extension in RESULT_EXTENSIONS:
+            Path(filename + extension).rename(filename + self.file_suffix + extension)
+        self.result_ds_file_renamed = filename + self.file_suffix + RESULT_EXTENSION
+
+    def call(self) -> list[str]:
+        """Return the path of the renamed result file."""
+        return [self.result_ds_file_renamed]
+
+    # --- Commands ---
+
+    @command(kind="run")
+    def start_measurement(self) -> None:
+        """Switch off the sample dialog prompt and start a measurement."""
         self.ep4.__set_sample_dialog_prompt__()
         self.ep4.__measurement_start__()
-        
-        interval = 1.0
-        # now we have to wait until the measurement finishes
-        while True: 
-            if not self.ep4.__measurement_query_state__():
-                print('Measurement finished... continue now')
-                break
-            print('Waiting until measurement is finished...')
-            time.sleep(interval)
-            
-        self.result_ds_file = self.ep4.__measurement_save_result__(False)
-        
-        # here we rename all files by adding the suffix 
-        filename = self.result_ds_file.rstrip(".ds.dat")
-        self.result_ds_file_renamed = filename + self.file_suffix + ".ds.dat"
-        
-        
-        for ext in [".ds.dat", ".dsinfo.xml", ".ds.png"]:
-            os.rename(filename + ext, filename + self.file_suffix + ext)
 
-        
-        # print(self.result_ds_file)
-		
+    @command(returns=("measurement_running",), reads="state")
+    def is_measurement_running(self) -> bool:
+        """Return whether a measurement is running."""
+        return bool(self.ep4.__measurement_query_state__())
 
-    def call(self):
-   
-        return self.result_ds_file_renamed
+    @command(returns=("result_file",), reads="last")
+    def save_result(self) -> str:
+        """Save the result of the last measurement and return the path of its .ds.dat file."""
+        return self.ep4.__measurement_save_result__(False)
