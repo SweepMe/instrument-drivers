@@ -1,0 +1,84 @@
+# driver: SMU-Manson_HCS-3xxx
+# parameter: SweepMode = 'Voltage in V'
+# parameter: RouteOut = 'Front'
+# parameter: Compliance = '1.5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM6'
+# parameter: Device = 'SMU-Manson_HCS-3xxx'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	EOL='\\r'
+port	P	Exception=False
+initialize	W	GMAX
+initialize	R	360200
+initialize	R	OK
+initialize	W	GOCP
+initialize	R	200
+initialize	R	OK
+configure	W	VOLT008
+configure	R	OK
+configure	W	SOCP015
+configure	R	OK
+configure	W	CURR015
+configure	R	OK
+poweron	W	SOUT0
+poweron	R	OK
+p1.apply	W	VOLT015
+p1.apply	R	OK
+p1.measure	W	GETD
+p1.call	R	12001000
+p1.call	R	OK
+p1.call	V	[12, 10]
+p2.apply	W	SOUT1
+p2.apply	R	OK
+p2.call	V	[nan, nan]
+p3.apply	W	VOLT020
+p3.apply	R	OK
+p3.apply	W	SOUT0
+p3.apply	R	OK
+p3.measure	W	GETD
+p3.call	R	12001000
+p3.call	R	OK
+p3.call	V	[12, 10]
+poweroff	W	SOUT1
+poweroff	R	OK
+unconfigure	W	VOLT008
+unconfigure	R	OK
