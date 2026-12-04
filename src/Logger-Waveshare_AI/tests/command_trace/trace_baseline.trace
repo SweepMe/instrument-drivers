@@ -1,0 +1,20 @@
+# driver: Logger-Waveshare_AI
+# parameter: Modbus address = 5
+# parameter: Channel = '2, 4'
+# parameter: Mode = 'Current in A'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'COM5'
+# parameter: Device = 'Logger-Waveshare_AI'
+parameters	O	variables=['Ch 2', 'Ch 4']
+parameters	O	units=['A', 'A']
+port	P	baudrate=38400
+port	P	timeout=1
+p1.call	WB	b'\\x05\\x04\\x00\\x01\\x00\\x01a\\x8e'
+p1.call	RB	b'\\x05\\x04\\x02\\x08\\xba'
+p1.call	RB	b'\\xce\\x83'
+p1.call	WB	b'\\x05\\x04\\x00\\x03\\x00\\x01\\xc0N'
+p1.call	RB	b'\\x05\\x04\\x02\\x10\\x8a'
+p1.call	RB	b'\\xc4\\x97'
+p1.call	V	[8.936, 16.936]
