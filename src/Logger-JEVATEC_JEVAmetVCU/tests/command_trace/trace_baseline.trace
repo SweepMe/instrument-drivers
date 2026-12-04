@@ -1,0 +1,21 @@
+# driver: Logger-JEVATEC_JEVAmetVCU
+# parameter: Channel = 1
+# parameter: Unit = 'mbar'
+# parameter: Communication = 'RS232'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-JEVATEC_JEVAmetVCU'
+parameters	O	variables=['Pressure']
+parameters	O	units=['mbar']
+port	P	EOL='\\r'
+port	P	baudrate=38400
+configure	W	SGP0,1,1,2,0
+configure	R	OK
+p1.call	W	RPV1
+p1.call	R	0,\t1.23E-03
+p1.call	V	[0.00123]
+p2.call	W	RPV1
+p2.call	R	0,\t1.23E-03
+p2.call	V	[0.00123]
