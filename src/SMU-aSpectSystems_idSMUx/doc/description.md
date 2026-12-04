@@ -10,8 +10,9 @@ Channels of several modules and several boards can be used in the same run.
 ### Requirements:
 
 - One or more idSMU2 modules on an aSpect Systems board, connected via **USB 3.0**.
-- The aSpect device engine (`aspectdeviceengine`) is shipped with the driver for 64-bit SweepMe! with Python 3.9 and
-  Python 3.14. No further libraries need to be installed.
+- SweepMe! 1.6.1.9 or newer (64-bit, Python 3.14) with pysweepme 1.6.1.5.
+- The aSpect device engine (`aspectdeviceengine`) is shipped with the driver. No further libraries need to be
+  installed.
 - If Windows does not find a driver for the board, install the FTDI D3XX driver:
   https://ftdichip.com/wp-content/uploads/2024/06/FTD3XXDriver_WHQLCertified_v1.3.0.10.zip
 - The SweepMe! port manager is not used. Press **Find ports** to list the channels of all connected boards.
@@ -92,6 +93,15 @@ Channels of several modules and several boards can be used in the same run.
   per measurement point. The forced quantity is returned as set, the other one is measured.
 - A channel that takes part in the list sweep of another channel without running its own list returns arrays of
   **Voltage** and **Current**, but no **Time stamp**.
+
+---
+
+### Communication commands:
+
+Instrument Control and pysweepme scripts can call these commands after `connect`: `get_identification`,
+`get_output_ranges`, `set_compliance(value, mode)`, `get_compliance`, `set_voltage`, `set_current`,
+`set_current_range`, `get_current_range`, `set_autorange`, `set_speed`, `set_output`, `enable_output`, `disable_output`,
+`get_output_state`, `get_voltage_and_current`, `measure_transient` and `list_sweep_linear`.
 
 ---
 
