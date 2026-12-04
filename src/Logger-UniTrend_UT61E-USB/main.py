@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2020 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,237 +25,175 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# The MIT license does not apply to the file he2325u.dll 
+# The MIT license does not apply to the file he2325u.dll
 # File he2325u.dll from H. Haftmann (https://www-user.tu-chemnitz.de/~heha/basteln/PC/hid-ser.de.htm)
 
-# SweepMe! device class
-# Type: Logger
-# Device: UT61E
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: UNI-T UT61E (USB)
 
+"""SweepMe! driver for the UNI-T UT61E digital multimeter with its USB (HID) cable."""
 
+from __future__ import annotations
 
-from EmptyDeviceClass import EmptyDevice
-import sys, os
 import ctypes
+from pathlib import Path
+from typing import Any
+
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# Switch position (low four bits of byte 6) -> unit and the factor of each range code (low four bits of byte 0).
+# Switch positions without factors are not supported by the driver.
+READOUTS: dict[int, dict[str, Any]] = {
+    0: {"unit": "A", "factors": {0: 1e-3}},
+    1: {"unit": "Diode", "factors": {}},
+    2: {"unit": "Hz,%", "factors": {0: 1e-2, 1: 1e-1, 3: 1e0, 4: 1e2, 5: 1e3, 6: 1e4}},
+    3: {"unit": "Ohm", "factors": {0: 1e-2, 1: 1e-1, 2: 1e0, 3: 1e1, 4: 1e2, 5: 1e3, 6: 1e4}},
+    4: {"unit": "°C", "factors": {}},
+    5: {"unit": "Beep", "factors": {}},
+    6: {"unit": "F", "factors": {0: 1e-12, 1: 1e-11, 2: 1e-10, 3: 1e-9, 4: 1e-8, 5: 1e-7, 6: 1e-6, 7: 1e-5}},
+    9: {"unit": "A", "factors": {}},
+    11: {"unit": "V", "factors": {0: 1e-4, 1: 1e-3, 2: 1e-2, 3: 1e-1, 4: 1e-5}},
+    13: {"unit": "A", "factors": {0: 1e-8, 1: 1e-7}},
+    14: {"unit": "ADP", "factors": {}},
+    15: {"unit": "mA", "factors": {0: 1e-6, 1: 1e-5}},
+}
+
+PACKET_LENGTH = 14
+"""Bytes of one data packet of the multimeter, including CR and LF."""
+
+MIN_PACKET_LENGTH = 11
+"""Bytes of a packet up to the coupling byte, the last one evaluated."""
+
+BAUD_RATE = 19200
+
+
+def low_nibble(byte: int) -> int:
+    """Return the low four bits of a byte."""
+    return byte & 0x0F
+
+
+def parse_value(packet: bytes) -> int:
+    """Return the displayed digits of bytes 1 to 5 as an integer, without the range factor."""
+    return int("".join(str(low_nibble(byte)) for byte in packet[1:6]))
+
+
+def parse_unit(packet: bytes) -> tuple[str, float]:
+    """Return the unit of the switch position and the factor of the range."""
+    switch_position = low_nibble(packet[6])
+    range_code = low_nibble(packet[0])
+    readout = READOUTS.get(switch_position)
+    if readout is None or range_code not in readout["factors"]:
+        unit = readout["unit"] if readout else "unknown"
+        msg = f"Switch position {switch_position} ({unit}) with range code {range_code} is not supported."
+        raise ValueError(msg)
+    return readout["unit"], readout["factors"][range_code]
+
+
+def parse_coupling(packet: bytes) -> str:
+    """Return 'AC' or 'DC' from the flags of byte 10, or '-' if neither is set."""
+    if packet[10] & 0b0100:
+        return "AC"
+    if packet[10] & 0b1000:
+        return "DC"
+    return "-"
+
+
+def display_text(value: float, unit: str) -> str:
+    """Return the value with an SI prefix and the unit, e.g. '1.2340 mV'."""
+    if value < 1e-9:  # noqa: PLR2004 - SI prefix limits
+        return f"{value / 1e-12:1.4f} p{unit}"
+    if value < 1e-6:  # noqa: PLR2004
+        return f"{value / 1e-9:1.4f} n{unit}"
+    if value < 1e-3:  # noqa: PLR2004
+        return f"{value / 1e-6:1.4f} µ{unit}"
+    if value < 1.0:
+        return f"{value / 1e-3:1.4f} m{unit}"
+    return f"{value:1.4f} {unit}"
+
 
 class Device(EmptyDevice):
+    """Driver for the UNI-T UT61E digital multimeter with its USB (HID) cable."""
 
-    description = """ """
-
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Initialize the device class and the instrument parameters."""
+        super().__init__()
 
         self.shortname = "UT61E"
-        
+
         self.variables = ["Value", "Unit", "Display text", "Coupling"]
         self.units = ["", "", "", ""]
-        self.plottype = [True, False, False, False] # define if it can be plotted
-        self.savetype = [True, True, True, True] # define if it can be plotted
+        self.plottype = [True, False, False, False]
+        self.savetype = [True, True, True, True]
 
-        # use like:
-        # unit: readoutdict{switch_position{unit}
-        # multiplicator: readoutdict{switch_position{Bereich}}
-        self.readout_dict = {
-            0 : {
-                "unit": "A",
-                0: 1e-3,
-            },
-            1 : {
-                "unit": "Diode",
-            },
-            2 : {
-                "unit": "Hz,%",
-                0: 1e-2,
-                1: 1e-1,
-                3: 1e0,
-                4: 1e2,
-                5: 1e3,
-                6: 1e4,
-            },
-            3 : {
-                "unit": "Ohm",
-                0: 1e-2,
-                1: 1e-1,
-                2: 1e0,
-                3: 1e1,
-                4: 1e2,
-                5: 1e3,
-                6: 1e4,
+        # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.lib: Any = None
+        self.handle: Any = None
+        self.result: tuple[float, str, str, str] = (float("nan"), "", "", "")
 
-            },
-            4 : {
-                "unit": "°C",
-            },
-            5 :{
-                "unit": "Beep",
-            },
-            6 : {
-                "unit": "F",
-                0: 1e-12,
-                1: 1e-11,
-                2: 1e-10,
-                3: 1e-9,
-                4: 1e-8,
-                5: 1e-7,
-                6: 1e-6,
-                7: 1e-5,
-            },
-            9 : {
-                "unit": "A",
-            },
-            11: {
-                "unit": "V",
-                0: 1e-4,
-                1: 1e-3,
-                2: 1e-2,
-                3: 1e-1,
-                4: 1e-5,
-            },
-            13: {
-                "unit": "A",
-                0: 1e-8,
-                1: 1e-7,
-            },
-            14: {
-                "unit": "ADP",
-            },
-            15: {
-                "unit": "mA",
-                0: 1e-6,
-                1: 1e-5,
-            },
-        }
-        
-        
-    def connect(self):
-    
-        libs_folder = os.path.dirname(os.path.realpath(__file__)) + os.sep + "libs"
-        self.lib =  ctypes.windll.LoadLibrary(libs_folder + os.sep + "he2325u.dll")
-        
-        # FUNC(void) HeEnum(char List[HE_NUM_MAX]);
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values; the driver has none."""
+        return {}
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+        self.gui_parameters = parameters
+
+    def connect(self) -> None:
+        """Load he2325u.dll from the libs folder and open the first USB cable it finds."""
+        self.lib = ctypes.windll.LoadLibrary(str(Path(__file__).resolve().parent / "libs" / "he2325u.dll"))
+        self.list_devices()
+        self.open_device()
+
+    def disconnect(self) -> None:
+        """Close the handle of the cable, so that it can be opened again by the next connect."""
+        if self.handle is not None:
+            self.close_device()
+
+    def measure(self) -> None:
+        """Read and evaluate a data packet."""
+        self.result = self.get_measurement()
+
+    def call(self) -> list[Any]:
+        """Return value, unit, display text and coupling."""
+        return list(self.result)
+
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+
+    @command(returns=("devices",), reads="state")
+    def list_devices(self) -> bytes:
+        """Return the list of USB cables found by he2325u.dll (HeEnum)."""
         devices = ctypes.create_string_buffer(256)
         self.lib.HeEnum(devices)
-        # print(devices.value)
-        
-        # FUNC(HANDLE) HeOpen(int n DEF(0), long baud DEF(0), DWORD FlagsAndAttributes DEF(0));
-        self.handle = self.lib.HeOpen(0, 19200, 0)
-        # print(self.handle)
-        
-    def disconnect(self):
-    
-        ## did not help but could be helpful at some point
-        # libHandle =self.lib._handle
-        # del self.lib
-        # kernel = ctypes.windll.kernel32
-        # kernel.FreeLibrary.argtypes = [ctypes.wintypes.HMODULE]
-        # kernel.FreeLibrary(libHandle)
-        
-        ## this line make sure the handle can be renewed during 'connect'
+        return devices.value
+
+    @command
+    def open_device(self) -> None:
+        """Open the first cable with 19200 baud (HeOpen)."""
+        self.handle = self.lib.HeOpen(0, BAUD_RATE, 0)
+
+    @command
+    def close_device(self) -> None:
+        """Close the handle of the cable (CloseHandle)."""
         ctypes.windll.kernel32.CloseHandle(self.handle)
+        self.handle = None
 
-        
-    def measure(self):  
-        
-        # FUNC(int) HeRead(HANDLE h, BYTE *buf, int blen, UINT IntervalTimeOut DEF(50), UINT TotalTimeOut DEF(1000), LPOVERLAPPED o DEF(NULL));
-        self.buf_pointer = ctypes.create_string_buffer(14)
-        blen = ctypes.c_int(14)
-        IntervalTimeOut = ctypes.c_uint(50)
-        TotalTimeOut = ctypes.c_uint(1000)
-        res = self.lib.HeRead(self.handle, self.buf_pointer, blen, IntervalTimeOut, TotalTimeOut, 0)
-                  
-        # print(self.buf_pointer.value)
-        
-        
-        
-    def call(self):
-    
-        value = self.get_value(self.buf_pointer.value)
-        unit, cal_factor = self.get_unit(self.buf_pointer.value)
-        value = value*cal_factor
-        
-        display_text = self.get_display_text(value, unit)
-        
-        coupling = self.get_coupling(self.buf_pointer.value)
-         
-        return [value, unit, display_text, coupling]
-        
-        
-    def get_fourbit(self, b):
-        
-        bit_string = "{0:{fill}8b}".format(b, fill='0')
-        
-        return int(bit_string[-4:],2)
-        
-        
-    def get_value(self, b):
-    
-        # print("value", b)
-        number = "" 
-        for bit in b[1:6]:
-            number += str(self.get_fourbit(bit))
-            
-        number = int(number)
-        
-        return number
-        
-    
-    def get_unit(self, b):
-    
-        
-        self.unit_dict = {
-                          0 : "A",
-                          1 : "Diode",
-                          2 : "Hz,%",
-                          3 : "Ohm",
-                          4 : "°C",
-                          5 : "Beep",
-                          6 : "F",
-                          9 : "A",
-                          11: "V, mV",
-                          13: "µA",
-                          14: "ADP",
-                          15: "mA",
-                         }
-                         
-        switch_byte =  self.get_fourbit(b[6])
-        range_byte = self.get_fourbit(b[0])
-        # print(f"switch_byte:{switch_byte}        range_byte:{range_byte}")
+    @command(returns=("packet",))
+    def read_packet(self) -> bytes:
+        """Return the next data packet of the multimeter (HeRead, 50 ms interval and 1 s total timeout)."""
+        buffer = ctypes.create_string_buffer(PACKET_LENGTH)
+        self.lib.HeRead(self.handle, buffer, ctypes.c_int(PACKET_LENGTH), ctypes.c_uint(50), ctypes.c_uint(1000), 0)
+        return buffer.value
 
-        unit = self.readout_dict[switch_byte]["unit"]
-        calibration_factor = self.readout_dict[switch_byte][range_byte]
-        # print(unit, calibration_factor)
-        
-        return unit, calibration_factor
-
-
-    def get_display_text(self, value, unit):
-        
-        if value < 1e-9:
-            text = "%1.4f p%s" % (value/1e-12, unit)
-        elif value < 1e-6:
-            text = "%1.4f n%s" % (value/1e-9, unit)
-        elif value < 1e-3:
-            text = "%1.4f µ%s" % (value/1e-6, unit)
-        elif value < 1.0:
-            text = "%1.4f m%s" % (value/1e-3, unit)  
-        else:
-            text = "%1.4f %s" % (value, unit) 
-         
-        return text
-        
-        
-    def get_coupling(self, b):
-        
-        coupling = "-"
-        
-        bit_string = "{0:{fill}8b}".format(b[10], fill='0')
-        
-        if bit_string[-3] == "1":
-            coupling = "AC"
-        elif bit_string[-4] == "1":
-            coupling = "DC"
-        
-        return coupling
-        
-        
+    @command(returns=("value", "unit", "display_text", "coupling"), composite=True)
+    def get_measurement(self) -> tuple[float, str, str, str]:
+        """Return the value in its unit, the unit, the display text and the coupling of the next data packet."""
+        packet = self.read_packet()
+        if len(packet) < MIN_PACKET_LENGTH:
+            msg = f"No complete data packet from the UT61E: {packet!r}. Is the multimeter on and sending (RS232)?"
+            raise ValueError(msg)
+        unit, factor = parse_unit(packet)
+        value = parse_value(packet) * factor
+        return value, unit, display_text(value, unit), parse_coupling(packet)
