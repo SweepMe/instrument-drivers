@@ -1,0 +1,83 @@
+# driver: Logger-PhotoResearch_PR-655
+# parameter: Exposure time in ms = '250'
+# parameter: Average = '1'
+# parameter: CIE observer in ° = '2'
+# parameter:  = None
+# parameter: Measurement = None
+# parameter: CIE 1931 xy = True
+# parameter: CIE 1931 Tristimulus = False
+# parameter: CIE 1976 uv = False
+# parameter: Color temperature = True
+# parameter: Spectrum = False
+# parameter: CIE 1960 xy = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM4'
+# parameter: Device = 'Logger-PhotoResearch_PR-655'
+parameters	O	variables=['Luminance', 'CIE 1931 x', 'CIE 1931 y', 'Color temperature', 'Color deviation CIE 1976']
+parameters	O	units=['cd/m²', '', '', 'K', '']
+port	P	EOLread='\\r\\n'
+port	P	EOLwrite=''
+port	P	baudrate=115200
+port	P	delay=0.1
+port	P	timeout=5
+connect	W	P
+connect	W	H
+connect	W	O
+connect	W	T
+connect	W	O
+connect	W	\r
+connect	P	port.timeout=10.0
+connect	R	0000
+connect	W	D
+connect	W	1
+connect	W	1
+connect	W	1
+connect	W	\r
+connect	P	port.timeout=1.0
+connect	R	0000,PR-655
+connect	W	S
+connect	W	U
+connect	W	1
+connect	W	\r
+connect	P	port.timeout=1.0
+connect	R	0000
+configure	W	S
+configure	W	E
+configure	W	2
+configure	W	5
+configure	W	0
+configure	W	\r
+configure	P	port.timeout=1.0
+configure	R	0000
+configure	W	S
+configure	W	N
+configure	W	1
+configure	W	\r
+configure	P	port.timeout=1.0
+configure	R	0000
+configure	W	S
+configure	W	O
+configure	W	2
+configure	W	\r
+configure	P	port.timeout=1.0
+configure	R	0000
+p1.measure	W	M
+p1.measure	W	0
+p1.measure	W	\r
+p1.measure	P	port.timeout=30
+p1.measure	R	0000
+p1.read_result	W	D
+p1.read_result	W	1
+p1.read_result	W	\r
+p1.read_result	P	port.timeout=30
+p1.read_result	R	0000,0,1.234e+02,0.3127,0.3290
+p1.read_result	W	D
+p1.read_result	W	4
+p1.read_result	W	\r
+p1.read_result	P	port.timeout=30
+p1.read_result	R	0000,0,1.234e+02,6504,0.0032
+p1.call	V	[123.4, 0.3127, 0.329, 6504, 0.0032]
+deinitialize	W	Q
