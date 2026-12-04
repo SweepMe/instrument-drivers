@@ -18,6 +18,7 @@ from transports import as_text
 
 COMPARED_KINDS = {"P", "O", "W", "WB", "R", "RB", "C", "S", "G", "V", "E"}
 NUMBER = re.compile(r"(?<![\w.])[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?(?![\w.])")
+NUMBER_WITH_UNIT = re.compile(r"(?<![\w.])([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)([A-Za-z]{1,3})(?![\w.])")
 WORD = re.compile(r"[A-Za-z]+\d*")
 LEADING_DEFAULT_NODES = {"SOUR", "SENS"}
 DEFAULT_NODES = {"LEV", "IMM", "AMPL", "STAT"}
@@ -30,6 +31,11 @@ def canonical_number(match: re.Match) -> str:
     return f"{float(match.group(0)):.10g}"
 
 
+def canonical_number_with_unit(match: re.Match) -> str:
+    """Write a number with a unit (1E-6S, 0.00000E+00V) the same way however the number was formatted."""
+    return f"{float(match.group(1)):.10g}{match.group(2).upper()}"
+
+
 def normalize_arguments(arguments: str) -> str:
     """Normalize the arguments of a SCPI command: numbers, case and short form of words, whitespace."""
     parts = re.split(r"(\"[^\"]*\"|'[^']*')", arguments)
@@ -38,7 +44,7 @@ def normalize_arguments(arguments: str) -> str:
         if index % 2:  # a quoted string stays as it is
             out.append(part)
             continue
-        text = NUMBER.sub(canonical_number, part)
+        text = NUMBER.sub(canonical_number, NUMBER_WITH_UNIT.sub(canonical_number_with_unit, part))
         text = WORD.sub(lambda m: BOOLEANS.get(m.group(0).upper(), short_form(m.group(0).upper())), text)
         out.append(re.sub(r"\s*,\s*", ",", re.sub(r"\s+", " ", text)))
     return "".join(out).strip()
@@ -177,7 +183,8 @@ def drop_lone_reads(differences: list[Difference]) -> list[Difference]:
             if difference.kind == "moved":
                 continue
             queries = [
-                d for d in differences
+                d
+                for d in differences
                 if d.step == difference.step
                 and d.kind in (difference.kind, "changed", "moved")
                 and "?" in (d.old + d.new)
@@ -215,7 +222,8 @@ def loosely_equal(a: str, b: str) -> bool:
 
 
 def drop_loose_matches(
-    olds: list[tuple[str, str, str]], news: list[tuple[str, str, str]],
+    olds: list[tuple[str, str, str]],
+    news: list[tuple[str, str, str]],
 ) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
     """Remove the pairs of a changed block that are loosely equal, keeping the order of the rest."""
     remaining = list(news)
