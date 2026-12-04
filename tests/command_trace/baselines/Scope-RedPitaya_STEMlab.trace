@@ -1,0 +1,86 @@
+# driver: Scope-RedPitaya_STEMlab
+# parameter: SweepMode = 'None'
+# parameter: TriggerSource = 'Now'
+# parameter: TriggerTimeout = 5.0
+# parameter: TriggerDelay = 0.0
+# parameter: Acquisition = 'Averaged decimation on'
+# parameter: Average = 1
+# parameter: SamplingRateType = 'Samples'
+# parameter: SamplingRate = '16384'
+# parameter: TimeRange = 'Time range:'
+# parameter: TimeRangeValue = '131 µs'
+# parameter: TimeOffsetValue = 0.0
+# parameter: Channel1 = True
+# parameter: Channel2 = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: TriggerShowHide = False
+# parameter: TriggerCoupling = ''
+# parameter: TriggerSlope = ''
+# parameter: ADCResolution = ''
+# parameter: TriggerLevel = '0.0'
+# parameter: TriggerHysteresis = '0.0'
+# parameter: VoltageRange = 'Voltage range in V:'
+# parameter: Channel1_Name = 'Ch1'
+# parameter: Channel1_Range = 'Low voltage'
+# parameter: Channel1_Offset = '0'
+# parameter: Channel1_Impedance = ''
+# parameter: Channel1_Probe = ''
+# parameter: Channel1_ACDC = ''
+# parameter: Channel1_Coupling = ''
+# parameter: Channel2_Name = 'Ch2'
+# parameter: Channel2_Range = 'As is'
+# parameter: Channel2_Offset = ''
+# parameter: Channel2_Impedance = ''
+# parameter: Channel2_Probe = ''
+# parameter: Channel2_ACDC = ''
+# parameter: Channel2_Coupling = ''
+# parameter: Channel3 = False
+# parameter: Channel3_Name = 'Ch3'
+# parameter: Channel3_Range = 'As is'
+# parameter: Channel3_Offset = ''
+# parameter: Channel3_Impedance = ''
+# parameter: Channel3_Probe = ''
+# parameter: Channel3_ACDC = ''
+# parameter: Channel3_Coupling = ''
+# parameter: Channel4 = False
+# parameter: Channel4_Name = 'Ch4'
+# parameter: Channel4_Range = 'As is'
+# parameter: Channel4_Offset = ''
+# parameter: Channel4_Impedance = ''
+# parameter: Channel4_Probe = ''
+# parameter: Channel4_ACDC = ''
+# parameter: Channel4_Coupling = ''
+# parameter: Port = 'SOCKET::192.168.0.10::5000'
+# parameter: Device = 'Scope-RedPitaya_STEMlab'
+parameters	O	variables=['Time', 'CH1 Ch1']
+parameters	O	units=['s', 'V']
+port	P	SOCKET_EOLread='\\r\\n'
+port	P	SOCKET_EOLwrite='\\r\\n'
+port	P	fixed_port=5000
+port	P	timeout=5
+connect	W	*IDN?
+connect	R	REDPITAYA,INSTR2020,0,2.00-35
+configure	W	ACQ:RST
+configure	W	ACQ:DATA:UNITS VOLTS
+configure	W	ACQ:BUF:SIZE?
+configure	R	16
+configure	W	ACQ:SOUR1:GAIN LV
+configure	W	ACQ:DEC 1
+configure	W	ACQ:AVG ON
+configure	W	ACQ:TRIG:DLY 8
+p1.measure	W	ACQ:DEC 1
+p1.measure	W	ACQ:AVG ON
+p1.measure	W	ACQ:TRIG:DLY 8
+p1.measure	W	ACQ:START
+p1.measure	W	ACQ:TRIG NOW
+p1.measure	W	ACQ:TRIG:STAT?
+p1.measure	R	TD
+p1.measure	W	ACQ:TRig:FILL?
+p1.measure	R	1
+p1.measure	W	ACQ:SOUR1:DATA:OLD:N? 16
+p1.measure	R	{0.00,0.01,0.02,0.03,0.04,0.05,0.06,0.07,0.08,0.09,0.10,0.11,0.12,0.13,0.14,0.15}
+p1.measure	W	ACQ:STOP
+p1.call	V	[array(shape=(16,), [0, 8e-09, 1.6e-08, 2.4e-08, ...]), array(shape=(16,), [0, 0.01, 0.02, 0.03, ...])]

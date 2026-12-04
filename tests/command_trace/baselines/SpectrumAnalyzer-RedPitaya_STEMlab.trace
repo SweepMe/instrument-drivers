@@ -1,0 +1,50 @@
+# driver: SpectrumAnalyzer-RedPitaya_STEMlab
+# parameter: Frequency label 1 = 'Center frequency in Hz:'
+# parameter: Frequency value 1 = 500000.0
+# parameter: Frequency label 2 = 'Frequency span in Hz:'
+# parameter: Frequency value 2 = 1000000.0
+# parameter: Reference level in dBm = 10
+# parameter: Resolution bandwidth = 'Auto (1 segment)'
+# parameter: Video bandwidth = 'Auto'
+# parameter: Trace mode = 'Current'
+# parameter: Trace mode integration type = 'Repetitions:'
+# parameter: Trace mode integration = 1
+# parameter: Video averaging = False
+# parameter: Channel = '1'
+# parameter: Window = 'Hann'
+# parameter: Input range = 'Low voltage'
+# parameter: Impedance in Ohm = 50.0
+# parameter: Trigger timeout in s = 5.0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'SOCKET::192.168.0.10::5000'
+# parameter: Device = 'SpectrumAnalyzer-RedPitaya_STEMlab'
+parameters	O	variables=['Frequency', 'Power']
+parameters	O	units=['Hz', 'dBm']
+port	P	SOCKET_EOLread='\\r\\n'
+port	P	SOCKET_EOLwrite='\\r\\n'
+port	P	fixed_port=5000
+port	P	timeout=5
+connect	W	*IDN?
+connect	R	REDPITAYA,INSTR2020,0,2.00-35
+configure	W	ACQ:RST
+configure	W	ACQ:DATA:UNITS VOLTS
+configure	W	ACQ:BUF:SIZE?
+configure	R	16
+configure	W	ACQ:SOUR1:GAIN LV
+configure	W	ACQ:DEC 32
+configure	W	ACQ:AVG ON
+configure	W	ACQ:TRIG:DLY 8
+p1.measure	W	ACQ:DEC 32
+p1.measure	W	ACQ:TRIG:DLY 8
+p1.measure	W	ACQ:START
+p1.measure	W	ACQ:TRIG NOW
+p1.measure	W	ACQ:TRIG:STAT?
+p1.measure	R	TD
+p1.measure	W	ACQ:TRig:FILL?
+p1.measure	R	1
+p1.measure	W	ACQ:SOUR1:DATA:OLD:N? 16
+p1.measure	R	{0.00,0.01,0.02,0.03,0.04,0.05,0.06,0.07,0.08,0.09,0.10,0.11,0.12,0.13,0.14,0.15}
+p1.measure	W	ACQ:STOP
+p1.call	V	[array(shape=(5,), [0, 244140.625, 488281.25, 732421.875, ...]), array(shape=(5,), [-270, -18.88356296, -28.53481389, -41.91633358, ...])]

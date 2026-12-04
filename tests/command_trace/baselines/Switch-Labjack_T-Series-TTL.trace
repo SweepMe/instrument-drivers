@@ -1,0 +1,32 @@
+# driver: Switch-Labjack_T-Series-TTL
+# parameter: Output pins = 'EIO0, CIO1'
+# parameter: State (start) = 'High'
+# parameter: State (end) = 'High'
+# parameter: SweepMode = 'None'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'T7:SN470012345'
+# parameter: Device = 'Switch-Labjack_T-Series-TTL'
+parameters	O	variables=['EIO0', 'CIO1']
+parameters	O	units=['', '']
+connect	C	openS(deviceType='ANY', connectionType='ANY', identifier=470012345)
+connect	C	getHandleInfo(1)
+connect	C	eReadNames(handle=1, numFrames=3, aNames=['HARDWARE_VERSION', 'FIRMWARE_VERSION', 'BOOTLOADER_VERSION'])
+configure	C	eWriteName(handle=1, name='DIO_INHIBIT', value=70368744046335)
+configure	C	eWriteName(handle=1, name='DIO_DIRECTION', value=262143)
+configure	C	eWriteName(handle=1, name='EIO0', value=1)
+configure	C	eWriteName(handle=1, name='CIO1', value=1)
+p1.call	C	eReadName(handle=1, name='DIO_DIRECTION')
+p1.call	C	eReadName(handle=1, name='DIO_STATE')
+p1.call	V	[0, 0]
+unconfigure	C	eWriteName(handle=1, name='DIO_INHIBIT', value=70368744046335)
+unconfigure	C	eWriteName(handle=1, name='DIO_DIRECTION', value=262143)
+unconfigure	C	eWriteName(handle=1, name='EIO0', value=1)
+unconfigure	C	eWriteName(handle=1, name='CIO1', value=1)
+disconnect	C	close(1)

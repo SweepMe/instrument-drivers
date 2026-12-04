@@ -1,0 +1,35 @@
+# driver: Switch-Yoctopuce_Yocto-0-10V-Tx
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = '1'
+# parameter: Idle voltage in V = '0'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'TX010V01-12345'
+# parameter: Device = 'Switch-Yoctopuce_Yocto-0-10V-Tx'
+parameters	O	variables=['Voltage1']
+parameters	O	units=['V']
+connect	C	YRefParam()
+connect	C	YAPI.RegisterHub('usb', YRefParam())
+connect	C	YVoltageOutput.FindVoltageOutput('TX010V01-12345.voltageOutput1')
+connect	C	FindVoltageOutput().isOnline()
+initialize	C	FindVoltageOutput().isOnline()
+initialize	C	FindVoltageOutput().set_currentVoltage(0)
+p1.apply	C	FindVoltageOutput().isOnline()
+p1.apply	C	FindVoltageOutput().set_currentVoltage(1)
+p1.measure	C	FindVoltageOutput().isOnline()
+p1.measure	C	FindVoltageOutput().get_currentVoltage()
+p1.call	V	[1]
+p2.apply	C	FindVoltageOutput().isOnline()
+p2.apply	C	FindVoltageOutput().set_currentVoltage(2)
+p2.measure	C	FindVoltageOutput().isOnline()
+p2.measure	C	FindVoltageOutput().get_currentVoltage()
+p2.call	V	[2]
+unconfigure	C	FindVoltageOutput().isOnline()
+unconfigure	C	FindVoltageOutput().set_currentVoltage(0)
+disconnect	C	YAPI.UnregisterHub('usb')
+disconnect	C	YAPI.FreeAPI()

@@ -1,0 +1,25 @@
+# driver: Switch-EXFO_MXS-9100
+# parameter: SweepMode = 'Channels'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'TCPIP0::192.168.0.10::inst0::INSTR'
+# parameter: Device = 'Switch-EXFO_MXS-9100'
+parameters	O	variables=['Channels']
+parameters	O	units=['']
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+initialize	W	*RST
+p1.apply	W	ROUT1:SCAN 11
+p1.apply	W	ROUT:SCAN:ALL?
+p1.apply	R	1
+p1.call	V	['1 11']
+p2.apply	W	ROUT2:SCAN 12
+p2.apply	W	ROUT:SCAN:ALL?
+p2.apply	R	1
+p2.call	V	['2 12']

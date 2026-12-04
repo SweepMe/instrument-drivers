@@ -1,0 +1,71 @@
+# driver: Scope-NI_VirtualBench
+# parameter: TriggerSource = 'Channel 1'
+# parameter: TriggerSlope = 'Rising'
+# parameter: TriggerLevel = 0.0
+# parameter: TriggerHysteresis = 0.0
+# parameter: TriggerDelay = 0.0
+# parameter: TimeRange = 'Time range in s'
+# parameter: TimeRangeValue = 0.001
+# parameter: Channel1 = True
+# parameter: Channel2 = False
+# parameter: Channel1_Name = 'Ch1'
+# parameter: Channel2_Name = 'Ch2'
+# parameter: Channel1_Range = 5.0
+# parameter: Channel2_Range = 5.0
+# parameter: Channel1_Offset = 0.0
+# parameter: Channel2_Offset = 0.0
+# parameter: Channel1_Coupling = 'DC'
+# parameter: Channel2_Coupling = 'DC'
+# parameter: Channel1_Probe = '1x'
+# parameter: Channel2_Probe = '1x'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: TriggerShowHide = False
+# parameter: TriggerCoupling = ''
+# parameter: Acquisition = ''
+# parameter: Average = ''
+# parameter: ADCResolution = ''
+# parameter: TriggerTimeout = '0.0'
+# parameter: TimeOffsetValue = '0.0'
+# parameter: SamplingRateType = ''
+# parameter: SamplingRate = ''
+# parameter: VoltageRange = 'Voltage range in V:'
+# parameter: Channel1_Impedance = ''
+# parameter: Channel1_ACDC = ''
+# parameter: Channel2_Impedance = ''
+# parameter: Channel2_ACDC = ''
+# parameter: Channel3 = False
+# parameter: Channel3_Name = 'Ch3'
+# parameter: Channel3_Range = 'As is'
+# parameter: Channel3_Offset = ''
+# parameter: Channel3_Impedance = ''
+# parameter: Channel3_Probe = ''
+# parameter: Channel3_ACDC = ''
+# parameter: Channel3_Coupling = ''
+# parameter: Channel4 = False
+# parameter: Channel4_Name = 'Ch4'
+# parameter: Channel4_Range = 'As is'
+# parameter: Channel4_Offset = ''
+# parameter: Channel4_Impedance = ''
+# parameter: Channel4_Probe = ''
+# parameter: Channel4_ACDC = ''
+# parameter: Channel4_Coupling = ''
+# parameter: Port = 'VB8012-30A1C2D'
+# parameter: Device = 'Scope-NI_VirtualBench'
+parameters	O	variables=['Time', 'Ch1']
+parameters	O	units=['s', 'V']
+connect	C	PyVirtualBench('VB8012-30A1C2D')
+connect	C	PyVirtualBench().acquire_mixed_signal_oscilloscope(reset=False)
+initialize	C	acquire_mixed_signal_oscilloscope().reset_instrument()
+configure	C	acquire_mixed_signal_oscilloscope().configure_timing(100000, 0.001, 1e-09, MsoSamplingMode.SAMPLE)
+configure	C	acquire_mixed_signal_oscilloscope().configure_analog_channel('mso/1', True, 2.5, -0, 1, 1)
+configure	C	acquire_mixed_signal_oscilloscope().configure_analog_channel('mso/2', False, 2.5, -0, 1, 1)
+configure	C	acquire_mixed_signal_oscilloscope().configure_analog_edge_trigger('mso/1', EdgeWithEither.RISING, 0, 0, MsoTriggerInstance.A)
+p1.adapt	C	acquire_mixed_signal_oscilloscope().run()
+p1.read_result	C	acquire_mixed_signal_oscilloscope().read_analog_digital_u64()
+p1.call	V	[array(shape=(8,), [0, 0.000125, 0.00025, 0.000375, ...]), array(shape=(8,), [0, 0.1, 0.2, 0.3, ...])]
+deinitialize	C	acquire_mixed_signal_oscilloscope().stop()
+disconnect	C	acquire_mixed_signal_oscilloscope().release()
+disconnect	C	PyVirtualBench().release()

@@ -1,0 +1,44 @@
+# driver: Camera-PC_Webcam
+# parameter: SweepMode = 'None'
+# parameter: FileFormat = 'jpg'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: AcquisitionShowHide = False
+# parameter: ImageShowHide = False
+# parameter: RoiShowHide = False
+# parameter: Trigger = ''
+# parameter: GainAuto = ''
+# parameter: ExposureAuto = ''
+# parameter: PixelFormat = ''
+# parameter: Preset = ''
+# parameter: Gain = ''
+# parameter: ExposureTime = ''
+# parameter: Aperture = ''
+# parameter: ISO = ''
+# parameter: Gamma = ''
+# parameter: Compensation = ''
+# parameter: BalanceRatioRed = ''
+# parameter: BalanceRatioGreen = ''
+# parameter: BalanceRatioBlue = ''
+# parameter: ImageWidth = ''
+# parameter: ImageHeight = ''
+# parameter: ImageOffsetX = ''
+# parameter: ImageOffsetY = ''
+# parameter: KeepLast = False
+# parameter: Port = '0'
+# parameter: Device = 'Camera-PC_Webcam'
+parameters	O	variables=['image path']
+parameters	O	units=['']
+connect	C	VideoCapture(0, 1400)
+connect	C	VideoCapture().isOpened()
+initialize	C	VideoCapture().read()
+initialize	C	imencode('.jpg', array(shape=(4, 6, 3), [0, 0, 0, 0, ...]))
+p1.measure	C	VideoCapture().read()
+p1.measure	C	imencode('.jpg', array(shape=(4, 6, 3), [0, 0, 0, 0, ...]))
+p1.call	V	['<TEMP>\\\\temp_Webcam0_001.jpg']
+p2.measure	C	VideoCapture().read()
+p2.measure	C	imencode('.jpg', array(shape=(4, 6, 3), [0, 0, 0, 0, ...]))
+p2.call	V	['<TEMP>\\\\temp_Webcam0_002.jpg']
+disconnect	C	VideoCapture().release()

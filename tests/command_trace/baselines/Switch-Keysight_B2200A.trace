@@ -1,0 +1,22 @@
+# driver: Switch-Keysight_B2200A
+# parameter: SweepMode = 'Channels'
+# parameter: Switch settling time in ms = 20
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::5::INSTR'
+# parameter: Device = 'Switch-Keysight_B2200A'
+parameters	O	variables=['Channels']
+parameters	O	units=['']
+port	P	EOL='\\r'
+port	P	timeout=5
+initialize	W	*IDN?
+initialize	R	SweepMe!,Command Trace,0,1.0
+initialize	W	*RST
+p1.call	V	[None]
+unconfigure	W	:OPEN:CARD ALL

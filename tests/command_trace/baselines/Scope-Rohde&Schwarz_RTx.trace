@@ -1,0 +1,84 @@
+# driver: Scope-Rohde&Schwarz_RTx
+# parameter: SweepMode = 'None'
+# parameter: TriggerSlope = 'As is'
+# parameter: TriggerSource = 'As is'
+# parameter: TriggerCoupling = 'As is'
+# parameter: TriggerLevel = 'As is'
+# parameter: Acquisition = 'As is'
+# parameter: Average = 'As is'
+# parameter: SamplingRateType = 'As is sampling rate'
+# parameter: TimeRange = 'As is'
+# parameter: Channel1 = True
+# parameter: Channel2 = False
+# parameter: Channel3 = False
+# parameter: Channel4 = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: TriggerShowHide = False
+# parameter: ADCResolution = ''
+# parameter: TriggerHysteresis = '0.0'
+# parameter: TriggerDelay = '0.0'
+# parameter: TriggerTimeout = '0.0'
+# parameter: TimeOffsetValue = '0.0'
+# parameter: SamplingRate = ''
+# parameter: TimeRangeValue = ''
+# parameter: VoltageRange = 'Voltage range in V:'
+# parameter: Channel1_Name = 'Ch1'
+# parameter: Channel1_Range = 'As is'
+# parameter: Channel1_Offset = '0'
+# parameter: Channel1_Impedance = 'As is'
+# parameter: Channel1_Probe = ''
+# parameter: Channel1_ACDC = ''
+# parameter: Channel1_Coupling = 'As is'
+# parameter: Channel2_Name = 'Ch2'
+# parameter: Channel2_Range = 'As is'
+# parameter: Channel2_Offset = ''
+# parameter: Channel2_Impedance = ''
+# parameter: Channel2_Probe = ''
+# parameter: Channel2_ACDC = ''
+# parameter: Channel2_Coupling = ''
+# parameter: Channel3_Name = 'Ch3'
+# parameter: Channel3_Range = 'As is'
+# parameter: Channel3_Offset = ''
+# parameter: Channel3_Impedance = ''
+# parameter: Channel3_Probe = ''
+# parameter: Channel3_ACDC = ''
+# parameter: Channel3_Coupling = ''
+# parameter: Channel4_Name = 'Ch4'
+# parameter: Channel4_Range = 'As is'
+# parameter: Channel4_Offset = ''
+# parameter: Channel4_Impedance = ''
+# parameter: Channel4_Probe = ''
+# parameter: Channel4_ACDC = ''
+# parameter: Channel4_Coupling = ''
+# parameter: Port = 'TCPIP0::192.168.0.10::inst0::INSTR'
+# parameter: Device = 'Scope-Rohde&Schwarz_RTx'
+parameters	O	variables=['Time', 'CHAN1 Ch1']
+parameters	O	units=['s', 'V']
+initialize	W	*IDN?
+initialize	R	SweepMe!,Command Trace,0,1.0
+initialize	W	*CLS
+configure	W	FORMat:DATA ASCii
+configure	W	SYSTem:DISPlay:UPDate ON
+configure	W	TRIGger:MODE NORMal
+configure	W	TRIGger1:TYPE EDGE
+configure	W	CHANnel2:STATe OFF
+configure	W	CHANnel3:STATe OFF
+configure	W	CHANnel4:STATe OFF
+configure	W	CHANnel1:TYPE SAMPle
+configure	W	CHANnel1:STATe ON
+configure	W	CHANnel1:POSition 0.0
+configure	W	*OPC?
+configure	R	1
+configure	W	SYSTem:ERRor:ALL?
+configure	R	0,"No error"
+p1.measure	W	ACQuire:ARESet:IMMediate
+p1.measure	W	*OPC?
+p1.measure	R	1
+p1.read_result	W	CHANnel1:DATA:HEADer?
+p1.read_result	R	-5.0E-4,5.0E-4,3,1
+p1.read_result	W	CHANnel1:DATA?
+p1.read_result	R	0.1,0.2,0.3
+p1.call	V	[array(shape=(3,), [-0.0005, 0, 0.0005]), array(shape=(3,), [0.1, 0.2, 0.3])]

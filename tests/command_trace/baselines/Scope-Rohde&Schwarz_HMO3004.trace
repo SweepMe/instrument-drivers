@@ -1,0 +1,83 @@
+# driver: Scope-Rohde&Schwarz_HMO3004
+# parameter: SweepMode = 'None'
+# parameter: TriggerSlope = 'As is'
+# parameter: TriggerSource = 'As is'
+# parameter: TriggerCoupling = 'As is'
+# parameter: TriggerLevel = '0'
+# parameter: TimeRange = 'Time range in s:'
+# parameter: TimeRangeValue = 0.001
+# parameter: TimeOffsetValue = 0.0
+# parameter: Acquisition = 'Continuous'
+# parameter: Average = 'As is'
+# parameter: SamplingRateType = 'Auto sampling rate'
+# parameter: Channel1 = True
+# parameter: Channel1_Name = 'Ch1'
+# parameter: Channel1_Range = '1'
+# parameter: Channel1_Offset = '0'
+# parameter: Channel2 = False
+# parameter: Channel2_Name = 'Ch2'
+# parameter: Channel2_Range = '1'
+# parameter: Channel2_Offset = 'As is'
+# parameter: Channel3 = False
+# parameter: Channel3_Name = 'Ch3'
+# parameter: Channel3_Range = '1'
+# parameter: Channel3_Offset = 'As is'
+# parameter: Channel4 = False
+# parameter: Channel4_Name = 'Ch4'
+# parameter: Channel4_Range = '1'
+# parameter: Channel4_Offset = 'As is'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: TriggerShowHide = False
+# parameter: ADCResolution = ''
+# parameter: TriggerHysteresis = '0.0'
+# parameter: TriggerDelay = '0.0'
+# parameter: TriggerTimeout = '0.0'
+# parameter: SamplingRate = ''
+# parameter: VoltageRange = 'Voltage range in V:'
+# parameter: Channel1_Impedance = ''
+# parameter: Channel1_Probe = ''
+# parameter: Channel1_ACDC = ''
+# parameter: Channel1_Coupling = ''
+# parameter: Channel2_Impedance = ''
+# parameter: Channel2_Probe = ''
+# parameter: Channel2_ACDC = ''
+# parameter: Channel2_Coupling = ''
+# parameter: Channel3_Impedance = ''
+# parameter: Channel3_Probe = ''
+# parameter: Channel3_ACDC = ''
+# parameter: Channel3_Coupling = ''
+# parameter: Channel4_Impedance = ''
+# parameter: Channel4_Probe = ''
+# parameter: Channel4_ACDC = ''
+# parameter: Channel4_Coupling = ''
+# parameter: Port = 'USB0::0x0AAD::0x0117::123456::INSTR'
+# parameter: Device = 'Scope-Rohde&Schwarz_HMO3004'
+parameters	O	variables=['Time', 'CH1 Ch1']
+parameters	O	units=['s', 'V']
+port	P	delay=1.0
+port	P	timeout=5.0
+initialize	W	*CLS
+configure	W	TIM:RANG 0.001
+configure	W	TIM:POS 0.0
+configure	W	TRIG:B:ENAB OFF
+configure	W	TRIG:A:MODE AUTO
+configure	W	ACQ:HRES AUTO
+configure	W	ACQ:TYPE AVER
+configure	W	ACQ:WRAT AUTO
+configure	W	CHAN2:STAT OFF
+configure	W	CHAN3:STAT OFF
+configure	W	CHAN4:STAT OFF
+configure	W	CHAN1:TYPE SAMP
+configure	W	CHAN1:STAT ON
+configure	W	CHAN1:RANG 1.0 
+configure	W	CHAN1:POS 0.0 
+p1.measure	W	ACQ:AVER:COMP?
+p1.measure	R	1
+p1.measure	W	CHAN1:DATA?
+p1.measure	R	header\r\nheader\r\n-5E-4,0.1\r\n0,0.2\r\n5E-4,0.3\r\n
+p1.measure	W	CHAN1:DATA:HEAD?
+p1.measure	R	-5.0E-4,5.0E-4,3,1
+p1.call	V	[array(shape=(3,), [-0.0005, 0, 0.0005]), array(shape=(2,), [0.1, 0.2])]

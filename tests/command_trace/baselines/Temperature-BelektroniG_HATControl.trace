@@ -1,0 +1,39 @@
+# driver: Temperature-BelektroniG_HATControl
+# parameter: SweepMode = 'Temperature'
+# parameter: TemperatureUnit = '°C'
+# parameter: ZeroPowerAfterSweep = True
+# parameter: MeasureT = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Sensor = ''
+# parameter: HeaterRange = ''
+# parameter: Rate = ''
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: IdleTemperature = ''
+# parameter: ReachT = True
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: Port = 'COM3'
+# parameter: Device = 'Temperature-BelektroniG_HATControl'
+parameters	O	variables=['Temperature']
+parameters	O	units=['°C']
+port	P	EOL='\\r'
+port	P	delay=0.05
+port	P	timeout=1
+configure	W	b13
+p1.apply	WB	b's9\\x00\\x00a\\xa8\\r'
+p1.read_result	W	T1
+p1.read_result	R	25.0
+p1.call	V	[25]
+p2.apply	WB	b's9\\x00\\x00u0\\r'
+p2.read_result	W	T1
+p2.read_result	R	25.0
+p2.call	V	[25]
+unconfigure	WB	b's9\\x00\\x00N \\r'
+unconfigure	W	b10
+unconfigure	WB	b'a1\\x00\\x00\\x00\\x00\\r'
