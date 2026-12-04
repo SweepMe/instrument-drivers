@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,33 +25,29 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-
 # SweepMe! driver
 # * Module: Switch
 # * Instrument: AR Amplifier
 
+"""SweepMe! driver for RF amplifiers of Amplifier Research (now AMETEK), e.g. 15S1G3 or 30W1000B."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from pysweepme.commands import Range, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+SWEEP_MODES: list[str] = ["Amplification (12 Bit)", "Amplification in Percent"]
+
+MAX_GAIN = 4095
+"""Largest gain value: the gain is set with 12 bit."""
+
+Gain = Annotated[int, Range(0, MAX_GAIN)]
 
 
 class Device(EmptyDevice):
-    """Switch driver for AR Amplifiers."""
-
-    description = """
-                    <h3>AR Amplifier</h3>
-                    <p>This driver controls Amplifier devices by Amplifier Research (Now Ametek) such as 15S1G3,
-                    30W1000B, and many more that share the same communication protocol.</p>
-                    <p>Setup:</p>
-                    <ul>
-                    <li>Set the Remote-Local Switch to 'Remote'. The status display should show 'POWER: STDBY REMOTE'.
-                    </li>
-                    <li>Currently only GPIB communication is supported.</li>
-                    </ul>
-                    <p>Measurement:</p>
-                    <ul>
-                    <li>Amplification (12 Bit): Input between 0 - 4095</li>
-                    <li>Amplification in Percent: Input between 0 - 100</li>
-                    </ul>
-                    """
+    """Switch driver for RF amplifiers of Amplifier Research (now AMETEK)."""
 
     def __init__(self) -> None:
         """Initialize the device class and the instrument parameters."""
@@ -61,9 +57,10 @@ class Device(EmptyDevice):
 
         self.variables = ["Gain"]
         self.units = [""]
+        self.plottype = [True]
+        self.savetype = [True]
 
         # Communication Parameters
-        self.port_string: str = ""
         self.port_manager = True
         self.port_types = ["GPIB"]
         self.port_properties = {
@@ -72,62 +69,69 @@ class Device(EmptyDevice):
         }
 
         # Measurement Parameters
+        self.gui_parameters: dict[str, Any] = {}
         self.mode: str = "Amplification (12 Bit)"
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
-            "SweepMode": ["Amplification (12 Bit)", "Amplification in Percent"],
+            "SweepMode": SWEEP_MODES,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.port_string = parameter["Port"]
-        self.mode = parameter["SweepMode"]
-
-        self.units = [""] if self.mode == "Amplification (12 Bit)" else ["%"]
-
-    def connect(self) -> None:
-        """Connect to the device. This function is called only once at the start of the measurement."""
+        self.gui_parameters = parameters
+        mode = parameters.get("SweepMode", "Amplification (12 Bit)")
+        self.units = ["%"] if mode == "Amplification in Percent" else [""]
 
     def initialize(self) -> None:
-        """Initialize the device. This function is called only once at the start of the measurement."""
-        self.port.write("R")  # Reset the device
+        """Reset the amplifier."""
+        self.reset()
 
     def configure(self) -> None:
-        """Configure the device. This function is called every time the device is used in the sequencer."""
-        self.port.write("P1")  # Power on
+        """Check the sweep mode and switch the power on."""
+        self.mode = self.gui_parameters.get("SweepMode", "Amplification (12 Bit)")
+        if self.mode not in SWEEP_MODES:
+            msg = f"SweepMode '{self.mode}' is not supported. Choose one of {SWEEP_MODES}."
+            raise ValueError(msg)
+        self.set_power(True)
 
     def unconfigure(self) -> None:
-        """Unconfigure the device. This function is called when the procedure leaves a branch of the sequencer."""
-        self.port.write("P0")  # Power off
+        """Switch the power off (standby)."""
+        self.set_power(False)
 
     def apply(self) -> None:
-        """'apply' is used to set the new setvalue that is always available as 'self.value'."""
-        gain = int(4095 * self.value / 100) if self.mode == "Amplification in Percent" else int(self.value)
+        """Set the gain of the sweep value: 0 to 4095, or 0 to 100 in percent."""
+        value = float(self.value)
+        gain = int(MAX_GAIN * value / 100) if self.mode == "Amplification in Percent" else int(value)
         self.set_gain(gain)
 
     def call(self) -> int:
-        """Measure the value of the device."""
+        """Return the gain: 0 to 4095, or in percent."""
         gain = self.get_gain()
-
         if self.mode == "Amplification in Percent":
-            gain = int(gain / 4095 * 100)
-
+            gain = int(gain / MAX_GAIN * 100)
         return gain
 
-    def set_gain(self, gain: int) -> None:
-        """Set the gain of the device as 12 Bit value."""
-        if gain < 0 or gain > 4095:
-            msg = "Gain must be between 0 and 4095."
-            raise ValueError(msg)
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
 
-        # Command string must be of format 0000 - 4095
-        gain = f"{int(gain):04}"
-        self.port.write(f"G{gain}")
+    @command
+    def reset(self) -> None:
+        """Reset the amplifier (R)."""
+        self.port.write("R")
 
+    @command
+    def set_power(self, power: bool) -> None:
+        """Switch the power on (P1) or to standby (P0)."""
+        self.port.write("P1" if power else "P0")
+
+    @command
+    def set_gain(self, gain: Gain) -> None:
+        """Set the gain as 12 bit value, 0 to 4095."""
+        self.port.write(f"G{int(gain):04}")
+
+    @command(returns=("gain",), reads="setpoint")
     def get_gain(self) -> int:
-        """Get the gain of the device as 12 Bit value."""
+        """Return the gain as 12 bit value, 0 to 4095."""
         self.port.write("G?")
-        ret = self.port.read()
-        return int(ret[1:])
+        return int(self.port.read()[1:])
