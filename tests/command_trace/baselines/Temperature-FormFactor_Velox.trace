@@ -1,0 +1,50 @@
+# driver: Temperature-FormFactor_Velox
+# parameter: SweepMode = 'Temperature'
+# parameter: TemperatureUnit = 'C'
+# parameter: MeasureT = True
+# parameter: ReachT = True
+# parameter: Sensor = 'Main'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: HeaterRange = ''
+# parameter: Rate = ''
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: IdleTemperature = ''
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: ZeroPowerAfterSweep = False
+# parameter: Port = 'localhost'
+# parameter: Device = 'Temperature-FormFactor_Velox'
+parameters	O	variables=['Temperature']
+parameters	O	units=['C']
+connect	P	socket().connect(('localhost', 1412))
+connect	WB	b'FCN=1:RegisterProberApp:tracer.py tracer.py 0\\n'
+connect	RB	b'0:0:\\n'
+configure	WB	b'Cmd=2:EnableHeaterStandby:0\\n'
+configure	RB	b'Rsp=2:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.apply	WB	b'Cmd=3:StopHeatChuck:\\n'
+p1.apply	RB	b'Rsp=3:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.apply	WB	b'Cmd=4:SetHeaterTemp:25.0 C \\n'
+p1.apply	RB	b'Rsp=4:0:0 0 0 0 0 0 0 0 0 0\\n'
+p1.reach	WB	b'Cmd=5:ReadTemperatureChuckStatus:\\n'
+p1.reach	RB	b'Rsp=5:0:4 0 0 0\\n'
+p1.call	WB	b'Cmd=6:GetHeaterTemp:C 0\\n'
+p1.call	RB	b'Rsp=6:0:25.0 C\\n'
+p1.call	V	[25]
+p2.apply	WB	b'Cmd=7:StopHeatChuck:\\n'
+p2.apply	RB	b'Rsp=7:0:0 0 0 0 0 0 0 0 0 0\\n'
+p2.apply	WB	b'Cmd=8:SetHeaterTemp:30.0 C \\n'
+p2.apply	RB	b'Rsp=8:0:0 0 0 0 0 0 0 0 0 0\\n'
+p2.reach	WB	b'Cmd=9:ReadTemperatureChuckStatus:\\n'
+p2.reach	RB	b'Rsp=9:0:4 0 0 0\\n'
+p2.call	WB	b'Cmd=10:GetHeaterTemp:C 0\\n'
+p2.call	RB	b'Rsp=10:0:25.0 C\\n'
+p2.call	V	[25]
+unconfigure	WB	b'Cmd=11:StopHeatChuck:\\n'
+unconfigure	RB	b'Rsp=11:0:0 0 0 0 0 0 0 0 0 0\\n'
+disconnect	C	socket.close()

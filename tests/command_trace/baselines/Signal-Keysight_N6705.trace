@@ -1,0 +1,83 @@
+# driver: Signal-Keysight_N6705
+# parameter: SweepMode = 'High level in V'
+# parameter: Channel = '3'
+# parameter: Waveform = 'Trapezoid'
+# parameter: PeriodFrequency = 'Frequency in Hz'
+# parameter: AmplitudeHiLevel = 'High level in V'
+# parameter: OffsetLoLevel = 'Low level in V'
+# parameter: DelayPhase = 'Phase in deg'
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: PeriodFrequencyValue = '10'
+# parameter: AmplitudeHiLevelValue = '2'
+# parameter: OffsetLoLevelValue = '0.5'
+# parameter: DelayPhaseValue = '36'
+# parameter: DutyCyclePulseWidthValue = '20'
+# parameter: RiseTime = '0.001'
+# parameter: FallTime = '0.002'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: NumberSteps = ''
+# parameter: TimeConstant = ''
+# parameter: Impedance = 'Not supported'
+# parameter: Trigger = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'GPIB0::5::INSTR'
+# parameter: Device = 'Signal-Keysight_N6705'
+parameters	O	variables=['Voltage in V', 'Current in A']
+parameters	O	units=['V', 'A']
+initialize	W	*RST
+configure	W	ARB:VOLTAGE:TRAPEZOID:START:TIME 0.01, (@3); *WAI
+configure	W	ARB:VOLTAGE:TRAPEZOID:START:LEVEL 0.5, (@3); *WAI
+configure	W	ARB:VOLTAGE:TRAPEZOID:RTIME 0.001, (@3); *WAI
+configure	W	ARB:VOLTAGE:TRAPEZOID:TOP:LEVEL 2.0, (@3); *WAI
+configure	W	ARB:VOLTAGE:TRAPEZOID:TOP:TIME 0.020000000000000004, (@3); *WAI
+configure	W	ARB:VOLTAGE:TRAPEZOID:FTIME 0.002, (@3); *WAI
+configure	W	ARB:VOLTAGE:TRAPEZOID:END:TIME 0.077, (@3); *WAI
+poweron	W	VOLT:MODE ARB, (@3)
+poweron	W	ARB:FUNC:TYPE VOLT, (@3)
+poweron	W	ARB:FUNC:SHAPE TRAPEZOID, (@3)
+poweron	W	ARB:COUNT INF, (@3)
+poweron	W	TRIG:ARB:SOURCE IMM
+poweron	W	OUTP ON, (@3)
+poweron	W	INIT:TRAN (@3)
+p1.apply	W	ABORT:TRAN (@3); *WAI
+p1.apply	W	ARB:VOLTAGE:TRAPEZOID:START:TIME 0.01, (@3); *WAI
+p1.apply	W	ARB:VOLTAGE:TRAPEZOID:START:LEVEL 0.5, (@3); *WAI
+p1.apply	W	ARB:VOLTAGE:TRAPEZOID:RTIME 0.001, (@3); *WAI
+p1.apply	W	ARB:VOLTAGE:TRAPEZOID:TOP:LEVEL 1.5, (@3); *WAI
+p1.apply	W	ARB:VOLTAGE:TRAPEZOID:TOP:TIME 0.020000000000000004, (@3); *WAI
+p1.apply	W	ARB:VOLTAGE:TRAPEZOID:FTIME 0.002, (@3); *WAI
+p1.apply	W	ARB:VOLTAGE:TRAPEZOID:END:TIME 0.077, (@3); *WAI
+p1.apply	W	INIT:TRAN (@3)
+p1.call	W	MEAS:VOLT? (@3)
+p1.call	R	+1.500000E+00
+p1.call	W	MEAS:CURR? (@3)
+p1.call	R	+2.000000E-03
+p1.call	V	[1.5, 0.002]
+p2.apply	W	ABORT:TRAN (@3); *WAI
+p2.apply	W	ARB:VOLTAGE:TRAPEZOID:START:TIME 0.01, (@3); *WAI
+p2.apply	W	ARB:VOLTAGE:TRAPEZOID:START:LEVEL 0.5, (@3); *WAI
+p2.apply	W	ARB:VOLTAGE:TRAPEZOID:RTIME 0.001, (@3); *WAI
+p2.apply	W	ARB:VOLTAGE:TRAPEZOID:TOP:LEVEL 3.0, (@3); *WAI
+p2.apply	W	ARB:VOLTAGE:TRAPEZOID:TOP:TIME 0.020000000000000004, (@3); *WAI
+p2.apply	W	ARB:VOLTAGE:TRAPEZOID:FTIME 0.002, (@3); *WAI
+p2.apply	W	ARB:VOLTAGE:TRAPEZOID:END:TIME 0.077, (@3); *WAI
+p2.apply	W	INIT:TRAN (@3)
+p2.call	W	MEAS:VOLT? (@3)
+p2.call	R	+1.500000E+00
+p2.call	W	MEAS:CURR? (@3)
+p2.call	R	+2.000000E-03
+p2.call	V	[1.5, 0.002]
+poweroff	W	OUTP OFF, (@3)
+poweroff	W	ABORT:TRAN (@3)

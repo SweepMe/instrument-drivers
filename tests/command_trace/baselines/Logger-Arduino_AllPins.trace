@@ -1,0 +1,19 @@
+# driver: Logger-Arduino_AllPins
+# parameter: Digital channels = '2, D3'
+# parameter: Analog channels = 'A0,1'
+# parameter: Analog unit = 'Volt'
+# parameter: Resolution in Bit = 10
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Arduino_AllPins'
+parameters	O	variables=['Digital 2', 'Digital 3', 'Analog 0', 'Analog 1']
+parameters	O	units=['', '', 'V', 'V']
+port	P	baudrate=115200
+port	P	timeout=3
+initialize	R	Arduino AllPins In
+p1.measure	W	R2D,3D,0A,1A,
+p1.call	R	1,0,512,1023,
+p1.call	V	[1, 0, 2.50244, 5]

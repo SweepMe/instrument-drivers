@@ -1,0 +1,6 @@
+# The fakes mimic the signatures of pyserial, sockets, pyvisa and vendor libraries, so unused arguments, dunder
+# methods without docstrings and long argument lists are expected here.
+extend = "../../pyproject.toml"
+
+[lint]
+extend-ignore = ["ARG001", "ARG002", "ARG005", "D105", "D107", "PLR0913"]

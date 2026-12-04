@@ -1,0 +1,80 @@
+# driver: Switch-Keysight_N777x
+# parameter: Power level = '1.0'
+# parameter: Power unit = 'mW'
+# parameter: Wavelength = '1550.0'
+# parameter: Wavelength unit = 'nm'
+# parameter: SweepMode = 'Power'
+# parameter: Mode = 'List'
+# parameter: Trigger = 'Default'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: List Start in nm = '1500'
+# parameter: List Stop in nm = '1510'
+# parameter: List Step in nm = '5'
+# parameter: Scan speed in nm/s = '10'
+# parameter: Port = 'GPIB0::24::INSTR'
+# parameter: Device = 'Switch-Keysight_N777x'
+parameters	O	variables=['Wavelength', 'Power']
+parameters	O	units=['nm', 'mW']
+port	P	timeout=10
+initialize	W	*RST
+initialize	W	*CLS
+initialize	W	:sour0:pow:unit w
+initialize	W	:sour0:pow? min
+initialize	R	1.0E-05
+initialize	W	:sour0:pow? max
+initialize	R	1.0E-02
+initialize	W	:sour0:wav? min
+initialize	R	1.49E-06
+initialize	W	:sour0:wav? max
+initialize	R	1.64E-06
+initialize	W	:LOCK?
+initialize	R	+1
+configure	W	:trig0:outp stf
+configure	W	:TRIGger:CONFiguration?
+configure	R	DEF
+configure	W	:TRIGger:CONFiguration 1
+configure	W	:sour0:wav:swe:mode CONT
+configure	W	:sour0:wav:swe:cycl 1
+configure	W	:sour0:wav:swe:spe 10.0nm/s
+configure	W	:sour0:wav:swe:star 1500.0nm
+configure	W	:sour0:wav:swe:stop 1510.0nm
+configure	W	:sour0:wav:swe:step 5.0nm
+configure	W	:sour0:wav:swe:llog ON
+configure	W	:sour0:wav:swe:chec?
+configure	R	0,OK
+poweron	W	SOUR0:POW:STATE 1
+p1.apply	W	sour0:pow 1.0 MW
+p1.measure	W	:sour0:wav:swe START
+p1.request_result	W	:sour0:wav:swe:stat?
+p1.request_result	R	+0
+p1.request_result	W	sour0:read:data? llog
+p1.request_result	RB	b'#2'
+p1.request_result	RB	b'24'
+p1.request_result	RB	b'T\\xe4\\x10qs*\\xb9>\\xe0\\x14\\xf3\\xff\\xec?\\xb9>lE\\xd5\\x8efU\\xb9>'
+p1.request_result	RB	b'\\n'
+p1.request_result	W	sour0:pow?
+p1.request_result	R	+1.000E-03
+p1.call	V	[array(shape=(3,), [1500, 1505, 1510]), array(shape=(3,), [1, 1, 1])]
+p2.apply	W	sour0:pow 2.0 MW
+p2.measure	W	:sour0:wav:swe START
+p2.request_result	W	:sour0:wav:swe:stat?
+p2.request_result	R	+0
+p2.request_result	W	sour0:read:data? llog
+p2.request_result	RB	b'#2'
+p2.request_result	RB	b'24'
+p2.request_result	RB	b'T\\xe4\\x10qs*\\xb9>\\xe0\\x14\\xf3\\xff\\xec?\\xb9>lE\\xd5\\x8efU\\xb9>'
+p2.request_result	RB	b'\\n'
+p2.request_result	W	sour0:pow?
+p2.request_result	R	+1.000E-03
+p2.call	V	[array(shape=(3,), [1500, 1505, 1510]), array(shape=(3,), [1, 1, 1])]
+poweroff	W	SOUR0:POW:STATE 0
+unconfigure	W	:TRIGger:CONFiguration DEF
+deinitialize	W	:SYSTem:ERRor:COUNt?
+deinitialize	R	+0
