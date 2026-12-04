@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2018-2021 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2018-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,242 +26,225 @@
 # SOFTWARE.
 
 
-# SweepMe! device class
-# Type: Logger
-# Device: STM-100
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Sycon STM-100
+
+from __future__ import annotations
+
+from typing import Any
+
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+STX = chr(0x02)
+CHANNELS = ["9", "8", "7", "6", "5", "4", "3", "2", "1", "As is"]
+# success characters of a write command that was accepted
+ACCEPTED = ["A", "B"]
+# answer to "M" when a crystal is in use; otherwise the crystal failed
+CRYSTAL_OK = "@"
 
 
-import time
+def calculate_checksum(text: str) -> str:
+    """Return the checksum character of a message: the sum of its character codes modulo 256."""
+    return chr(sum(ord(character) for character in text) % 256)
 
-from EmptyDeviceClass import EmptyDevice
+
+def to_float(text: str) -> float:
+    """Return the number of an answer, or NaN if it is no number."""
+    try:
+        return float(text)
+    except ValueError:
+        return float("nan")
+
 
 class Device(EmptyDevice):
+    """Driver for the Sycon STM-100 thickness and rate monitor."""
 
-    """
-    <h4>Connection</h4>
-    Device has to be connected via a Null modem cable and the baudrate has to be selected correctly via the dip switches in the back.<br>
-    Further informations can be found at the Sweep-me <a href="https://sweep-me.net/device/85/Sycon_STM-100/">device page</a>
-    <h4>Parameters</h4>
-    All settings from the Parameter section are applied once upon measurement start or on hitting the 'Retrieve' button!
-    <h4>Channel</h4>
-    Channel to be used 
-    <h4>Density</h4>
-    Density values have to be in the range [0.500 ... 99.99] g/cm^3
-    <h4>Tooling</h4>
-    Tooling values have to be in the range [10.0 .. 399] %
-    <h4>XTAL</h4>
-    The variable XTAL used returns the crystal life percentage: 100% is fresh, 0% is dead. If XTAL FAIL 'not-a-number' is returned.
-    """
-    
-    actions = ["reset_thickness", "reset_timer"]
-    
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Define the port and the variables."""
+        super().__init__()
+
         self.shortname = "STM100"
-    
+
         self.port_manager = True
         self.port_types = ["COM"]
-        self.port_properties = {    "timeout": 2,
-                                    "baudrate": 9600,
-                                    "bytesize": 8,
-                                    "stopbits": 1,
-                                    "raw_read": True,
-                                    "raw_write": True,
-                                    "rstrip": False,
-                                    }
+        self.port_properties = {
+            "timeout": 2,
+            "baudrate": 9600,
+            "bytesize": 8,
+            "stopbits": 1,
+            "raw_read": True,
+            "raw_write": True,
+            "rstrip": False,
+        }
 
         self.variables = ["Thickness", "Rate", "Tooling", "Density", "XTAL life"]
         self.units = ["nm", "A/s", "%", "g/cm^3", "%"]
         self.plottype = [True, True, False, False, True]
         self.savetype = [True, True, True, True, True]
-        
-        self.STX = chr(0x02)
-        
-    def set_GUIparameter(self):
-        
-        GUIparameter = {
-                        "Reset thickness" : False,  # To avoid accidental reseting when recording 
-                        "Reset time" : False,       # ongoing experiment - Better opt-in than opt-outs
-                        "Channel" : [ "9", "8", "7", "6", "5", "4", "3", "2", "1", "As is"],
-                        "Set Density": False,
-                        "Density in g/cm^3" : "1.35",
-                        "Set Tooling" : False,
-                        "Tooling in %" : "32.2",
-                        }
-                        
-        return GUIparameter
-        
-    def get_GUIparameter(self, parameter = {}):  
-    
-        self.ResetThickness = parameter["Reset thickness"]
-        self.ResetTime = parameter["Reset time"]
-        self.Channel = parameter["Channel"]
-        self.SetDensity = parameter["Set Density"]
-        self.SetTooling = parameter["Set Tooling"]
-        self.Tooling = parameter["Tooling in %"]
-        self.Density = parameter["Density in g/cm^3"]
-            
-        
-    """ semantic standard functions start here """    
-        
-    def initialize(self):
-    
-        self.writeCommand("@")
-        self.model = self.readAnswer()
-        
-        #self.writeCommand("J?")
-        #self.t = self.readAnswer()
-        
-    def configure(self): 
-    
+
+        self.STX = STX
+
+        self.ResetThickness: bool = False  # existing attribute names
+        self.ResetTime: bool = False
+        self.Channel: str = "9"
+        self.SetDensity: bool = False
+        self.SetTooling: bool = False
+        self.Tooling: str = "32.2"
+        self.Density: str = "1.35"
+
+        self.model: str = ""
+        self.t: float = float("nan")
+        self.e: float = float("nan")
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            # resetting is opt-in to avoid an accidental reset of an ongoing deposition
+            "Reset thickness": False,
+            "Reset time": False,
+            "Channel": CHANNELS,
+            "Set Density": False,
+            "Density in g/cm^3": "1.35",
+            "Set Tooling": False,
+            "Tooling in %": "32.2",
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters."""
+        self.ResetThickness = bool(parameters.get("Reset thickness", False))
+        self.ResetTime = bool(parameters.get("Reset time", False))
+        self.Channel = str(parameters.get("Channel", "9"))
+        self.SetDensity = bool(parameters.get("Set Density", False))
+        self.SetTooling = bool(parameters.get("Set Tooling", False))
+        self.Tooling = str(parameters.get("Tooling in %", "32.2"))
+        self.Density = str(parameters.get("Density in g/cm^3", "1.35"))
+
+    def initialize(self) -> None:
+        """Read the model."""
+        self.model = self.get_model()
+
+    def configure(self) -> None:
+        """Select the channel, reset thickness and time if selected, set density and tooling, then read them."""
         if self.Channel != "As is":
-            self.writeCommand("i%s" % self.Channel)
-            self.readAnswer()
-            
+            self.set_active_channel(int(self.Channel))
+
         if self.ResetThickness:
-            self.writeCommand("C") 
-            self.readAnswer()
-            
+            self.reset_thickness()
+
         if self.ResetTime:
-            self.writeCommand("D")
-            self.readAnswer()
-            
+            self.reset_timer()
+
         if self.SetDensity:
-            self.writeCommand("E=" + self.Density)
-            answer = self.readAnswer()
-            if not answer[1] in ['B', 'A']:
-                self.stop_Measurement("There was an error while writing density - check format, see description")
-                return False
-            
+            self.set_density(self.Density)
+
         if self.SetTooling:
-            self.writeCommand("J=" + self.Tooling)
-            answer = self.readAnswer()
-            if not answer[1] in ['B', 'A']:
-                self.stop_Measurement("There was an error while writing tooling - check format, see description")
-                return False
-                
-        # Tooling factor
-        self.writeCommand("J?")
-        self.t = self.readAnswer()[0]
-        self.t = float(self.t)
-        
-        # Density
-        self.writeCommand("E?")
-        self.e = self.readAnswer()[0]
-        self.e = float(self.e)
-           
+            self.set_tooling(self.Tooling)
 
-    def call(self):
-    
-        # Thickness
-        self.writeCommand("S")    
-        self.d = self.readAnswer()[0]
-        try:
-            self.d = float(self.d)/10 
-        except:
-            self.d = float('nan')
-        
-        # Rate
-        self.writeCommand("T")
-        self.r = self.readAnswer()[0]
-        try:
-            self.r = float(self.r)
-        except:
-            self.r = float('nan')
-        
-        
-        # Xtal used
-        self.writeCommand("M")
-        if self.readAnswer()[0] == "@":
-            self.writeCommand("V")
-            self.v = self.readAnswer()[0]
-            self.v = float(self.v)
-        else:
-            self.v = float('nan')
-        
-        return [self.d, self.r, self.t, self.e, self.v]
-        
-        
-    """ convenience functions start here """
-        
-    def readAnswer(self):
-        """ returns a tuple containing answer string and success character """
-                       
-        x = self.port.read(1)
-        #print("First character:", x[0])       
-        
-        if x[0] == ord(self.STX):
-                    
-            length = self.port.read(1)[0]  # read length character
-            #print("Length:", length)
-            
-            success = self.port.read(1).decode('latin-1') # read success character
-            #print("Success:", success)
-            
-            if length > 1:
-                answer = self.port.read(length-1).decode('latin-1') # read message
-            else:
-                answer = ""
-                
-            #print("Answer:", answer)    
-                
-            checksum = self.port.read(1).decode('latin-1')  # read check sum
-            
-            if not checksum == self.calculate_checksum(success + answer):       
-                self.message_Box("Sycon STM-100: Incorrect checksum. Please check whether you have a proper connection!")
-                
-            return answer, success
- 
-    def writeCommand(self, cmd):
-    
-        length = chr(len(cmd))
-        checksum = self.calculate_checksum(cmd)
-        cmd_to_write = (self.STX + length + cmd + checksum).encode("latin1")
-        self.port.write(cmd_to_write)
-        
-        
-    def calculate_checksum(self, cmd):
-        
-        return chr(sum([ord(char) for char in cmd]) % 256)
+        self.t = self.get_tooling()
+        self.e = self.get_density()
 
+    def call(self) -> list[float]:
+        """Return thickness, rate, tooling, density and crystal life."""
+        return [self.get_thickness(), self.get_rate(), self.t, self.e, self.get_crystal_life()]
 
-    """ setter/getter functions start here """
-    
-    def reset_thickness(self):
-        """ resets thickness to zero """
-        self.writeCommand("C")
-        self.readAnswer()
-        
-    def reset_timer(self):
-        """ resets timer to zero """
-        self.writeCommand("D")
-        self.readAnswer()
-        
-    def get_thickness(self):
-        """ returns thickness in nm """
-        
-        self.writeCommand("S")
-        d = self.readAnswer()[0]
-        
-        try: 
-            d = float(d)/10  # in nm
-        except:
-            d =  float('nan')
-        
-        return d
- 
-        
-    def get_rate(self):
-        """ returns rate in A/s """
-        self.writeCommand("T")
-        r = self.readAnswer()[0]
-        
-        try: 
-            r = float(r)
-        except:
-            r = float('nan')    
-        
-        return r
-    
+    # --- Communication ---
+
+    def _write_command(self, cmd: str) -> None:
+        """Send a command framed as STX, length, command and checksum."""
+        self.port.write((STX + chr(len(cmd)) + cmd + calculate_checksum(cmd)).encode("latin1"))
+
+    def _read_answer(self) -> tuple[str, str]:
+        """Return answer and success character of a frame: STX, length, success character, answer, checksum."""
+        first = self.port.read(1)
+        if not first or first[0] != ord(STX):
+            msg = f"Sycon STM-100: The answer does not start with STX but with {first!r}."
+            raise ConnectionError(msg)
+
+        length = self.port.read(1)[0]
+        success = self.port.read(1).decode("latin-1")
+        answer = self.port.read(length - 1).decode("latin-1") if length > 1 else ""
+        checksum = self.port.read(1).decode("latin-1")
+
+        if checksum != calculate_checksum(success + answer):
+            self.message_box("Sycon STM-100: Incorrect checksum. Please check whether you have a proper connection!")
+
+        return answer, success
+
+    def _write_value(self, cmd: str, name: str) -> None:
+        """Send a write command and raise if the monitor does not accept it."""
+        self._write_command(cmd)
+        answer = self._read_answer()
+        if answer[1] not in ACCEPTED:
+            msg = f"Sycon STM-100: There was an error while writing {name} - check the format, see description."
+            raise ValueError(msg)
+
+    # --- Commands ---
+
+    @command(returns=("model",), reads="state")
+    def get_model(self) -> str:
+        """Return the model and firmware version."""
+        self._write_command("@")
+        return self._read_answer()[0]
+
+    @command
+    def set_active_channel(self, active_channel: int) -> None:
+        """Select the channel (film) 1 to 9 that is measured."""
+        self._write_command(f"i{int(active_channel)}")
+        self._read_answer()
+
+    @command(kind="run")
+    def reset_thickness(self) -> None:
+        """Reset the thickness to zero."""
+        self._write_command("C")
+        self._read_answer()
+
+    @command(kind="run")
+    def reset_timer(self) -> None:
+        """Reset the timer to zero."""
+        self._write_command("D")
+        self._read_answer()
+
+    @command
+    def set_density(self, density: str) -> None:
+        """Set the density in g/cm^3, 0.500 to 99.99, as text, e.g. '1.35'."""
+        self._write_value(f"E={density}", "density")
+
+    @command(returns=("density",), reads="setpoint")
+    def get_density(self) -> float:
+        """Return the density in g/cm^3."""
+        self._write_command("E?")
+        return float(self._read_answer()[0])
+
+    @command
+    def set_tooling(self, tooling: str) -> None:
+        """Set the tooling in %, 10.0 to 399, as text, e.g. '32.2'."""
+        self._write_value(f"J={tooling}", "tooling")
+
+    @command(returns=("tooling",), reads="setpoint")
+    def get_tooling(self) -> float:
+        """Return the tooling in %."""
+        self._write_command("J?")
+        return float(self._read_answer()[0])
+
+    @command(returns=("thickness",), reads="measurement")
+    def get_thickness(self) -> float:
+        """Return the thickness in nm, or NaN if the answer is no number."""
+        self._write_command("S")
+        return to_float(self._read_answer()[0]) / 10  # the answer is in Å
+
+    @command(returns=("rate",), reads="measurement")
+    def get_rate(self) -> float:
+        """Return the rate in A/s, or NaN if the answer is no number."""
+        self._write_command("T")
+        return to_float(self._read_answer()[0])
+
+    @command(returns=("crystal_life",), reads="measurement")
+    def get_crystal_life(self) -> float:
+        """Return the crystal life in %: 100 is fresh, 0 is dead; NaN if the crystal failed."""
+        self._write_command("M")
+        if self._read_answer()[0] != CRYSTAL_OK:
+            return float("nan")
+        self._write_command("V")
+        return float(self._read_answer()[0])
