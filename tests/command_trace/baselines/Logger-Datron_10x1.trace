@@ -1,0 +1,27 @@
+# driver: Logger-Datron_10x1
+# parameter: Input Select = 'Front'
+# parameter: Mode = 'Voltage AC'
+# parameter: Range = '10 V/mA/kOhm'
+# parameter: High-Resolution = 'On'
+# parameter: Filter = 'On'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::1::INSTR'
+# parameter: Device = 'Logger-Datron_10x1'
+parameters	O	variables=['Voltage AC']
+parameters	O	units=['V']
+port	P	delay=0.1
+port	P	timeout=10
+configure	W	O0
+configure	W	I0
+configure	W	F2
+configure	W	R4
+configure	W	A2
+configure	W	C1
+configure	W	T2
+p1.measure	W	J
+p1.read_result	R	~1.000000E+01V
+p1.call	V	[10]
+unconfigure	W	T0

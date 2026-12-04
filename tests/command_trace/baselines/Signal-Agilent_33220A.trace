@@ -1,0 +1,56 @@
+# driver: Signal-Agilent_33220A
+# parameter: SweepMode = 'Frequency [Hz]'
+# parameter: Waveform = 'Square'
+# parameter: PeriodFrequency = 'Frequency [Hz]'
+# parameter: AmplitudeHiLevel = 'HiLevel [V]'
+# parameter: OffsetLoLevel = 'LoLevel [V]'
+# parameter: PeriodFrequencyValue = 5000.0
+# parameter: AmplitudeHiLevelValue = 2.0
+# parameter: OffsetLoLevelValue = -1.0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: DelayPhase = 'Phase in deg'
+# parameter: DelayPhaseValue = '0'
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = '50'
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Impedance = 'Not supported'
+# parameter: Trigger = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'GPIB0::10::INSTR'
+# parameter: Device = 'Signal-Agilent_33220A'
+parameters	O	variables=['Frequency']
+parameters	O	units=['Hz']
+initialize	W	*RST
+initialize	W	VOLT:RANG:AUTO ON
+configure	W	FUNC SQU
+configure	W	FREQ 5000.0
+configure	W	VOLT:HIGH 2.0
+configure	W	VOLT:LOW -1.0
+poweron	W	OUTP ON
+p1.apply	W	FREQ 1000.0
+p1.read_result	W	FREQ?
+p1.read_result	R	+1.000000000000000E+03
+p1.call	V	[1000]
+p2.apply	W	FREQ 2000.0
+p2.read_result	W	FREQ?
+p2.read_result	R	+1.000000000000000E+03
+p2.call	V	[1000]
+poweroff	W	OUTP OFF
+deinitialize	W	*RST
+deinitialize	W	SYST:LOC

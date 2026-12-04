@@ -1,0 +1,31 @@
+# driver: Logger-Lauda_EcolineRE3xx
+# parameter: Pump power = '3'
+# parameter: Operating mode = 'On 50%'
+# parameter: Temperature = '5.5'
+# parameter: Temperature unit = '°C'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Lauda_EcolineRE3xx'
+parameters	O	variables=['Outflow temperature', 'Diagnosis']
+parameters	O	units=['°C', '']
+port	P	EOL='\\r\\n'
+port	P	timeout=1
+configure	W	OUT SP 01 3
+configure	R	OK
+configure	W	OUT SP 02 1
+configure	R	OK
+configure	W	OUT SP 00 5.5
+configure	R	OK
+p1.measure	W	IN PV 00
+p1.measure	R	005.48
+p1.measure	W	STAT
+p1.measure	R	0000000
+p1.call	V	['005.48', '0000000']
+p2.measure	W	IN PV 00
+p2.measure	R	005.48
+p2.measure	W	STAT
+p2.measure	R	0000000
+p2.call	V	['005.48', '0000000']

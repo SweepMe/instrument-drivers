@@ -1,0 +1,17 @@
+# driver: Logger-GPS_EricssonF5521gw
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM7'
+# parameter: Device = 'Logger-GPS_EricssonF5521gw'
+parameters	O	variables=['Latitude', 'Longitude', 'Altitude', 'Satellites', 'Horz Dilution']
+parameters	O	units=['deg', 'deg', 'm', '', '']
+port	P	Exception=False
+port	P	timeout=1.0
+initialize	W	Init1 = AT*E2GPSCTL=1,3,1
+initialize	W	AT*E2GPSNPD
+initialize	W	cat
+p1.read_result	R	$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A
+p1.read_result	R	$GPGGA,123519,4807.038000,N,01131.000000,E,1,08,0.9,545.4,M,46.9,M,,*47
+p1.call	V	[48.1173, 11.5167, 545.4, 8, 0.9]

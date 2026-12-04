@@ -1,0 +1,27 @@
+# driver: Switch-AR_Amplifier
+# parameter: SweepMode = 'Amplification in Percent'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::1::INSTR'
+# parameter: Device = 'Switch-AR_Amplifier'
+parameters	O	variables=['Gain']
+parameters	O	units=['%']
+port	P	EOL='\\r\\n'
+port	P	timeout=3
+initialize	W	R
+configure	W	P1
+p1.apply	W	G1023
+p1.call	W	G?
+p1.call	R	G2048
+p1.call	V	[50]
+p2.apply	W	G2047
+p2.call	W	G?
+p2.call	R	G2048
+p2.call	V	[50]
+unconfigure	W	P0

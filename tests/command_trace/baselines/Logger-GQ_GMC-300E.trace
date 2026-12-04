@@ -1,0 +1,15 @@
+# driver: Logger-GQ_GMC-300E
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-GQ_GMC-300E'
+parameters	O	variables=['Counts']
+parameters	O	units=['1/min']
+port	P	EOL=''
+port	P	baudrate=57600
+port	P	timeout=1.0
+p1.read_result	W	<GETCPM>>
+p1.read_result	R	,
+p1.call	V	[300]

@@ -1,0 +1,62 @@
+# driver: SMU-Voltcraft_DSP-3005
+# parameter: SweepMode = 'Voltage in V'
+# parameter: RouteOut = 'Front'
+# parameter: Compliance = '0.456'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'SMU-Voltcraft_DSP-3005'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	EOL='\\r\\n'
+port	P	baudrate=115200
+port	P	timeout=0.5
+initialize	W	*RST
+configure	W	CURR 0.46
+poweron	W	OUTP ON
+p1.apply	W	VOLT 1.23
+p1.measure	W	MEAS:ALL?
+p1.read_result	R	1.23,0.10
+p1.call	V	[1.23, 0.1]
+p2.apply	W	VOLT 5.00
+p2.measure	W	MEAS:ALL?
+p2.read_result	R	1.23,0.10
+p2.call	V	[1.23, 0.1]
+poweroff	W	OUTP OFF

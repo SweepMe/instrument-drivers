@@ -1,0 +1,159 @@
+# driver: SMU-iseg_SHR
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = '2'
+# parameter: Compliance = '0.004'
+# parameter: Mode = '2kV/4mA'
+# parameter: Polarity = 'Auto'
+# parameter: Ramp rate = '50 V/s'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RouteOut = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'TCPIP::192.168.0.30::10001::SOCKET'
+# parameter: Device = 'SMU-iseg_SHR'
+parameters	P	SOCKET_EOLread='\\r\\n'
+parameters	P	SOCKET_EOLwrite='\\r\\n'
+parameters	P	timeout=0.5
+parameters	W	:CONF:OUTP:MODE:LIST? (@2)
+parameters	R	1
+parameters	W	:READ:VOLT:MODE:LIST? (@2)
+parameters	R	1
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+initialize	W	*CLS
+initialize	R	1
+initialize	W	*RST
+initialize	R	1
+initialize	W	*LLO
+initialize	R	1
+initialize	W	:READ:VOLT:NOM? (@2)
+initialize	R	6.00000E3V
+initialize	W	:CONF:OUTP:POL? (@2)
+initialize	R	p
+configure	W	:CURR 0.004,(@2)
+configure	R	1
+configure	W	:READ:CURR? (@2)
+configure	R	4.00000E-3A
+configure	W	:VOLT 0.0,(@2)
+configure	R	1
+configure	W	:READ:VOLT? (@2)
+configure	R	0.00000E+00V
+configure	W	:CONF:OUTP:MODE:LIST? (@2)
+configure	R	1
+configure	W	:READ:VOLT:ON? (@2)
+configure	R	1
+configure	W	:VOLT OFF,(@2)
+configure	R	1
+configure	W	:CONF:OUTP:MODE 1,(@2)
+configure	R	1
+configure	W	:CONF:OUTP:MODE? (@2)
+configure	R	1
+configure	W	:VOLT ON,(@2)
+configure	R	1
+configure	W	:CONF:RAMP:VOLT:UP 50.0,(@2)
+configure	R	1
+configure	W	:CONF:RAMP:VOLT:UP? (@2)
+configure	R	5.00000E1V/s
+configure	W	:CONF:RAMP:VOLT:DOWN 50.0,(@2)
+configure	R	1
+configure	W	:CONF:RAMP:VOLT:DOWN? (@2)
+configure	R	5.00000E1V/s
+poweron	W	:VOLT ON,(@2)
+poweron	R	1
+poweron	W	:READ:VOLT:ON? (@2)
+poweron	R	1
+p1.apply	W	:CONF:OUTP:POL? (@2)
+p1.apply	R	p
+p1.apply	W	:VOLT 100.0,(@2)
+p1.apply	R	1
+p1.apply	W	:READ:VOLT? (@2)
+p1.apply	R	1.00000E+02V
+p1.apply	W	:READ:CURR? (@2)
+p1.apply	R	4.00000E-3A
+p1.apply	W	:MEAS:CURR? (@2)
+p1.apply	R	1.00000E-6A
+p1.apply	W	:READ:CHAN:STATUS? (@2)
+p1.apply	R	24
+p1.reach	W	:READ:CHAN:STATUS? (@2)
+p1.reach	R	136
+p1.read_result	W	:MEAS:VOLT? (@2)
+p1.read_result	R	1.00000E+02V
+p1.read_result	W	:MEAS:CURR? (@2)
+p1.read_result	R	1.00000E-6A
+p1.call	V	[100, 1e-06]
+p2.apply	W	:CONF:OUTP:POL? (@2)
+p2.apply	R	p
+p2.apply	W	:CONF:OUTP:POL? (@2)
+p2.apply	R	p
+p2.apply	W	:READ:VOLT:ON? (@2)
+p2.apply	R	1
+p2.apply	W	:VOLT OFF,(@2)
+p2.apply	R	1
+p2.apply	W	:MEAS:VOLT? (@2)
+p2.apply	R	0.00000E0V
+p2.apply	W	:CONF:OUTP:POL n,(@2)
+p2.apply	R	1
+p2.apply	W	*OPC?
+p2.apply	R	1
+p2.apply	W	*CLS
+p2.apply	R	1
+p2.apply	W	:CONF:OUTP:POL? (@2)
+p2.apply	R	n
+p2.apply	W	:VOLT ON,(@2)
+p2.apply	R	1
+p2.apply	W	:VOLT -100.0,(@2)
+p2.apply	R	1
+p2.apply	W	:READ:VOLT? (@2)
+p2.apply	R	-1.00000E+02V
+p2.apply	W	:READ:CURR? (@2)
+p2.apply	R	4.00000E-3A
+p2.apply	W	:MEAS:CURR? (@2)
+p2.apply	R	1.00000E-6A
+p2.apply	W	:READ:CHAN:STATUS? (@2)
+p2.apply	R	24
+p2.reach	W	:READ:CHAN:STATUS? (@2)
+p2.reach	R	136
+p2.read_result	W	:MEAS:VOLT? (@2)
+p2.read_result	R	-1.00000E+02V
+p2.read_result	W	:MEAS:CURR? (@2)
+p2.read_result	R	1.00000E-6A
+p2.call	V	[-100, 1e-06]
+poweroff	W	:VOLT OFF,(@2)
+poweroff	R	1
+deinitialize	W	*GTL
+deinitialize	R	1

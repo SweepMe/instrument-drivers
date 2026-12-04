@@ -1,0 +1,32 @@
+# driver: Logger-Leybold_CombivacCM31
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Leybold_CombivacCM31'
+parameters	O	variables=['Pressure PM1', 'Pressure TM1', 'Pressure TM2']
+parameters	O	units=['mbar', 'mbar', 'mbar']
+port	P	EOL='\\r'
+port	P	baudrate=2400
+port	P	timeout=1
+p1.measure	W	MES R PM1
+p1.measure	R	
+p1.measure	R	PM1:0:1.23E-03
+p1.measure	W	MES R TM1
+p1.measure	R	
+p1.measure	R	TM1:0:NO_SEN
+p1.measure	W	MES R TM2
+p1.measure	R	
+p1.measure	R	TM2:0:OFF
+p1.call	V	[0.00123, nan, nan]
+p2.measure	W	MES R PM1
+p2.measure	R	
+p2.measure	R	PM1:0:1.23E-03
+p2.measure	W	MES R TM1
+p2.measure	R	
+p2.measure	R	TM1:0:NO_SEN
+p2.measure	W	MES R TM2
+p2.measure	R	
+p2.measure	R	TM2:0:OFF
+p2.call	V	[0.00123, nan, nan]
