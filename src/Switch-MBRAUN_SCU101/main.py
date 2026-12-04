@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,60 +25,75 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# SweepMe! device class
-# Device: MBRAUN SCU101
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: MBRAUN SCU 101
+
+"""SweepMe! Switch driver for the MBRAUN Shutter Control Unit SCU 101 (Modbus RTU)."""
 
 from __future__ import annotations
 
 import time
+from typing import Annotated, Any, ClassVar, Literal
 
 import minimalmodbus
-from pysweepme.EmptyDeviceClass import EmptyDevice  # Class comes with SweepMe!
+from pysweepme.commands import Range, Selector, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Shutter = Annotated[int, Selector(), Range(1, 2)]
+ShutterCommand = Literal[1, 2]
+"""Shutter command of the control register: 1 opens, 2 closes."""
+
+COMMAND_OPEN = 0x0001
+COMMAND_CLOSE = 0x0002
+
+# GUI label of the shutter number -> shutter of the SCU 101
+SHUTTER_NUMBERS: dict[str, int] = {"1": 1, "2": 2}
+
+# GUI label of the state at start and at end -> shutter command, None keeps the state as it is
+STATES: dict[str, int | None] = {"As is": None, "Open": COMMAND_OPEN, "Closed": COMMAND_CLOSE}
+
+MAX_ADDRESS = 247
+"""Highest Modbus address of a slave."""
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
 
 
 class Device(EmptyDevice):
-    ## here you can add html formatted description to your device class that is shown by modules like 'Logger' or 'Switch' that have a description field.
-    description = """
-        <h3>MBRAUN SCU 101 Shutter</h3>
-        <p>This driver controls the MBRAUN Shutter Control Unit SCU 101.</p>
-        <h4>Hardware Setup</h4>
-        <p>In the SCU 101 menu:</p>
-        <ul>
-        <li>E0: Set the MB Address</li>
-        <li>E1-E2: Check baudrate (19200) and parity (Even)</li>
-        <li>E4: Set MB Type to RS 232or RS485 depending on your adapter</li>
-        </ul>
-        <h4>Parameters</h4>
-        <ul>
-        <li>Set the Modbus address according to your hardware settings under E0: MB Address.</li>
-        <li>Choose the shutter number you want to control (1 or 2)</li>
-        <li>The SweepValue that sets the shutter state can be either int (1 = open,&nbsp;&ne;1 = close), boolean (True = open, False = close), or string ("open", &ne;"open" = close).</li>
-        </ul>
-    """
-    
-    actions = ["close_shutter", "open_shutter"]
+    """Driver for the MBRAUN Shutter Control Unit SCU 101, which opens and closes up to two shutters."""
+
+    actions: ClassVar[list[str]] = ["close_shutter", "open_shutter"]
 
     def __init__(self) -> None:
+        """Define the returned variables and the driver parameters."""
         super().__init__()
 
         self.shortname = "SCU101"  # short name will be shown in the sequencer
-        self.variables = ["State", "Open"]  # define as many variables you need
-        self.units = ["", ""]  # make sure that you have as many units as you have variables
-        self.plottype = [False, True]  # True to plot data, corresponding to self.variables
-        self.savetype = [True, True]  # True to save data, corresponding to self.variables
+        self.variables = ["State", "Open"]
+        self.units = ["", ""]
+        self.plottype = [False, True]
+        self.savetype = [True, True]
 
         self.port_types = ["COM"]
 
-        # Device Parameter
-        self.port_string: str
-        self.address: int
-        self.modbus: None
+        # Device parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.port_string: str = ""
+        self.address: int = 1
+        self.modbus: minimalmodbus.Instrument | None = None
         self.instance_key = None
 
-        # Device States
-        self.shutter_number: int
-        self.shutter_state: int
-        self.target_shutter_state: int
+        # Device states
+        self.sweepmode: str = "State"
+        self.shutter_number: int = 1
+        self.shutter_state: int = 0
+        self.target_shutter_state: int = COMMAND_OPEN
         self.shutter_state_dict = {
             0: "Unknown",
             1: "Open",
@@ -88,43 +103,43 @@ class Device(EmptyDevice):
             5: "Blocked",
         }
 
-        self.start_state: str
-        self.end_state: str
+        self.start_state: int | None = None
+        self.end_state: int | None = None
         self.timeout_seconds = 10
 
         # communication commands
-        self.command_open = 0x0001
-        self.command_close = 0x0002
+        self.command_open = COMMAND_OPEN
+        self.command_close = COMMAND_CLOSE
 
-    def set_GUIparameter(self) -> dict:
-        """Provide default parameters for the GUI."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
             "SweepMode": ["State", "None"],
             "Modbus address": "1",
-            "Shutter number": ["1", "2"],
-            "State at start": ["As is", "Open", "Closed"],
-            "State at end": ["As is", "Open", "Closed"],
+            "Shutter number": list(SHUTTER_NUMBERS),
+            "State at start": list(STATES),
+            "State at end": list(STATES),
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:
-        """Get parameters from the GUI and set them as attributes."""
-        self.sweepmode = parameter["SweepMode"]
-
-        self.start_state = str(parameter["State at start"])
-        self.end_state = str(parameter["State at end"])
-
-        self.port_string = parameter["Port"]
-        self.address = int(parameter["Modbus address"])
-        self.shutter_number = int(parameter["Shutter number"])
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the parameters set by the user in the GUI."""
+        self.gui_parameters = parameters
+        self.sweepmode = parameters.get("SweepMode", "State")
+        self.port_string = parameters.get("Port", "")
 
     """ here, semantic standard functions start that are called by SweepMe! during a measurement """
 
     def connect(self) -> None:
-        """Connect to the device."""
-        max_address = 247
-        if self.address < 1 or self.address > max_address:
-            msg = "The Modbus address must be between 1 and 247."
-            raise Exception(msg)
+        """Check the Modbus address and open the connection to the device."""
+        address = self.gui_parameters.get("Modbus address", "1")
+        try:
+            self.address = int(address)
+        except (ValueError, TypeError) as e:
+            msg = f"The Modbus address must be a whole number between 1 and {MAX_ADDRESS}, not '{address}'."
+            raise ValueError(msg) from e
+        if self.address < 1 or self.address > MAX_ADDRESS:
+            msg = f"The Modbus address must be between 1 and {MAX_ADDRESS}, not {self.address}."
+            raise ValueError(msg)
 
         self.modbus = minimalmodbus.Instrument(
             self.port_string,
@@ -139,108 +154,74 @@ class Device(EmptyDevice):
 
     def disconnect(self) -> None:
         """Disconnect from the device."""
-        self.modbus.serial.close()
+        if self.modbus is not None:
+            self.modbus.serial.close()
 
     def configure(self) -> None:
-        """Set initial state."""
+        """Convert the GUI parameters and set the state at start."""
+        self.shutter_number = lookup(
+            SHUTTER_NUMBERS,
+            "Shutter number",
+            str(self.gui_parameters.get("Shutter number", "1")),
+        )
+        self.start_state = lookup(STATES, "State at start", str(self.gui_parameters.get("State at start", "As is")))
+        self.end_state = lookup(STATES, "State at end", str(self.gui_parameters.get("State at end", "As is")))
+
         self.update_and_check_shutter_state()
 
-        if self.start_state != "As is":
-            if self.start_state == "Open":
-                self.target_shutter_state = self.command_open
-            elif self.start_state == "Closed":
-                self.target_shutter_state = self.command_close
-            else:
-                msg = "Unspecified start state."
-                raise Exception(msg)
-
+        if self.start_state is not None:
+            self.target_shutter_state = self.start_state
             if self.shutter_state != self.target_shutter_state:
-                self.set_shutter_state(self.target_shutter_state)
+                self.set_shutter_state(self.shutter_number, self.target_shutter_state)
                 self.await_shutter_movement_completion()
 
     def unconfigure(self) -> None:
-        """Set end state."""
+        """Set the state at end."""
+        if self.modbus is None:
+            return  # the connection failed, there is nothing to restore
+
         self.update_and_check_shutter_state()
 
-        if self.end_state != "As is":
-            if self.end_state == "Open":
-                self.target_shutter_state = self.command_open
-            elif self.end_state == "Closed":
-                self.target_shutter_state = self.command_close
-            else:
-                msg = "Unspecified end state."
-                raise Exception(msg)
-
+        if self.end_state is not None:
+            self.target_shutter_state = self.end_state
             if self.shutter_state != self.target_shutter_state:
-                self.set_shutter_state(self.target_shutter_state)
+                self.set_shutter_state(self.shutter_number, self.target_shutter_state)
                 self.await_shutter_movement_completion()
 
     def apply(self) -> None:
-        """Apply the settings."""
+        """Send the shutter command of the sweep value."""
         if self.sweepmode == "State":
-            _target_shutter_state = self.handle_set_state_input(self.value)
-            self.set_shutter_state(_target_shutter_state)
+            target_shutter_state = self.handle_set_state_input(self.value)
+            self.set_shutter_state(self.shutter_number, target_shutter_state)
 
     def reach(self) -> None:
-        """Wait for shutter to reach the new position."""
-        self.await_shutter_movement_completion()
+        """Wait for the shutter to reach the new position."""
+        if self.sweepmode == "State":
+            self.await_shutter_movement_completion()
 
     def measure(self) -> None:
         """Measure the current state of the shutter."""
         self.update_and_check_shutter_state()
 
-    def call(self) -> str:
-        """Return the current state of the device."""
-        return self.shutter_state_dict[self.shutter_state], True if self.shutter_state == 1 else False
+    def call(self) -> tuple[str, bool]:
+        """Return the state of the shutter as text and whether it is open."""
+        return self.shutter_state_dict[self.shutter_state], self.shutter_state == 1
 
-    """ SCU101 specific functions"""
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
 
-    def update_and_check_shutter_state(self) -> None:
-        """Update the current state of the shutter."""
-        self.shutter_state = self.get_shutter_state()
-        self.check_for_fault_state()
-
-    def get_shutter_state(self) -> int:
-        """Read the current state of the shutter."""
-        register_address = 0x0000 if self.shutter_number == 1 else 0x0020
+    @command(returns=("shutter_state",), reads="state")
+    def get_shutter_state(self, shutter: Shutter) -> int:
+        """Read the state code of the shutter: 0 unknown, 1 open, 2 closed, 3 moving, 4 not connected, 5 blocked."""
+        register_address = 0x0000 if shutter == 1 else 0x0020
         mask = 0x000F
 
-        return self.read_register(register_address, mask)
-        
-    def close_shutter(self):
-        self.set_shutter_state(self.command_close)
-        self.await_shutter_movement_completion()
-        
-    def open_shutter(self):
-        self.set_shutter_state(self.command_open)
-        self.await_shutter_movement_completion()
-        
-
-    def read_register(self, address: int, mask: hex) -> int:
-        """Read a register from the device."""
-        response = self.modbus.read_register(address, 0, functioncode=4)
+        response = self._get_connection().read_register(register_address, 0, functioncode=4)
         return response & mask
 
-    def handle_set_state_input(self, set_state_input: float | int | bool) -> hex:
-        """Handle the input for the state of the shutter and return hex representation."""
-        if isinstance(set_state_input, (float, int)):  # noqa: UP038
-            state_hex = self.command_open if int(set_state_input) == 1 else self.command_close
-
-        elif isinstance(set_state_input, bool):
-            state_hex = self.command_open if set_state_input else self.command_close
-
-        elif isinstance(set_state_input, str):
-            state_hex = self.command_open if set_state_input.lower() == "open" else self.command_close
-
-        else:
-            msg = "Input of %s cannot be transformed to allowed shutter states of 0x0001 or 0x0002." % input
-            raise Exception(msg)
-
-        return state_hex
-
-    def set_shutter_state(self, target_shutter_state: int) -> None:
-        """Set the state of the shutter."""
-        register_address = 0x0001 if self.shutter_number == 1 else 0x0021
+    @command(composite=True)
+    def set_shutter_state(self, shutter: Shutter, target_shutter_state: ShutterCommand) -> None:
+        """Send the shutter command 1 (open) or 2 (close) and execute it, without waiting for the movement."""
+        register_address = 0x0001 if shutter == 1 else 0x0021
         shutter_set_mask = 0x0003
         execute_flag_mask = 0x0004
 
@@ -257,6 +238,58 @@ class Device(EmptyDevice):
         value_to_write |= execute_flag_mask
         self.write_register(register_address, value_to_write)
 
+    @command(returns=("register_value",), reads="state")
+    def read_register(self, address: int, mask: int) -> int:
+        """Read an input register (Modbus function code 4) and return its value combined with mask by bitwise AND."""
+        response = self._get_connection().read_register(address, 0, functioncode=4)
+        return response & mask
+
+    @command(kind="run")
+    def write_register(self, address: int, register_value: int) -> None:
+        """Write a holding register (Modbus function code 6)."""
+        self._get_connection().write_register(address, register_value, functioncode=6)
+
+    # --- Helpers ---
+
+    def _get_connection(self) -> minimalmodbus.Instrument:
+        """Return the Modbus connection, or raise if the device is not connected."""
+        if self.modbus is None:
+            msg = "The SCU 101 is not connected. Connect it before sending commands."
+            raise RuntimeError(msg)
+        return self.modbus
+
+    def close_shutter(self) -> None:
+        """Close the shutter selected in the GUI and wait until it is closed (an action)."""
+        self.set_shutter_state(self.shutter_number, COMMAND_CLOSE)
+        self.await_shutter_movement_completion()
+
+    def open_shutter(self) -> None:
+        """Open the shutter selected in the GUI and wait until it is open (an action)."""
+        self.set_shutter_state(self.shutter_number, COMMAND_OPEN)
+        self.await_shutter_movement_completion()
+
+    def update_and_check_shutter_state(self) -> None:
+        """Update the current state of the shutter and raise on a fault state."""
+        self.shutter_state = self.get_shutter_state(self.shutter_number)
+        self.check_for_fault_state()
+
+    def handle_set_state_input(self, set_state_input: float | bool | str) -> int:
+        """Return the shutter command for a sweep value: 1, True or 'open' open the shutter, anything else closes it."""
+        if isinstance(set_state_input, (float, int)):  # bool is an int and handled here as well
+            state_hex = COMMAND_OPEN if int(set_state_input) == 1 else COMMAND_CLOSE
+
+        elif isinstance(set_state_input, str):
+            state_hex = COMMAND_OPEN if set_state_input.lower() == "open" else COMMAND_CLOSE
+
+        else:
+            msg = (
+                f"The sweep value {set_state_input!r} cannot be converted to a shutter state. Use a number "
+                "(1 = open), a bool (True = open) or a text ('open')."
+            )
+            raise ValueError(msg)
+
+        return state_hex
+
     def await_shutter_movement_completion(self) -> None:
         """Wait for the shutter to reach the target state."""
         start_time = time.time()
@@ -267,22 +300,17 @@ class Device(EmptyDevice):
 
             elapsed_time = time.time() - start_time
             if elapsed_time > self.timeout_seconds:
-                msg = "Shutter did not reach the target state within %s seconds." % self.timeout_seconds
-                raise Exception(msg)
+                msg = f"The shutter did not reach the target state within {self.timeout_seconds} s."
+                raise TimeoutError(msg)
 
             time.sleep(wait_time)
 
-
-    def write_register(self, address: int, value: int) -> None:
-        """Write a register to the device."""
-        self.modbus.write_register(address, value, functioncode=6)
-
     def check_for_fault_state(self) -> None:
-        """Check the current state for error messages."""
+        """Raise if the current state reports a fault."""
         if self.shutter_state_dict[self.shutter_state] == "Not connected":
             msg = "Unable to move the shutter as the controller is unable to connect to it."
-            raise Exception(msg)
+            raise RuntimeError(msg)
 
         if self.shutter_state_dict[self.shutter_state] == "Blocked":
             msg = "Unable to move the shutter as it is blocked."
-            raise Exception(msg)
+            raise RuntimeError(msg)
