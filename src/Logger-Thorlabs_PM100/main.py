@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2022 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,61 +25,57 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# SweepMe! device class
-# Type: Logger
-# Device: Template
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Thorlabs PM100
 
+from __future__ import annotations
 
-import typing
+from typing import Annotated, Any
 
-from pysweepme.EmptyDeviceClass import EmptyDevice  # Class comes with SweepMe!
-
+from pysweepme.commands import Range, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
 from pysweepme.ErrorMessage import debug
+
+Nanometers = Annotated[float, Unit("nm")]
+Watts = Annotated[float, Unit("W")]
+Hertz = Annotated[int, Unit("Hz")]
+TimeConstant = Annotated[float, Unit("s"), Range(0, 63)]
+AverageCount = Annotated[int, Range(1, None)]
+
+# could be useful in future to support also other sensors
+MODES = {
+    "Power in mW": "POW",
+    "Power in W": "POW",
+    "Power in dBm": "POW",
+}
+LINE_FREQUENCIES = [50, 60]
+POWER_UNITS = ["W", "DBM"]
+ADAPTER_TYPES = ["PHOT", "PHOTODIODE", "THER", "THERMAL", "PYR", "PYRO"]
+# readings above this value are invalid, e.g. the first readings of a thermo sensor with acceleration
+INVALID_READING = 1e37
+READ_ATTEMPTS = 5
+# pyvisa's RENLineOperation.address_gtl: send go-to-local to the device
+ADDRESS_GTL = 6
+# bits of the sensor flags of SYST:SENS:IDN?
+SENSOR_FLAGS = {
+    "Is power sensor": 1,
+    "Is energy sensor": 2,
+    "Response settable": 16,
+    "Wavelength settable": 32,
+    "Tau settable": 64,
+    "Has temperature sensor": 256,
+}
 
 
 class Device(EmptyDevice):
-    """ SweepMe! Logger Instrument driver for the PM100 Thorlabs USB power meter. """
-    description = """
-        <h3>Thorlabs PM100 power meter driver</h3>
-        <p>&nbsp;</p>
-        <p><strong>Models</strong></p>
-        <p>PM100D, PM100A, PM100USB</p>
-        <p>&nbsp;</p>
-        <p><strong>Requirements</strong></p>
-        <ul>
-        <li>Installation of a VISA runtime to enable communication via USBTMC</li>
-        <li>Power meter must be recognized as "USB Test and Measurement Device (IVI)" in Window device manager.</li>
-        </ul>
-        <p>&nbsp;</p>
-        <p><strong>Usage</strong></p>
-        <ul>
-        <li>So far, only power sensors are supported.</li>
-        <li>Use the correct line frequency to get more accurate results.</li>
-        <li>To change the correction wavelength, one can use the parameter syntax {...}</li>
-        <li>In case you have thermo sensor, you can set acceleration on/off and choose a 
-        time constant of your sensor.&nbsp;</li>
-        </ul>
-        <p>&nbsp;</p>
-        <p><strong>Known issues</strong></p>
-        <ul>
-        <li>If the software Thorlabs Optical Power Monitor (OPM) is used, a hardware driver from Thorlabs is 
-        typically installed that comes with a newer TLPM hardware driver. However, in order to use our SweepMe! 
-        instrument driver you need to switch to the former hardware driver that supports communication via VISA 
-        runtime and USBTMC. The installation of OPM comes with a tool called 'Driver Switcher' that you can use 
-        to change the driver without using the Windows Device manager. Afterwards a yellow triangle in OPM indicates 
-        the use of the VISA related driver.</li>
-        <li>In case of thermo sensors and use of acceleration, the first reading can lead to a value larger than 1e37 
-        that indicates an improper measurement. Therefore, this SweepMe! driver acquires the power multiple times to 
-        get a good reading. Still it can happen, that a reading is not possible. In this case, the driver returns 
-        float('nan') and throws a message at the Debug widget.</li>
-        </ul>
-        <p>&nbsp;</p>
-    """
+    """Driver for the Thorlabs PM100 power meters (PM100D, PM100A, PM100USB) with power sensors."""
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the port and the default variables."""
+        super().__init__()
 
-        self.shortname = "Thorlabs PM100"  # short name will be shown in the sequencer
+        self.shortname = "Thorlabs PM100"
 
         self.port_manager = True
         self.port_types = ["USBTMC"]
@@ -88,336 +84,272 @@ class Device(EmptyDevice):
             "clear": False,  # there are problems if the port of the PM100 is cleared
         }
 
-        self._target_wavelength = None  # correction wavelength from user interface
-        self._correction_wavelength = None  # correction wavelength from user interface
-        self._meas_power = None
+        self.variables = ["Power", "Correction wavelength"]
+        self.units = ["mW", "nm"]
+        self.plottype = [True, True]
+        self.savetype = [True, True]
 
-        self._inst_wavelength = None  # correction wavelength from instrument
-        self._flags = None
+        self.modes = MODES
+        self.mode_str: str = "Power in mW"
+        self._target_wavelength: Any = "880"  # correction wavelength from the user interface
+        self._num_averages: Any = 1
+        self.line_frequency: Any = 50
+        self.use_thermo_sensor_acceleration: bool = False
+        self.thermo_sensor_time_constant: Any = 1.1
 
-        # could be useful in future to support also other sensors
-        self.modes = {
-            "Power in mW": "POW",
-            "Power in W": "POW",            
-            "Power in dBm": "POW",
-        }
+        self._correction_wavelength: float | None = None  # correction wavelength that was set
+        self._inst_wavelength: float | None = None  # correction wavelength read from the instrument
+        self._meas_power: float = float("nan")
+        self.sensor_status: dict[str, Any] = {}
+        self.correction_wavelength_range: list[float] = []
 
-    def set_GUIparameter(self):
-
-        gui_parameter = {
-            "Mode": list(self.modes.keys()),
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "Mode": list(MODES),
             "Correction wavelength in nm": "880",  # using string to make this field work with parameter syntax
             "Averages": 1,
-            "Line frequency in Hz": [50, 60],
+            "Line frequency in Hz": LINE_FREQUENCIES,
             "": None,  # empty line
             "Thermo sensor": None,  # section heading
             "Acceleration": False,
             "Time constant in s": 1.1,  # an arbitrary value that needs to be adapted by the user to the thermo sensor
         }
-        return gui_parameter
 
-    def get_GUIparameter(self, parameter):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set the variables of the selected mode."""
+        self.mode_str = str(parameters.get("Mode", "Power in mW"))
+        self._target_wavelength = parameters.get("Correction wavelength in nm", "880")
+        self._num_averages = parameters.get("Averages", 1)
+        self.line_frequency = parameters.get("Line frequency in Hz", 50)
+        self.use_thermo_sensor_acceleration = bool(parameters.get("Acceleration", False))
+        self.thermo_sensor_time_constant = parameters.get("Time constant in s", 1.1)
 
-        self.mode_str = parameter["Mode"]
-        self._target_wavelength = parameter["Correction wavelength in nm"]
-        self._num_averages = parameter["Averages"]
-        self.line_frequency = parameter["Line frequency in Hz"]
-        self.port_string = parameter["Port"]  # auto used by port manager
-
-        self.use_thermo_sensor_acceleration = parameter["Acceleration"]
-        self.thermo_sensor_time_constant = parameter["Time constant in s"]
-
-        # Creating variables and units
-        variable, unit = self.mode_str.split(" in ")
+        variable, _, unit = self.mode_str.partition(" in ")
         self.variables = [variable, "Correction wavelength"]
         self.units = [unit, "nm"]
         self.plottype = [True, True]
         self.savetype = [True, True]
 
-    def initialize(self):
+    def initialize(self) -> None:
+        """Set the line frequency and check that the sensor is a power sensor with settable wavelength."""
+        # No reset at the beginning as done usually: a reset causes problems with thermo sensors during startup,
+        # because thermo sensors need time until proper values can be returned as they need to accumulate data.
+        self.get_identification()
 
-        # No reset at the beginning as done usually
-        # A reset causes problems with thermo sensors during startup because thermo sensors need time
-        # until proper values can be returned as they need to accumulate data.
-
-        identifier = self.get_identification()
-        # print("PM100 ID:", identifier)
-
-        self.set_line_frequency(float(self.line_frequency))
+        line_frequency = int(float(self.line_frequency))
+        if line_frequency not in LINE_FREQUENCIES:
+            msg = f"Line frequency must be one of {LINE_FREQUENCIES} Hz, not {self.line_frequency}."
+            raise ValueError(msg)
+        self.set_line_frequency(line_frequency)
 
         self.sensor_status = self.get_sensor_status()
-        # print(self.sensor_status)
+        # the driver could be made more generic by adapting to the sensor (energy/power)
+        flags = self.sensor_status["Flags"]
+        if not (flags["Is power sensor"] and flags["Wavelength settable"]):
+            msg = "PM100 sensor not compatible with instrument driver"
+            raise ValueError(msg)
 
-        # instrument could be made more generic by adapting to sensor (energy/power)
-        if not (self.sensor_status["Flags"]["Is power sensor"] and self.sensor_status["Flags"]["Wavelength settable"]):
-            raise AttributeError("PM100 sensor not compatible with instrument driver")
+        self.correction_wavelength_range = list(self.get_correction_wavelength_range())
 
-        self.get_correction_wavelength_range()
-        
-    def deinitialize(self):
-        # used to switch back from remote to local
-        self.port.port.control_ren(6)
-    
-    def configure(self):
-        # called if the measurement procedure enters a branch of the sequencer
-        # and the module has not been used in the previous branch
+    def deinitialize(self) -> None:
+        """Switch back from remote to local control."""
+        self.go_to_local()
 
-        self._target_wavelength = float(self._target_wavelength)  # conversion to µm
+    def configure(self) -> None:
+        """Set unit, mode, autorange, averages, correction wavelength and the thermo sensor options."""
+        if self.mode_str not in MODES:
+            msg = f"Mode '{self.mode_str}' is not supported. Use one of {list(MODES)}."
+            raise ValueError(msg)
+        self._target_wavelength = float(self._target_wavelength)
         self._num_averages = int(self._num_averages)
-
         if self._num_averages < 1:
-            raise ValueError("Please use averages of 1 or higher.")
-            self._num_averages = 1
+            msg = "Please use averages of 1 or higher."
+            raise ValueError(msg)
+        time_constant = float(self.thermo_sensor_time_constant)
 
-        # Unit
-        if "W" in self.units[0]:
-            self.set_power_unit("W")
-        else:
-            self.set_power_unit("dBm")
-
-        # Mode
-        self.set_mode(self.modes[self.mode_str])
-        # mode = self.get_mode()
-        # print("Mode:", mode)
-
-        # Autorange
-        self.set_autorange(on=True)
-
-        # Average
+        self.set_power_unit("W" if "W" in self.units[0] else "dBm")
+        self.set_measurement_mode(MODES[self.mode_str])
+        self.set_autorange(True)
         self.set_average_count(self._num_averages)
 
-        # Correction wavelength
         self.set_correction_wavelength(self._target_wavelength)
         self.verify_wavelength(self._target_wavelength)
 
-        # Thermo sensor acceleration
         self.set_thermopile_acceleration(self.use_thermo_sensor_acceleration)
+        self.set_thermopile_time_constant(time_constant)
 
-        # Thermo sensor time constant
-        self.set_thermopile_time_constant(float(self.thermo_sensor_time_constant))
-
-        # any beam diameter parameters etc here!
-
-    def reconfigure(self, parameters, keys):
-        """ 'reconfigure' is called whenever parameters of the GUI change by
-         using the {...}-parameter system """
-
+    def reconfigure(self, parameters: dict[str, Any], keys: list[str]) -> None:
+        """Set a new correction wavelength if it is changed with the {...} parameter syntax."""
         if "Correction wavelength in nm" in keys:
-            self._target_wavelength = float(parameters["Correction wavelength in nm"])
+            self._target_wavelength = float(parameters.get("Correction wavelength in nm", self._target_wavelength))
             self.set_correction_wavelength(self._target_wavelength)
             self.verify_wavelength(self._target_wavelength)
 
-    def measure(self):
-
-        # several retries to read a good value
-        # in case of thermo sensors with acceleration the first values can be above 1E37
-        for i in range(5):
+    def measure(self) -> None:
+        """Read the power; retry, as the first readings of a thermo sensor with acceleration can be invalid."""
+        for _ in range(READ_ATTEMPTS):
             self._meas_power = self.read_power()
-            if self._meas_power < 1e37:
+            if self._meas_power < INVALID_READING:
                 break
 
-        if self._meas_power > 1e37:
-            debug("PM100: Unable to read correct sensor value, received %1.2e." % self._meas_power)
-            # Deactivate Thermo sensor acceleration to fix this error           
-            # self.set_thermopile_acceleration(False)
-            self._meas_power = float('nan')  # NaN is shown as missing data in Plot and data files
+        if self._meas_power > INVALID_READING:
+            debug(f"PM100: Unable to read correct sensor value, received {self._meas_power:1.2e}.")
+            self._meas_power = float("nan")  # NaN is shown as missing data in Plot and data files
 
         if self.units[0] == "mW":
             self._meas_power *= 1000.0  # conversion from W to mW
 
-    def call(self):
-        """
-        mandatory function that must be used to return as many values as defined in self.variables
-        This function can only be omitted if no variables are defined in self.variables.
-        """
-
+    def call(self) -> list[float | None]:
+        """Return the power and the correction wavelength."""
         return [self._meas_power, self._correction_wavelength]
 
-    def get_sensor_status(self):
+    # --- Sensor ---
 
-        sensor_info = self.get_sensor_info()
-
+    @command(returns=("sensor_status",), reads="state", composite=True)
+    def get_sensor_status(self) -> dict[str, Any]:
+        """Return name, serial number, calibration, type, sub type and the flags of the sensor."""
         # manual: <name>, <sn>, <cal_msg>, <type>, <subtype>, <flags>
-        name, serial_n, cal_info, sens_type, sub_type, flags = sensor_info.split(",")
-        # sensor_info = f"Sensor: {name}, Serial number: {serial_n}, Calibration: {cal_info}, Type: {sens_type}"
-
-        flags_dict = {}
-        flags = int(flags)
-        flags_dict["Is power sensor"] = flags & 1 != 0
-        flags_dict["Is energy sensor"] = flags & 2 != 0
-        # flags_dict["_1"] = flags & 4 != 0  # Undefined bit
-        # flags_dict["_2"] = flags & 8 != 0  # Undefined bit
-        flags_dict["Response settable"] = flags & 16 != 0
-        flags_dict["Wavelength settable"] = flags & 32 != 0
-        flags_dict["Tau settable"] = flags & 64 != 0
-        # flags_dict["_3"] = flags & 128 != 0  # Undefined bit
-        flags_dict["Has temperature sensor"] = flags & 256 != 0
-
-        sensor_status = {
+        name, serial_n, cal_info, sens_type, sub_type, flags = self.get_sensor_info().split(",")
+        flag_bits = int(flags)
+        return {
             "Name": name,
             "Serial number": serial_n,
             "Calibration": cal_info,
             "Sensor type": sens_type,
             "Sub type": sub_type,
-            "Flags": flags_dict,
+            "Flags": {key: flag_bits & bit != 0 for key, bit in SENSOR_FLAGS.items()},
         }
 
-        return sensor_status
+    def verify_wavelength(self, target_wavelength: float) -> None:
+        """Raise if the correction wavelength of the instrument differs from the target."""
+        wavelength = self.get_correction_wavelength()
+        if round(target_wavelength, 1) != round(wavelength, 1):
+            msg = f"Wavelength {target_wavelength} not reached properly set ({wavelength})"
+            raise Warning(msg)
 
-    def verify_wavelength(self, target_wavelength):
+    # --- Communication commands ---
 
-        reached = round(target_wavelength, 1) == round(self.get_correction_wavelength(), 1)
-        if not reached:
-            err = f"Wavelength {target_wavelength} not reached properly set ({self.get_correction_wavelength()})"
-            raise Warning(err)
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the power meter."""
+        return self.port.query("*IDN?")
 
-    def get_identification(self):
+    @command(returns=("scpi_version",), reads="state")
+    def get_scpi_standard(self) -> str:
+        """Return the SCPI version the power meter complies with."""
+        return self.port.query("SYST:VERS?")
 
-        self.port.write("*IDN?")
-        return self.port.read()
-
-    def get_scpi_standard(self):
-
-        self.port.write("SYST:VERS?")
-        return self.port.read()
-
-    def reset(self):
-
+    @command(kind="run")
+    def reset(self) -> None:
+        """Reset the power meter."""
         self.port.write("*RST")
 
-    def get_sensor_info(self):
+    @command(kind="run")
+    def go_to_local(self) -> None:
+        """Give the control back to the front panel with the go-to-local message of the VISA interface."""
+        control_ren = getattr(self.port.port, "control_ren", None)
+        if control_ren is None:
+            debug("PM100: This interface cannot send go-to-local.")
+            return
+        control_ren(ADDRESS_GTL)
 
-        self.port.write("SYST:SENS:IDN?")
-        answer = self.port.read()
-        return answer
+    @command(returns=("sensor_info",), reads="state")
+    def get_sensor_info(self) -> str:
+        """Return the sensor information: name, serial number, calibration, type, sub type and flags."""
+        return self.port.query("SYST:SENS:IDN?")
 
-    def set_line_frequency(self, frequency):
+    @command
+    def set_line_frequency(self, line_frequency: Hertz) -> None:
+        """Set the line frequency, 50 or 60 Hz."""
+        if line_frequency not in LINE_FREQUENCIES:
+            msg = f"Line frequency must be one of {LINE_FREQUENCIES} Hz, not {line_frequency}."
+            raise ValueError(msg)
+        self.port.write(f"SYST:LFR {line_frequency:d}")
 
-        frequency = int(float(frequency))
+    @command(returns=("line_frequency",), reads="setpoint")
+    def get_line_frequency(self) -> Hertz:
+        """Return the line frequency in Hz."""
+        return int(self.port.query("SYST:LFR?"))
 
-        if frequency not in [50, 60]:
-            raise ValueError("Line frequency must be either 50 Hz or 60 Hz.")
+    @command
+    def set_measurement_mode(self, measurement_mode: str) -> None:
+        """Set the measurement mode, e.g. POW for power."""
+        self.port.write(f"CONF:{measurement_mode}")
 
-        self.port.write("SYST:LFR %i" % int(frequency))
+    @command(returns=("measurement_mode",), reads="setpoint")
+    def get_mode(self) -> str:
+        """Return the measurement mode."""
+        return self.port.query("CONF?")
 
-    def get_line_frequency(self):
+    @command
+    def set_correction_wavelength(self, wavelength: Nanometers) -> None:
+        """Set the wavelength used for the power correction in nm."""
+        self.port.write(f"SENS:CORR:WAV {wavelength}")
+        self._correction_wavelength = wavelength
 
-        self.port.write("SYST:LFR?")
-        answer = int(self.port.read())
-        return answer
+    @command(returns=("wavelength",), reads="setpoint")
+    def get_correction_wavelength(self) -> Nanometers:
+        """Return the correction wavelength in nm."""
+        self._inst_wavelength = float(self.port.query("SENS:CORR:WAV?"))
+        return self._inst_wavelength
 
-    def set_mode(self, mode):
+    @command(returns=("minimum_wavelength", "maximum_wavelength"), reads="state")
+    def get_correction_wavelength_range(self) -> tuple[Nanometers, Nanometers]:
+        """Return the minimum and maximum wavelength for which a correction exists, in nm."""
+        minimum = float(self.port.query("SENS:CORR:WAV? MIN"))
+        maximum = float(self.port.query("SENS:CORR:WAV? MAX"))
+        return minimum, maximum
 
-        self.port.write("CONF:%s" % mode)
+    @command
+    def set_power_unit(self, power_unit: str) -> None:
+        """Set the unit of the power readings, W or dBm."""
+        power_unit = str(power_unit).upper()
+        if power_unit not in POWER_UNITS:
+            msg = f"Power unit must be one of {POWER_UNITS}, not '{power_unit}'."
+            raise ValueError(msg)
+        self.port.write(f"SENSE:POWER:UNIT {power_unit}")
 
-    def get_mode(self):
-
-        self.port.write("CONF?")
-        return self.port.read()
-
-    def set_correction_wavelength(self, target_wavelength: float) -> None:
-        """set the wavelength for power correction"""
-
-        self.port.write(f"SENS:CORR:WAV {target_wavelength}")
-        self._correction_wavelength = target_wavelength
-
-    def get_correction_wavelength(self) -> float:
-        """ get the current correction wavelength
-            store it in memory and return it"""
-
-        self.port.write("SENS:CORR:WAV?")
-        wln = self.port.read()
-        self._inst_wavelength = float(wln)
-        return float(wln)
-
-    def get_correction_wavelength_range(self) -> None:
-        """ get the range for which correction exists"""
-        self.port.write("SENS:CORR:WAV? MIN")
-        min_wln = float(self.port.read())
-
-        self.port.write("SENS:CORR:WAV? MAX")
-        max_wln = float(self.port.read())
-        self.correction_wavelength_range = [min_wln, max_wln]
-
-    def set_power_unit(self, unit):
-
-        unit = str(unit).upper()
-
-        if unit not in ["W", "DBM"]:
-            raise ValueError("Uni must be either 'W' or 'DBM'")
-
-        self.port.write("SENSE:POWER:UNIT %s" % unit)
-
-    def read_power(self, wavelength=None) -> float:
-        """ read power value from instrument"""
-
-        if wavelength:
-            self.set_correction_wavelength(wavelength)
-
-        self.port.write("MEAS:POW?")
-        self._meas_power = float(self.port.read())
-
+    @command(returns=("power",), reads="measurement")
+    def read_power(self) -> float:
+        """Measure the power, in the unit set with set_power_unit: W or dBm."""
+        self._meas_power = float(self.port.query("MEAS:POW?"))
         return self._meas_power
 
-    def set_average_count(self, num_avg: int):
+    @command
+    def set_average_count(self, average_count: AverageCount) -> None:
+        """Set the number of readings averaged per measurement."""
+        self.port.write(f"SENS:AVER:COUN {average_count}")
 
-        self.port.write(f"SENS:AVER:COUN {num_avg}")
-
+    @command(returns=("average_count",), reads="setpoint")
     def get_average_count(self) -> int:
+        """Return the number of readings averaged per measurement."""
+        return int(self.port.query("SENS:AVER:COUN?"))
 
-        self.port.write("SENS:AVER:COUN?")
-        return int(self.port.read())
+    @command
+    def set_autorange(self, autorange: bool) -> None:
+        """Switch the automatic power range on or off."""
+        self.port.write(f"SENS:POW:RANG:AUTO {int(autorange)}")
 
-    def set_autorange(self, on: bool):
-        """auto ranging mode for power"""
-        self.port.write(f"SENS:POW:RANG:AUTO {int(on)}")
+    @command(returns=("power_range",), reads="setpoint")
+    def get_power_range(self) -> Watts:
+        """Return the power range in W."""
+        return float(self.port.query("SENS:POW:RANGe?"))
 
-    def get_power_range(self) -> float:
-        """get the power range"""
-        self.port.write("SENS:POW:RANGe?")
-        power_range = self.port.read()
-        # print("Meas range was:", power_range)
-        return float(power_range)
+    @command
+    def set_thermopile_acceleration(self, acceleration: bool) -> None:
+        """Switch the acceleration of a thermopile sensor on or off."""
+        self.port.write(f"INP:THER:ACC {int(acceleration)}")
 
-    def set_thermopile_acceleration(self, state):
-        """
-        set the state of the thermopile acceleration
+    @command
+    def set_thermopile_time_constant(self, time_constant: TimeConstant) -> None:
+        """Set the time constant of the thermopile sensor in s, 0 to 63."""
+        self.port.write(f"INP:THER:TAU {time_constant:1.1f}")
 
-        Args:
-            state: str, bool -> "ON"|"1"|True or "OFF"|"0"|False
-        """
-
-        state = int(state)
-        if state == "0" or state is False:
-            state = "OFF"
-        if state == "1" or state is True:
-            state = "ON"
-
-        self.port.write("INP:THER:ACC %s" % state)
-
-    def set_thermopile_time_constant(self, time_constant):
-        """
-        set the time constant of the thermopile
-
-        Args:
-            time_constant: float, value in the range 0-63
-        """
-
-        self.port.write("INP:THER:TAU %1.1f" % time_constant)
-
-    def set_sensor_adapter_type(self, adapter_type):
-        """
-        sets the custom sensor input adapter type
-        Args:
-            adapter_type: PHOTodiode| THERmal | PYRo
-
-        Returns:
-
-        """
-
-        self.port.write("INP:ADAP:TYPE %s" % adapter_type)
-
-
-if __name__ == "__main__":
-
-    pm100 = Device()
+    @command
+    def set_sensor_adapter_type(self, adapter_type: str) -> None:
+        """Set the type of a custom sensor input adapter: PHOTodiode, THERmal or PYRo."""
+        if str(adapter_type).upper() not in ADAPTER_TYPES:
+            msg = f"Adapter type must be one of PHOTodiode, THERmal or PYRo, not '{adapter_type}'."
+            raise ValueError(msg)
+        self.port.write(f"INP:ADAP:TYPE {adapter_type}")
