@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2022 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -24,215 +24,262 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+#
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Bentham 418F optical chopper
 
-# deal with dlls
-import ctypes  # bentham dll reading
-import os
+from __future__ import annotations
+
+import ctypes
 import sys
 import time
-
 from enum import Enum
+from pathlib import Path
+from typing import Annotated, Any
 
+from pysweepme.commands import CommandError, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
-
-# from pysweepme.ErrorMessage import error
+from pysweepme.ErrorMessage import debug
 from pysweepme.FolderManager import addFolderToPATH
+
 addFolderToPATH()
+
+Hertz = Annotated[float, Unit("Hz")]
+
+#: Seconds initialize() waits for the chopper to report remote operation (state 2).
+REACH_TIMEOUT = 300
+
+#: Chopper state "on (remote)" that initialize() waits for.
+STATE_ON_REMOTE = 2
+
+#: Size of the buffers the Bentham SDK writes text into (error report and version, at most 256 characters).
+TEXT_BUFFER_SIZE = 256
 
 
 class Device(EmptyDevice):
+    """Driver for the Bentham 418F optical chopper, controlled through the Bentham SDK DLL."""
 
-    description = """
-    <p><strong>Model:</strong> optical chopper 418F</p>
-    <p>&nbsp;</p>
-    <p><strong>Usage:</strong></p>
-    <ul>
-    <li>There is only one sweep mode, so a frequency must be set always. Use the Sweep editor or the Sweep box to set 
-    at least a single frequency.</li>
-    <li>The driver automatically connects to a Bentham chopper, so using the button "Find_ports" is not needed. </li>
-    </ul>
-    <p>&nbsp;</p>
-    <p><strong>Info:</strong></p>
-    <ul>
-    <li>The driver comes with a system.cfg and a system.atr file as needed by the Bentham SDK that define only a 
-    Bentham chopper model 418F. This way, it should be possible to control the chopper independent from other 
-    Bentham equipment.</li>
-    </ul>
-    <p>&nbsp;</p>
-    <p><strong>Known issues:</strong></p>
-    <ul>
-    <li>At start of a measurement run, the optical chopper goes first to the default frequency before the desired 
-    frequency is applied.</li>
-    <li>Reading the frequency is unreliable. The values can match the current frequency but are also randomly 
-    higher.</li>
-    <li>It is not possible to control more than one chopper at the same time.</li>
-    </ul>
-     """
-
-    def __init__(self):
-
+    def __init__(self) -> None:
+        """Define the returned variables."""
         super().__init__()
 
-        # shortname in sequencer
         self.shortname = "Chopper 418F"
 
-        # sweepMe boiler plate
         self.variables = ["Frequency"]
         self.units = ["Hz"]
         self.plottype = [True]
         self.savetype = [True]
 
-    def find_ports(self):
+        self.sweep_mode: str = "Frequency in Hz"
+        self.dll: Any = None
 
-        # The option "Automatic detection" is more a message to the user that no port must be selected as people
-        # might wonder why the port field is otherwise empty.
+    def find_ports(self) -> list[str]:
+        """Return a placeholder port, as the SDK finds the chopper by itself."""
+        # The option "Automatic detection" tells the user that no port must be selected, as people might wonder why
+        # the port field is otherwise empty.
         return ["Automatic detection"]
 
-    def set_GUIparameter(self):
-
-        GUIparameter = {
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
             "SweepMode": ["Frequency in Hz"],
         }
 
-        return GUIparameter
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the user's selections."""
+        self.sweep_mode = parameters.get("SweepMode", "Frequency in Hz")
 
-    def get_GUIparameter(self, parameter={}):
+    def connect(self) -> None:
+        """Load the Bentham SDK and build the system model unless the chopper is already initialised."""
+        driver_directory = Path(__file__).absolute().parent
+        libs_directory = driver_directory / "libs"
 
-        self.sweepmode = parameter["SweepMode"]
-
-    def connect(self):
-
-        # might need to add some code here that transfers the dll object between multiple
-        # instances of this driver, it means the self.dll object could be exchanged
-        # can be done if it gets a problem
-
-        driver_directory = os.path.abspath(os.path.dirname(__file__))
-
-        # bentham backend
-        bitness = 64 if sys.maxsize > 2**32 else 32
-
-        if bitness == 64:
-            self.dll = ctypes.WinDLL(
-                driver_directory + os.sep + "libs" + os.sep + "benhw64.dll"
-            )
-        elif bitness == 32:
-            self.dll = ctypes.WinDLL(
-                driver_directory + os.sep + "libs" + os.sep + "IEEE_32M.dll"
-            )
-            self.dll = ctypes.WinDLL(
-                driver_directory + os.sep + "libs" + os.sep + "benhw32_stdcall.dll"
-            )
+        if sys.maxsize > 2**32:
+            self.dll = self._load_dll(libs_directory / "benhw64.dll")
         else:
-            raise Exception("Unable to retrieve python bitness. Must be 32 or 64, but not %s" % str(bitness))
+            # The 32-bit SDK needs the IEEE DLL loaded first.
+            self.dll = self._load_dll(libs_directory / "IEEE_32M.dll")
+            self.dll = self._load_dll(libs_directory / "benhw32_stdcall.dll")
 
-        config_file = driver_directory + os.sep + "Configuration files" + os.sep + "system.cfg"
-        attr_file = driver_directory + os.sep + "Configuration files" + os.sep + "system.atr"
+        config_file = str(driver_directory / "Configuration files" / "system.cfg")
+        attr_file = str(driver_directory / "Configuration files" / "system.atr")
 
-        # check whether the instrument can already communicate i.e. it was already initialized
+        # The chopper can already communicate if the DLL was initialised before, e.g. in an earlier run.
         is_configured = self.get_frequency()
-        # print("config ready", is_configured)
 
-        # if the instrument is not configured yet, we build the system model, load the setup, and initialize
+        # If the chopper is not configured yet, build the system model, load the setup and initialise.
         if is_configured < 0:
+            self.build_system_model(config_file)
+            self.load_setup(attr_file)
+            self.initialise_hardware()
 
-            buffer = ctypes.create_string_buffer(128)
-            s1 = self.dll.BI_build_system_model(self.cpointer(config_file), buffer)
-            if s1 != 0:
-                raise Exception("Unable to connect to instrument build system model")
-
-            s2 = self.dll.BI_load_setup(self.cpointer(attr_file))
-            if s2 != 0:
-                raise Exception("Unable to load setup with .atr file.")
-
-            s3 = self.dll.BI_initialise()
-            if s3 != 0:
-                raise Exception("Unable to initialize.")
-
-    def initialize(self):
+    def initialize(self) -> None:
+        """Wait until the chopper runs in remote mode."""
         self.reach()
 
-    def apply(self):
-
-        if self.sweepmode == "Frequency in Hz":
+    def apply(self) -> None:
+        """Set the new chopper frequency."""
+        if self.sweep_mode == "Frequency in Hz":
             self.set_frequency(float(self.value))
 
-    def reach(self):
-
+    def reach(self) -> None:
+        """Wait until the chopper reports remote operation (state 2), at most REACH_TIMEOUT seconds."""
         starttime = time.time()
         while True:
-            if hasattr(self, "is_run_stopped") and self.is_run_stopped():
+            if self.is_run_stopped():
                 break
             state = self.get_state()
-            # print("State:", state)
 
-            # frequency = self.get_frequency()
-            # print("Frequency:", frequency)
+            if time.time() - starttime > REACH_TIMEOUT:
+                msg = f"Timeout of {REACH_TIMEOUT} s reached while waiting for the chopper frequency."
+                raise TimeoutError(msg)
 
-            if time.time() - starttime > 300:
-                raise Exception("Timeout reached when finding chopper frequency")
-
-            if state == 2:
+            if state == STATE_ON_REMOTE:
                 break
 
             time.sleep(1)
 
-    def call(self):
+    def call(self) -> float:
+        """Return the frequency read from the chopper."""
+        return self.get_frequency()
 
-        frequency = self.get_frequency()
-        return frequency
+    # --- Communication commands ---------------------------------------------------------------------------------
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the version information of the Bentham SDK DLL."""
+        self._check_dll()
+        buffer = ctypes.create_string_buffer(TEXT_BUFFER_SIZE)
+        self.dll.BI_version(buffer)
+        return buffer.value.decode("ascii", errors="replace")
+
+    @command(kind="run")
+    def build_system_model(self, configuration_file: str) -> None:
+        """Build the SDK system model from a system configuration file (system.cfg)."""
+        self._check_dll()
+        error_report = ctypes.create_string_buffer(TEXT_BUFFER_SIZE)
+        status = self.dll.BI_build_system_model(self.cpointer(configuration_file), error_report)
+        if status != 0:
+            report = error_report.value.decode("ascii", errors="replace").strip()
+            msg = f"Unable to build the system model of the Bentham SDK from '{configuration_file}'."
+            if report:
+                msg += f" SDK report: {report}"
+            raise CommandError(msg, code=status)
+
+    @command(kind="run")
+    def load_setup(self, attribute_file: str) -> None:
+        """Load the setup of the SDK system model from a system attribute file (system.atr)."""
+        self._check_dll()
+        status = self.dll.BI_load_setup(self.cpointer(attribute_file))
+        if status != 0:
+            msg = f"Unable to load the setup of the Bentham SDK from '{attribute_file}'."
+            raise CommandError(msg, code=status)
+
+    @command
+    def initialise_hardware(self) -> None:
+        """Initialise the hardware of the SDK system model (BI_initialise)."""
+        self._check_dll()
+        status = self.dll.BI_initialise()
+        if status != 0:
+            msg = "Unable to initialise the Bentham hardware."
+            raise CommandError(msg, code=status)
+
+    @command
+    def set_frequency(self, frequency: Hertz) -> None:
+        """Set the chopper frequency. An SDK error is only logged, as in earlier versions of the driver."""
+        self.set_val("chopper", Token.ChopperFrequency, 1, ctypes.c_double(frequency))
+
+    @command(returns=("frequency",))
+    def get_frequency(self) -> Hertz:
+        """Read the chopper frequency; -1 if the SDK reports an error."""
+        return float(self.get_val("chopper", Token.ChopperFrequency, 1))
+
+    @command(returns=("chopper_state",), reads="state")
+    def get_state(self) -> float:
+        """Read the chopper state: 0 off, 1 on (local), 2 on (remote), 3 off (remote); -1 on an SDK error."""
+        return float(self.get_val("chopper", Token.ChopperState, 1))
+
+    # --- Helpers ------------------------------------------------------------------------------------------------
 
     @staticmethod
-    def cpointer(str_):
-        """from bentham to encode messages to instrument"""
+    def _load_dll(path: Path) -> ctypes.WinDLL:
+        """Load a DLL of the Bentham SDK, raising a ConnectionError that names the file if it cannot be loaded."""
+        try:
+            return ctypes.WinDLL(str(path))
+        except (OSError, AttributeError) as exc:
+            msg = (
+                f"Unable to load the Bentham SDK library '{path}': {exc}. The DLLs ship in the libs folder of the "
+                f"driver and need Windows and a Python of matching bitness."
+            )
+            raise ConnectionError(msg) from exc
+
+    def _check_dll(self) -> None:
+        """Raise if the Bentham SDK has not been loaded by connect()."""
+        if self.dll is None:
+            msg = "The Bentham SDK is not loaded. Connect the driver first."
+            raise ConnectionError(msg)
+
+    @staticmethod
+    def cpointer(str_: str) -> ctypes.c_char_p:
+        """Encode a text as the C string pointer the Bentham SDK expects."""
         byt = str_.encode("ascii")
-        chars = ctypes.c_char_p(byt)
-        return chars
+        return ctypes.c_char_p(byt)
 
-    def get_val(self, hardware_id="chopper", command=None, ind=0):
-        """implementation of dll "BI_get" function"""
+    # check_driver: ignore DC004 - a generic helper of the commands, not a command itself
+    def get_val(self, hardware_id: str = "chopper", command: Token | None = None, ind: int = 0) -> float:
+        """Read a component attribute with the DLL function BI_get.
 
-        val = ctypes.c_double(0)  # variable to which dll will write
-        success = self.dll.BI_get(self.cpointer(hardware_id), command.value, ind, ctypes.byref(val))  # actual command
-        # The attribute index (ind) is used where an attribute token may refer to one of several values.
+        Args:
+            hardware_id: Component identifier as set in the system configuration file.
+            command: Token of the attribute.
+            ind: Attribute index, used where an attribute token refers to one of several values.
 
-        # user info
+        Returns:
+            The attribute value, or -1 if the SDK reports an error.
+        """
+        self._check_dll()
+        val = ctypes.c_double(0)  # the DLL writes the value into this variable
+        success = self.dll.BI_get(self.cpointer(hardware_id), command.value, ind, ctypes.byref(val))
+
+        # Kept from earlier versions: any value whose text contains "-1" counts as an error, too.
         if (success < 0) or (str(val).find("-1") >= 0):
-            # print("Bentham SDK ERROR for command %s: " % command, val, success)
-            return -1  # val may still exist and be nonesense
+            return -1
 
         return val.value
 
-    def set_val(self, hardware_id="chopper", command=None, ind=0, value=None):
-        """implementation of dll "BI_set" function
+    # check_driver: ignore DC004 - a generic helper of the commands, not a command itself
+    def set_val(
+        self,
+        hardware_id: str = "chopper",
+        command: Token | None = None,
+        ind: int = 0,
+        value: ctypes.c_double | None = None,
+    ) -> bool | int:
+        """Set a component attribute with the DLL function BI_set.
 
         Args:
-            hardware_id: str
-            command: Token
-            ind: (int), index
-            value: ctypes object, e.g. ctypes.c_double
+            hardware_id: Component identifier as set in the system configuration file.
+            command: Token of the attribute.
+            ind: Attribute index.
+            value: The new value as ctypes object, e.g. ctypes.c_double.
 
+        Returns:
+            True on success, -1 if the SDK reports an error.
         """
-
+        self._check_dll()
         success = self.dll.BI_set(self.cpointer(hardware_id), command.value, ind, value)
 
-        # user info
         if success < 0:
-            print("Bentham SDK ERROR for command %s: " % command, value, success)
-            return -1  # val may still exist and be nonesense
+            debug(f"Bentham SDK error for command {command}: {value} {success}")
+            return -1
 
         return True
 
-    def set_frequency(self, frequency):
-        self.set_val("chopper", Token.ChopperFrequency, 1, ctypes.c_double(frequency))
-
-    def get_frequency(self):
-        return float(self.get_val("chopper", Token.ChopperFrequency, 1))
-
-    def get_state(self):
-        return float(self.get_val("chopper", Token.ChopperState, 1))
-
 
 class Token(Enum):
+    """Attribute tokens of the Bentham SDK."""
+
     # -----------------------------------------------------------------------------
 
     # DLL Tokens below are taken from DLLTOKEN.txt that is shipped with this driver
@@ -308,8 +355,8 @@ class Token(Enum):
     # -----------------------------------------------------------------------------
     # 262
     # -----------------------------------------------------------------------------
-    biRelay = 350
-    biCurrentRelay = 351
+    biRelay = 350  # noqa: N815 - spelling of the SDK token list
+    biCurrentRelay = 351  # noqa: N815 - spelling of the SDK token list
 
     # -----------------------------------------------------------------------------
     # MVSS attributes
@@ -437,18 +484,18 @@ class Token(Enum):
     # -----------------------------------------------------------------------------
     # Miscellaneous attributes
     # -----------------------------------------------------------------------------
-    biSettleDelay = 1000
-    biMin = 1001
-    biMax = 1002
-    biParkPos = 1003
-    biInput = 1004
-    biCurrentInput = 1005
-    biMoveWithWavelength = 1006
-    biHasSetupWindow = 1007
-    biHasAdvancedWindow = 1008
-    biDescriptor = 1009
-    biParkOffset = 1010
-    biProductName = 1011
+    biSettleDelay = 1000  # noqa: N815 - spelling of the SDK token list
+    biMin = 1001  # noqa: N815 - spelling of the SDK token list
+    biMax = 1002  # noqa: N815 - spelling of the SDK token list
+    biParkPos = 1003  # noqa: N815 - spelling of the SDK token list
+    biInput = 1004  # noqa: N815 - spelling of the SDK token list
+    biCurrentInput = 1005  # noqa: N815 - spelling of the SDK token list
+    biMoveWithWavelength = 1006  # noqa: N815 - spelling of the SDK token list
+    biHasSetupWindow = 1007  # noqa: N815 - spelling of the SDK token list
+    biHasAdvancedWindow = 1008  # noqa: N815 - spelling of the SDK token list
+    biDescriptor = 1009  # noqa: N815 - spelling of the SDK token list
+    biParkOffset = 1010  # noqa: N815 - spelling of the SDK token list
+    biProductName = 1011  # noqa: N815 - spelling of the SDK token list
 
     # -----------------------------------------------------------------------------
     # System attributes
@@ -478,8 +525,3 @@ class Token(Enum):
     BenEBox_Monitor = 10023
 
     BenUnknown = 10011
-
-
-# tests
-if __name__ == "__main__":
-    TMC = Device()
