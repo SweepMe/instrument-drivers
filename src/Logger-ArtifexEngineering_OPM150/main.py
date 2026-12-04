@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -32,21 +32,43 @@
 # * Module: Logger
 # * Instrument: Artifex Engineering OPM150
 
-from pysweepme import EmptyDevice
+from __future__ import annotations
 
-import ftd2xx
 import math
 import sys
 from time import sleep
+from typing import Annotated, Literal
+
+import ftd2xx
+from pysweepme import EmptyDevice
+from pysweepme.commands import Unit, command
+
+Gain = Literal["x1", "x10", "x100", "x1000", "x10000"]
+Nanoamperes = Annotated[float, Unit("nA")]
+Nanometers = Annotated[int, Unit("nm")]
+
+# Units whose value is an optical power density and that need the aperture
+POWER_DENSITY_UNITS = ("nW/cm²", "µW/cm²", "mW/cm²", "W/cm²")
+CURRENT_UNITS = ("nA", "µA", "mA", "A")
+
+MAX_WAVELENGTH = 9999  # the wavelength is sent as four digits
+MAX_GAIN_STEP = 5
+# Maximum output value in percent per gain step; steps 4 and 5 repeat 1 and 2 (this is not a typo)
+AUTOGAIN_FULL_SCALE = {1: 122.85, 2: 12.285, 3: 1.2285, 4: 122.85, 5: 12.285}
+AUTOGAIN_UPPER_LEVEL = 90.0  # percent of full scale above which the gain is lowered
+AUTOGAIN_LOWER_LEVEL = 8.0  # percent of full scale below which the gain is raised
 
 
 class Device(EmptyDevice):
-    def __init__(self):
+    """Driver for the Artifex Engineering OPM150 optical power meter."""
+
+    def __init__(self) -> None:
+        """Initialize the driver class and the instrument parameters."""
         super().__init__()
 
         self.shortname = "OPM150"
-        self.variables = []
-        self.units = []
+        self.variables = ["Power"]
+        self.units = ["nA"]
         self.port_manager = False
 
         self.port: str = ""
@@ -79,70 +101,88 @@ class Device(EmptyDevice):
             "Watts per square centimeter (W/cm²)",
             "Decibel-milliwatt (dBm)",
         ]
+
+        # GUI values as entered, converted in configure()
+        self.gui_unit: str = self._units[0]
+        self.gui_wavelength = "660"
+        self.gui_gain: str = "x1"
+        self.gui_filter = 1.0
+        self.gui_aperture = 7.0
+
+        # Converted values
+        self.unit: str = "nA"
         self.sensitivity: float = 1.0
-        self.wavelength: str = "660"
-        self.autogain_gain: int = None
+        self.wavelength: int = 660
+        self.autogain_gain: int | None = None
         self.gain: str = self.gain_steps["x1"]
         self.filter: float = 1.0
         self.aperture: float = 7.0
 
+        self.result: float = float("nan")
+
         self.opm_comm_max_retries: int = 800
 
-        self.opm_fw: str = None
-        self.opm_serial: str = None
-        self.opm_date_of_manufacturing: str = None
+        self.opm_fw: str | None = None
+        self.opm_serial: str | None = None
+        self.opm_date_of_manufacturing: str | None = None
         self.opm_is_100khz: bool = False
 
-        self.opm_detector_serial: str = None
-        self.opm_detector_min_wavelength: str = None
-        self.opm_detector_max_wavelength: str = None
+        self.opm_detector_serial: str | None = None
+        self.opm_detector_min_wavelength: str | None = None
+        self.opm_detector_max_wavelength: str | None = None
         self.opm_detector_integrating_sphere: bool = False
-    
+
     @staticmethod
     def find_ports() -> list[str]:
-        """ Return list of serial numbers """
+        """Return the connected OPM150 as '<description> - <serial number>'."""
         opm150_found = []
 
         if sys.platform != "win32":
-            ftd2xx.setVIDPID(0x0403, 0x9a69) # for linux and macOS
+            ftd2xx.setVIDPID(0x0403, 0x9A69)  # for Linux and macOS
 
-        numDevs = ftd2xx.createDeviceInfoList()
+        number_of_devices = ftd2xx.createDeviceInfoList()
 
-        for i in range(0, numDevs):
+        for i in range(number_of_devices):
             dev = ftd2xx.getDeviceInfoDetail(i)
-            if "OPM150" in dev["description"].decode(errors="ignore"):
-                opm150_found.append("{} - {}".format(dev["description"].decode(errors="ignore"), dev["serial"].decode(errors="ignore")))
+            description = dev["description"].decode(errors="ignore")
+            if "OPM150" in description:
+                opm150_found.append(f"{description} - {dev['serial'].decode(errors='ignore')}")
 
         return opm150_found
-    
+
     def update_gui_parameters(self, parameters: dict) -> dict:
-        unit: str = parameters.get("Unit", "" if len(self.units) <= 0 else self.units[0])
+        """Return the GUI parameters; the aperture is shown only for power density units."""
+        unit = parameters.get("Unit", self._units[0])
         gui_parameters = {
             "Unit": self._units,
-            "Wavelength in nm": self.wavelength,
+            "Wavelength in nm": "660",
             "Gain": list(self.gain_steps.keys()),
-            "Filter factor": self.filter,
+            "Filter factor": 1.0,
         }
-        if unit in ["Watts per square centimeter (nW/cm²)", "Watts per square centimeter (µW/cm²)", "Watts per square centimeter (mW/cm²)", "Watts per square centimeter (W/cm²)"]:
-            gui_parameters["Aperture in mm"] = self.aperture
+        if self._unit_symbol(unit) in POWER_DENSITY_UNITS:
+            gui_parameters["Aperture in mm"] = 7.0
 
         return gui_parameters
-    
+
     def apply_gui_parameters(self, parameters: dict) -> None:
-        self.port = parameters["Port"]
-        
+        """Store the GUI parameters and set the returned variable and unit."""
+        self.port = parameters.get("Port", "")
+
+        self.gui_unit = parameters.get("Unit", self._units[0])
+        self.gui_wavelength = parameters.get("Wavelength in nm", "660")
+        self.gui_gain = parameters.get("Gain", "x1")
+        self.gui_filter = parameters.get("Filter factor", 1.0)
+        self.gui_aperture = parameters.get("Aperture in mm", 7.0)
+
+        self.unit = self._unit_symbol(self.gui_unit)
         self.variables = ["Power"]
-        self.units = [parameters["Unit"][parameters["Unit"].find('(')+1:parameters["Unit"].find(')')]]  # get only unit between brackets
-        self.wavelength = parameters["Wavelength in nm"]
-        self.gain = self.gain_steps[parameters["Gain"]]
-        self.filter = float(parameters["Filter factor"])
-        if "Aperture" in parameters.keys():
-            self.aperture = float(parameters["Aperture in mm"])
-    
+        self.units = [self.unit]
+
     def connect(self) -> None:
-        """ Connect to OPM150 """
-        if self.port == "":
-            raise Exception("No port selected.")
+        """Open the OPM150, or reuse the connection another driver instance has opened."""
+        if " - " not in self.port:
+            msg = f"Select an OPM150 in the Port field ('<description> - <serial number>'), not '{self.port}'."
+            raise ValueError(msg)
         # Set serial number of port as key
         self.port_serial = self.port.split("- ")[1]
         self.instance_key = f"{self.driver_name}_{self.port_serial}"
@@ -163,12 +203,14 @@ class Device(EmptyDevice):
                 self.device.resetDevice()
                 self.device.purge()
             except ftd2xx.DeviceError as e:
-                msg = f"Cannot open FTD Device with serial number {port_byte}. Available devices: {ftd2xx.listDevices()}"
-                raise Exception(msg) from e
+                msg = f"Cannot open the FTDI device with serial number {port_byte}. "
+                msg += f"Available devices: {ftd2xx.listDevices()}"
+                raise ConnectionError(msg) from e
 
             self.device_communication[self.instance_key] = self.device
 
     def disconnect(self) -> None:
+        """Close the OPM150 unless another driver instance has closed it already."""
         if self.instance_key not in self.device_communication:
             self.device = None
             return
@@ -179,197 +221,254 @@ class Device(EmptyDevice):
 
         if self.instance_key in self.device_communication:
             self.device_communication.pop(self.instance_key)
-    
+
     def initialize(self) -> None:
-        info = self.opm_get_info()
-        info = info.splitlines()
+        """Read the identification of the OPM150 and its detector head."""
+        info = self._query("$I").splitlines()
 
         info_detector_min_wavelength_offset = info[3].find("nm")  # detector min wavelength end position
         info_detector_max_wavelength_offset_1 = info[3].find("-") + 2  # detector max wavelength start position
-        info_detector_max_wavelength_offset_2 = info[3].find("nm", info_detector_min_wavelength_offset+2)  # detector max wavelength end position
+        # detector max wavelength end position
+        info_detector_max_wavelength_offset_2 = info[3].find("nm", info_detector_min_wavelength_offset + 2)
 
-        self.opm_fw = info[0][info[0].find("FW")+2:]  # get OPM150 Firmware version
+        self.opm_fw = info[0][info[0].find("FW") + 2 :]  # get OPM150 Firmware version
         if info[0].count("100kHz") > 0:  # check if "100kHz" in Identifier String
             self.opm_is_100khz = True
         self.opm_serial = info[1][8:]  # get OPM150 serial number
         self.opm_date_of_manufacturing = info[2][23:]  # get OPM150 date of Manufacturing
 
         self.opm_detector_serial = info[3][10:16]  # get detector serial number
-        self.opm_detector_min_wavelength = info[3][17:info_detector_min_wavelength_offset]  # get detector min wavelength
-        self.opm_detector_max_wavelength = info[3][info_detector_max_wavelength_offset_1:info_detector_max_wavelength_offset_2]  # get detector max wavelength
+        self.opm_detector_min_wavelength = info[3][17:info_detector_min_wavelength_offset]
+        self.opm_detector_max_wavelength = info[3][
+            info_detector_max_wavelength_offset_1:info_detector_max_wavelength_offset_2
+        ]
 
-        if self.opm_detector_serial[:1] in ["U", "V", "W", "X"]:  # check if detector is integrating sphere and adjust paramters
+        # check if detector is integrating sphere and adjust parameters
+        if self.opm_detector_serial[:1] in ["U", "V", "W", "X"]:
             self.opm_detector_integrating_sphere = True
-            opm_detector_power_multiplier = 10**-int(self.opm_detector_serial[1:2])
+            opm_detector_power_multiplier = 10 ** -int(self.opm_detector_serial[1:2])
             self.sensitivity = self.sensitivity * opm_detector_power_multiplier
 
     def configure(self) -> None:
-        self.opm_set_wavelength(self.wavelength)  # set chosen wavelength
-        self.autogain_gain = int(self.gain_steps[self.opm_get_gain()][1:])  # set current gain value for autogain
+        """Convert and check the GUI parameters, then set wavelength and gain."""
+        if self.gui_unit not in self._units:
+            msg = f"Unit '{self.gui_unit}' is not supported. Choose one of {self._units}."
+            raise ValueError(msg)
+        if self.gui_gain not in self.gain_steps:
+            msg = f"Gain '{self.gui_gain}' is not supported. Choose one of {list(self.gain_steps)}."
+            raise ValueError(msg)
+        self.gain = self.gain_steps[self.gui_gain]
 
-        if not self.gain == "auto-gain":  # set gain if auto-gain is not chosen
-            if not self.opm_set_gain(self.gain):
-                raise Exception("Error while setting Gain!")
-    
-    def reconfigure(self, parameters={}, keys=[]):
-        self.update_gui_parameters(parameters)
-        self.configure()
+        try:
+            wavelength = int(str(self.gui_wavelength).strip())
+        except ValueError:
+            msg = f"Wavelength in nm must be a whole number, not '{self.gui_wavelength}'."
+            raise ValueError(msg) from None
+        try:
+            self.filter = float(self.gui_filter)
+        except ValueError:
+            msg = f"Filter factor must be a number, not '{self.gui_filter}'."
+            raise ValueError(msg) from None
+        if self.filter <= 0:
+            msg = f"Filter factor must be greater than 0, not {self.filter}."
+            raise ValueError(msg)
+        try:
+            self.aperture = float(self.gui_aperture)
+        except ValueError:
+            msg = f"Aperture in mm must be a number, not '{self.gui_aperture}'."
+            raise ValueError(msg) from None
+        if self.aperture <= 0:
+            msg = f"Aperture in mm must be greater than 0, not {self.aperture}."
+            raise ValueError(msg)
+
+        self._set_wavelength(wavelength)  # set chosen wavelength
+        self.autogain_gain = int(self.gain_steps[self._get_gain()][1:])  # set current gain value for autogain
+
+        if self.gain != "auto-gain":  # set gain if auto-gain is not chosen
+            self._set_gain_step(self.gain)
 
     def measure(self) -> None:
-        self.result = self.opm_get_measurement()
+        """Measure the detector current and convert it to the selected unit."""
+        self.result = self._convert_current(self._measure_current())
 
     def call(self) -> list:
+        """Return the measured value in the selected unit."""
         return [self.result]
 
-    def opm_autogain(self, tmp_amplitude: str) -> str:
-        """
-        This function automatically adjusts the gain by checking whether the
-        measured value is too high or too low and then setting a new gain until
-        the measured value is within a valid range.
-        """
-        if self.autogain_gain is None:
-            self.autogain_gain = int(self.gain_steps[self.opm_get_gain()][1:])  # get gain as int if not already set
+    # Helpers
 
-        amplitude = tmp_amplitude[:-2].replace(",", ".")
-        amplitude = float(amplitude)
+    @staticmethod
+    def _unit_symbol(unit_label: str) -> str:
+        """Return the unit between the brackets of a Unit option, e.g. 'nA' for 'Nanoampere (nA)'."""
+        return unit_label[unit_label.find("(") + 1 : unit_label.find(")")]
 
-        level = 0.0
-
-        # To calculate if the gain needs to be moved up or down:
-        # The maximum output value in percent of each gain level is represented by the numbers (122.85, 12.285, ...)
-        #
-        # 1. Convert the measure amplitude into percent:
-        #    if gain 1: amplitude / 122.85
-        #    if gain 2: amplitude / 12.285
-        #    if gain 3: amplitude / 1.2285
-        #    if gain 4: amplitude / 122.85
-        #    if gain 5: amplitude / 12.285
-        # 2. If the value in percent is above 90 and the set gain level is greater than 1, set the new gain to gain - 1.
-        #    If the value in percent is below 8 and the set gain level is lower than 5, set new gain to gain + 1
-        # 3. If the OPM150 is a 100 kHz unit, multiply the value in percent by 3
-
-        if self.autogain_gain == 1:
-            level = amplitude / 122.85
-        elif self.autogain_gain == 2:
-            level = amplitude / 12.285
-        elif self.autogain_gain == 3:
-            level = amplitude / 1.2285
-        elif self.autogain_gain == 4:
-            level = amplitude / 122.85 # This is not a typo
-        elif self.autogain_gain == 5:
-            level = amplitude / 12.285 # This is not a typo
-
-        if self.opm_is_100khz:
-            level *= 3
-
-        if level > 90.0 and self.autogain_gain > 1:
-            self.autogain_gain -= 1
-            self.opm_set_gain("V{}".format(self.autogain_gain))  # set new gain
-            return self.opm_autogain(self.opm_get_single_measure())  # return new measurement or re-adjust gain
-        elif level < 8.0 and self.autogain_gain < 5:
-            self.autogain_gain += 1
-            self.opm_set_gain("V{}".format(self.autogain_gain))  # set new gain
-            return self.opm_autogain(self.opm_get_single_measure())  # return new measurement or re-adjust gain
-        else:
-            return tmp_amplitude
-
-    def _opm_send(self, msg: str):
+    def _send(self, msg: str) -> None:
         if self.device is None:
-            raise Exception("send error: port not open.")
-        
+            error = "The OPM150 is not connected."
+            raise ConnectionError(error)
+
         self.device.write(msg.encode())
-    
-    def _opm_recv(self) -> str:
+
+    def _receive(self) -> str:
         if self.device is None:
-            raise Exception("recive error: port not open.")
+            error = "The OPM150 is not connected."
+            raise ConnectionError(error)
         msg = b""
         i = 0
         while i < self.opm_comm_max_retries:
             if self.device.getQueueStatus() > 0:  # check if bytes in buffer
                 msg = self.device.read(self.device.getQueueStatus())  # read entire buffer
-                while not msg.endswith(b'\r'):  # append buffer until '\r' is found
+                while not msg.endswith(b"\r"):  # append buffer until '\r' is found
                     msg = msg + self.device.read(self.device.getQueueStatus())
 
                 if "DET ERR" in msg.decode(errors="ignore"):
-                    raise Exception("No detector connected!")
-                elif "PWR ERR" in msg.decode(errors="ignore"):
-                    raise Exception("OPM doesn't get enough power!")
-                
-                return msg.decode(errors="ignore").replace("\r", '').strip()
+                    error = "No detector head is connected to the OPM150."
+                    raise RuntimeError(error)
+                if "PWR ERR" in msg.decode(errors="ignore"):
+                    error = "The OPM150 does not get enough power."
+                    raise RuntimeError(error)
+
+                return msg.decode(errors="ignore").replace("\r", "").strip()
             sleep(0.01)
             i += 1
-        raise TimeoutError("No Valid Data received.")
-    
-    def opm_get_info(self) -> str:
-        self._opm_send("$I")
-        return self._opm_recv()
+        error = "No valid answer received from the OPM150."
+        raise TimeoutError(error)
 
-    def opm_get_gain(self) -> str:
-        self._opm_send("V?")
-        received = self._opm_recv()
-        
-        gain = received.splitlines()
-        if gain[0] == "V? OK" and gain[1] in self.gain_step_commands.keys():
+    def _query(self, msg: str) -> str:
+        self._send(msg)
+        return self._receive()
+
+    def _get_gain(self) -> str:
+        """Return the gain label, e.g. 'x1', or '' if the answer is not understood."""
+        gain = self._query("V?").splitlines()
+        if len(gain) > 1 and gain[0] == "V? OK" and gain[1] in self.gain_step_commands:
             return self.gain_step_commands[gain[1]]
         return ""
-    
-    def opm_set_gain(self, gain: str) -> bool:
-        gain = str(gain)
-        if gain not in self.gain_step_commands.keys():
-            raise Exception("Invalid gain. choose one from the pre-defined gains.")
-        self._opm_send(gain)
-        recv = self._opm_recv()
-        if recv != gain + " OK":
-            return False
-        return True
-    
-    def opm_set_wavelength(self, wavelength: str) -> None:
+
+    def _set_gain_step(self, gain_command: str) -> None:
+        """Send a gain command 'V1' to 'V5'."""
+        if gain_command not in self.gain_step_commands:
+            msg = f"Gain command '{gain_command}' is not supported. Choose one of {list(self.gain_step_commands)}."
+            raise ValueError(msg)
+        answer = self._query(gain_command)
+        if answer != gain_command + " OK":
+            msg = f"The OPM150 did not accept gain {self.gain_step_commands[gain_command]}: '{answer}'."
+            raise RuntimeError(msg)
+
+    def _set_wavelength(self, wavelength: int) -> None:
+        """Send the wavelength and store the correction factor the OPM150 answers."""
+        if not 0 < wavelength <= MAX_WAVELENGTH:
+            msg = f"Wavelength in nm must be between 1 and 9999, not {wavelength}."
+            raise ValueError(msg)
         self.wavelength = wavelength
 
-        if len(wavelength) == 3:
-            wavelength = "0" + wavelength  # append 0 at beginning of wavelength if wavelength is not 4 bytes long
-        self._opm_send("L")
-        for i in wavelength:
-            self._opm_send(i)
-        self.sensitivity = float(self._opm_recv().replace(",", ".")[4:])  # retrieve correction factor from OPM150
+        self._send("L")
+        for digit in f"{wavelength:04d}":  # the wavelength is sent as four digits
+            self._send(digit)
+        self.sensitivity = float(self._receive().replace(",", ".")[4:])  # retrieve correction factor from OPM150
 
-    def opm_get_single_measure(self) -> str:
-        """ Return an measurement result in the format: I1,0nA or I1,0uA"""
-        self._opm_send("$E")
-        return self._opm_recv()[1:]  # remove 'I' prefix from response
+    def _get_single_measure(self) -> str:
+        """Return a measurement result in the format: 1,0nA or 1,0uA."""
+        return self._query("$E")[1:]  # remove 'I' prefix from response
 
-    def opm_get_measurement(self) -> float:
-        amplitude = self.opm_get_single_measure()
+    def _autogain(self, tmp_amplitude: str) -> str:
+        """Adjust the gain until the measured value is within a valid range and return the measured value.
+
+        The gain is moved up or down depending on whether the measured value is too high or too low.
+        """
+        if self.autogain_gain is None:
+            self.autogain_gain = int(self.gain_steps[self._get_gain()][1:])  # get gain as int if not already set
+
+        amplitude = float(tmp_amplitude[:-2].replace(",", "."))
+
+        # The maximum output value of each gain level is AUTOGAIN_FULL_SCALE[gain]:
+        # 1. Convert the measured amplitude into percent of it.
+        # 2. If the value in percent is above 90 and the set gain level is greater than 1, set the new gain to gain - 1.
+        #    If the value in percent is below 8 and the set gain level is lower than 5, set new gain to gain + 1
+        # 3. If the OPM150 is a 100 kHz unit, multiply the value in percent by 3
+        full_scale = AUTOGAIN_FULL_SCALE.get(self.autogain_gain)
+        level = amplitude / full_scale if full_scale else 0.0
+
+        if self.opm_is_100khz:
+            level *= 3
+
+        if level > AUTOGAIN_UPPER_LEVEL and self.autogain_gain > 1:
+            self.autogain_gain -= 1
+            self._set_gain_step(f"V{self.autogain_gain}")  # set new gain
+            return self._autogain(self._get_single_measure())  # return new measurement or re-adjust gain
+        if level < AUTOGAIN_LOWER_LEVEL and self.autogain_gain < MAX_GAIN_STEP:
+            self.autogain_gain += 1
+            self._set_gain_step(f"V{self.autogain_gain}")  # set new gain
+            return self._autogain(self._get_single_measure())  # return new measurement or re-adjust gain
+        return tmp_amplitude
+
+    def _measure_current(self) -> float:
+        """Measure the detector current in nA, adjusting the gain first if auto-gain is chosen."""
+        amplitude = self._get_single_measure()
         if self.gain == "auto-gain":  # adjust gain if auto-gain is chosen
-            amplitude = self.opm_autogain(amplitude)
-        unit = amplitude[amplitude.find("A")-1:]  # get unit from last two bytes of the response
+            amplitude = self._autogain(amplitude)
+        unit = amplitude[amplitude.find("A") - 1 :]  # get unit from last two bytes of the response
 
-        amplitude = amplitude[:-2].replace(",", ".")
-        amplitude = float(amplitude)
+        current = float(amplitude[:-2].replace(",", "."))
 
         if unit == "uA":
-            amplitude *= 1000  # convert µA to nA
+            current *= 1000  # convert µA to nA
 
+        return current
+
+    def _convert_current(self, current: float) -> float:
+        """Convert a detector current in nA to the unit selected in the GUI."""
         sensitivity = 1.0
-        if self.units[0] not in ["nA", "µA", "mA", "A"]:
+        if self.unit not in CURRENT_UNITS:
             sensitivity = self.sensitivity
-        
-        amplitude = amplitude / (sensitivity * self.filter)
-        
-        if self.units[0].startswith("n"):
+
+        amplitude = current / (sensitivity * self.filter)
+
+        if self.unit.startswith("n"):
             pass  # amplitude already nano, no need to convert
-        elif self.units[0].startswith("µ"):
+        elif self.unit.startswith("µ"):
             amplitude /= 1000  # nano to micro
-        elif self.units[0].startswith("m"):
+        elif self.unit.startswith("m"):
             amplitude /= 1000000  # nano to milli
-        elif self.units[0] == "dBm":
+        elif self.unit == "dBm":
             amplitude = 10 * math.log10(amplitude / 1000000)
         else:
             amplitude /= 1000000000  # for A and W
-            
-        if self.units[0] in ["nW/cm²", "µW/cm²", "mW/cm²", "W/cm²"]:
+
+        if self.unit in POWER_DENSITY_UNITS:
             amplitude = amplitude / (((self.aperture**2) / 400) * math.pi)
 
-        amplitude = round(amplitude, 5)
+        # six significant digits: rounding to decimal places would turn small values in A or W into 0
+        return float(f"{amplitude:.6g}")
 
-        return amplitude
+    # Commands
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the OPM150 and its detector head ($I)."""
+        return self._query("$I")
+
+    @command(returns=("gain",), reads="setpoint")
+    def get_gain(self) -> Gain:
+        """Return the gain of the OPM150."""
+        gain = self._get_gain()
+        if not gain:
+            msg = "The OPM150 answered the gain query with an unknown gain."
+            raise RuntimeError(msg)
+        return gain
+
+    @command
+    def set_gain(self, gain: Gain) -> None:
+        """Set the gain of the OPM150."""
+        self._set_gain_step(self.gain_steps[gain])
+        self.autogain_gain = int(self.gain_steps[gain][1:])
+
+    @command
+    def set_wavelength(self, wavelength: Nanometers) -> None:
+        """Set the wavelength the OPM150 uses for its power calibration."""
+        self._set_wavelength(wavelength)
+
+    @command(returns=("current",))
+    def get_current(self) -> Nanoamperes:
+        """Measure the detector current, adjusting the gain first if the GUI selects auto-gain."""
+        return self._measure_current()

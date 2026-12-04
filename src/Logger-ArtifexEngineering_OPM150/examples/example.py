@@ -29,6 +29,7 @@ logger.set_parameters({
 
 logger.configure()
 
-print(logger.opm_get_measurement())
+logger.measure()
+print(logger.call())  # measured value in the selected unit
 
 logger.disconnect()

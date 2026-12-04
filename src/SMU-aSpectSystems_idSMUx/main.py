@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024-2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -32,31 +32,43 @@
 from __future__ import annotations
 
 import time
+from typing import Annotated, Literal
 
 import numpy as np
-from pysweepme import FolderManager as FoMa
+from pysweepme.commands import Label, Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 from pysweepme.ErrorMessage import debug
+from pysweepme.FolderManager import addFolderToPATH
 
-FoMa.addFolderToPATH()
+addFolderToPATH()
 
-# TODO: When changing SweepMe! driver versions, the aspectdeviceengine is not imported again
+# Note: When changing SweepMe! driver versions, the aspectdeviceengine is not imported again
 # and the driver will not work with the correct aspectdeviceengine version.
 # So far, only restarting SweepMe! after selecting the correct driver version helps.
-from aspectdeviceengine.enginecore import (
+from aspectdeviceengine.enginecore import (  # noqa: E402
+    CurrentRange,
     IdSmuServiceRunner,
     ListSweep,
     ListSweepChannelConfiguration,
     MeasurementMode,
     SmuCurrentRange,
-    CurrentRange,
 )
+
+MAX_LIST_POINTS = 52
+"""Maximum number of points of a list sweep on the device."""
+
+Volts = Annotated[float, Unit("V")]
+Amperes = Annotated[float, Unit("A")]
+Microseconds = Annotated[int, Unit("µs"), Label("Delay")]
+SampleCount = Literal[1, 16, 256, 4096, 65536]
+Speed = Literal["Very fast", "Fast", "Medium", "Slow", "Very slow"]
+SmuRangeName = Literal["5 µA - idSMU2", "20 µA - idSMU2", "200 µA - idSMU2", "2 mA - id SMU2", "70 mA - idSMU2"]
 
 
 class Device(EmptyDevice):
     """Driver for the aSpectSystems idSMU modules."""
 
-    def __init__(self) -> None:
+    def __init__(self) -> None:  # noqa: PLR0915
         """Initialize the Driver."""
         EmptyDevice.__init__(self)
 
@@ -91,9 +103,12 @@ class Device(EmptyDevice):
         failed before it was counted. The entry itself is stored instead of a flag, so that a channel is counted again
         in a new entry after 'device_communication' was cleared.
         """
-        self.board_model: aspectdeviceengine.enginecore.IdSmuBoardModel = None
-        self.smu: aspectdeviceengine.enginecore.IdSmu2DeviceModel = None
-        self.channel: aspectdeviceengine.enginecore.AD5522ChannelModel = None
+        self.board_model: object = None
+        """The IdSmuBoardModel of the aspectdeviceengine."""
+        self.smu: object = None
+        """The IdSmu2DeviceModel of the aspectdeviceengine."""
+        self.channel: object = None
+        """The AD5522ChannelModel of the aspectdeviceengine."""
 
         # Measurement Parameters
         self.channels: list = [1, 2, 3, 4]
@@ -103,6 +118,11 @@ class Device(EmptyDevice):
         self.protection: float = 0.1
         self.average: int = 1
         self.list_mode: bool = False
+
+        # GUI values as given, converted in '_convert_gui_parameters'
+        self.compliance_value: str | float = 0.1
+        self.range_label: str = "Auto"
+        self.list_sweep_parameters: dict = {}
 
         self.sweep: ListSweep = None
 
@@ -224,8 +244,9 @@ class Device(EmptyDevice):
         # returns list with strings like ["M1.S1.C1", M1.S1.C2", ... ]
         return ports
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Set the standard GUI parameters."""
+    def update_gui_parameters(self, parameters: dict) -> dict:
+        """Return the GUI parameters of the driver. They do not depend on the present selection."""
+        del parameters
         return {
             "SweepMode": ["Voltage in V", "Current in A"],
             "RouteOut": ["Front"],
@@ -244,49 +265,57 @@ class Device(EmptyDevice):
             "ListSweepDelaytime": 0.0,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Handle the GUI parameters."""
+    def apply_gui_parameters(self, parameters: dict) -> None:
+        """Store the GUI parameters. They are converted in '_convert_gui_parameters'."""
         self.variables = ["Voltage", "Current"]
         self.units = ["V", "A"]
         self.plottype = [True, True]
         self.savetype = [True, True]
-        self.source_identifier = parameter["SweepMode"]
+        self.source_identifier = parameters.get("SweepMode", "Voltage in V")
 
-        self.protection = float(parameter["Compliance"])
-        self.channel_name = parameter["Port"]
+        self.compliance_value = parameters.get("Compliance", 0.07)
+        self.channel_name = parameters.get("Port", "")
         self.board_id = self.channel_name[:-3]
-        self.identifier: str = "idSMUx_" + self.board_id
+        self.identifier = "idSMUx_" + self.board_id
         self.board_identifier = "idSMUx_board_" + self.channel_name.split(".")[0]
 
-        self.current_range = self.current_ranges[parameter["Range"]]
-        self.speed = parameter["Speed"]
+        self.range_label = parameters.get("Range", "Auto")
+        self.speed = parameters.get("Speed", self.speed)
 
         # List Mode Parameters
-        try:
-            sweep_value = parameter["SweepValue"]
-        except KeyError:
-            # this might be the case when driver is used with pysweepme
-            # then, "SweepValue" is not defined during set_GUIparameter
-            sweep_value = None
+        # "SweepValue" is not defined when the driver is used with pysweepme.
+        sweep_value = parameters.get("SweepValue")
 
         # Only the user's selection is stored here. The list role is derived in 'initialize', because
-        # 'get_GUIparameter' is called again on 'reconfigure' while 'initialize' is not. Deriving the role
+        # 'apply_gui_parameters' is called again on 'reconfigure' while 'initialize' is not. Deriving the role
         # here would promote a channel that was demoted to 'List creator' back to 'List master'.
         self.is_list_sweep = sweep_value == "List sweep"
+        self.list_sweep_parameters = dict(parameters) if self.is_list_sweep else {}
         if self.is_list_sweep:
-            self.handle_list_sweep_parameter(parameter)
+            # Add time stamps to return values
+            self.variables.append("Time stamp")
+            self.units.append("s")
+            self.plottype.append(True)
+            self.savetype.append(True)
+
+    def _convert_gui_parameters(self) -> None:
+        """Convert the stored GUI parameters. Called by 'initialize' and by 'configure', which runs on 'reconfigure'."""
+        self.protection = float(self.compliance_value)
+        self.current_range = self.current_ranges[self.range_label]
+        if self.is_list_sweep:
+            self.handle_list_sweep_parameter(self.list_sweep_parameters)
 
     def handle_list_sweep_parameter(self, parameter: dict) -> None:
         """Read out the list sweep parameters and create self.list_sweep_values."""
-        list_sweep_type = parameter["ListSweepType"]
+        list_sweep_type = parameter.get("ListSweepType", "Sweep")
 
         if list_sweep_type == "Sweep":
             # Create the list sweep values
-            start = float(parameter["ListSweepStart"])
-            end = float(parameter["ListSweepEnd"])
+            start = float(parameter.get("ListSweepStart", 0.0))
+            end = float(parameter.get("ListSweepEnd", 1.0))
 
-            step_points_type = parameter["ListSweepStepPointsType"]
-            step_points_value = float(parameter["ListSweepStepPointsValue"])
+            step_points_type = parameter.get("ListSweepStepPointsType", "Step width:")
+            step_points_value = float(parameter.get("ListSweepStepPointsValue", 0.1))
 
             if step_points_type.startswith("Step width"):
                 list_sweep_values = np.arange(start, end, step_points_value)
@@ -304,7 +333,7 @@ class Device(EmptyDevice):
                 raise ValueError(msg)
 
         elif list_sweep_type == "Custom":
-            custom_values = parameter["ListSweepCustomValues"]
+            custom_values = parameter.get("ListSweepCustomValues", "")
             self.list_sweep_values = np.array([float(value) for value in custom_values.split(",")])
 
         else:
@@ -312,20 +341,14 @@ class Device(EmptyDevice):
             raise ValueError(msg)
 
         # Add the returning values in reverse order to the list
-        if parameter["ListSweepDual"]:
+        if parameter.get("ListSweepDual", False):
             self.list_sweep_values = np.append(self.list_sweep_values, self.list_sweep_values[::-1])
 
-        if len(self.list_sweep_values) > 52:
-            msg = f"Number of points {len(self.list_sweep_values)} is too high. Maximum is 52."
+        if len(self.list_sweep_values) > MAX_LIST_POINTS:
+            msg = f"Number of points {len(self.list_sweep_values)} is too high. Maximum is {MAX_LIST_POINTS}."
             raise ValueError(msg)
 
-        self.list_delay_time = round(float(parameter["ListSweepDelaytime"]) * 1e6)  # s in the GUI, µs in the engine
-
-        # Add time staps to return values
-        self.variables.append("Time stamp")
-        self.units.append("s")
-        self.plottype.append(True)
-        self.savetype.append(True)
+        self.list_delay_time = round(float(parameter.get("ListSweepDelaytime", 0.0)) * 1e6)  # s in GUI, µs in engine
 
     def connect(self) -> None:
         """Connect to the SMU and resolve the board, module and channel of the port.
@@ -374,14 +397,16 @@ class Device(EmptyDevice):
             - "List results": dict[str, list[float], Dictionary with channel name as key and list of measured values as
             value.
         """
-        self.source_mode = ("Voltage" if self.source_identifier.startswith("Voltage") else "Current")
+        self.source_mode = "Voltage" if self.source_identifier.startswith("Voltage") else "Current"
+        self._convert_gui_parameters()
 
         # Board and channel were resolved in 'connect', which also registered the board under 'board_identifier'.
         # The entry of the module collects the list sweep and readout roles of its channels.
         self.device_communication.setdefault(self.identifier, {})
 
-        firmware_version = self.smu.get_firmware_version()
-        hardware_id = self.smu.get_hardware_id()
+        # The engine is asked for firmware version and hardware id at the start of each run, as before.
+        self.smu.get_firmware_version()
+        self.smu.get_hardware_id()
 
         # The role is derived anew in every run: 'device_communication' is cleared when a run starts, while the
         # driver instance and thus a role from a previous run survive.
@@ -406,8 +431,10 @@ class Device(EmptyDevice):
                     },
                 )
 
-    def configure(self) -> None:
+    def configure(self) -> None:  # noqa: C901, PLR0912
         """Set compliance, current range, speed, and list mode."""
+        self._convert_gui_parameters()
+
         # The engine resets the clamps to its defaults (±70 mA when forcing voltage, ±10 V when forcing current)
         # whenever the channel changes between forcing voltage and current, i.e. with the first value set in the
         # other mode (tested 09-2026). The channel is put into its mode first, so that the compliance set below is
@@ -445,7 +472,7 @@ class Device(EmptyDevice):
             self.apply_current(float(self.value))
 
         # Speed/integration
-        self.channel.sample_count = self.speed_options[self.speed]
+        self.set_speed(self.speed)
 
         # Get output ranges
         self.v_min, self.v_max, self.i_min, self.i_max = self.channel.output_ranges
@@ -508,9 +535,11 @@ class Device(EmptyDevice):
             active_channel_names.remove(self.channel.name)
 
         self.device_communication[self.identifier].get(self.identifier_autorange_channels, {}).pop(
-            self.channel.name, None
+            self.channel.name,
+            None,
         )
 
+    # check_driver: ignore DC004 - a helper of the semantic functions, not a command
     def is_retrieving_data(self) -> bool:
         """Check whether this channel measures and retrieves the data on behalf of all channels of the module.
 
@@ -522,13 +551,11 @@ class Device(EmptyDevice):
 
     def poweron(self) -> None:
         """Enable the channel."""
-        if not self.channel.enabled:
-            self.channel.enabled = True
+        self.set_output(True)
 
     def poweroff(self) -> None:
         """Disable the channel."""
-        if self.channel.enabled:
-            self.channel.enabled = False
+        self.set_output(False)
 
     def apply(self) -> None:
         """Set the voltage or current on the SMU."""
@@ -746,6 +773,8 @@ class Device(EmptyDevice):
 
     """further convenience functions """
 
+    # check_driver: ignore DC020 - released signature, scripts call set_compliance(value, mode="Voltage")
+    @command
     def set_compliance(self, value: float, mode: str | None = None) -> None:
         """Set the compliance on the SMU.
 
@@ -829,7 +858,7 @@ class Device(EmptyDevice):
             hardware_ids = list(self.board_model.get_all_hardware_ids())
             try:
                 idsmu2_modules = [module.get_hardware_id() for module in self.board_model.idSmu2Modules.as_list()]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 idsmu2_modules = ["unknown"]
             msg = (
                 f"idSMUx: Module '{self.board_id}' of port {self.channel_name} is not an idSMU2 module of its board. "
@@ -855,6 +884,7 @@ class Device(EmptyDevice):
         msg = f"idSMUx: No board '{board_prefix}' found for port {self.channel_name}. Detected boards: {addresses}"
         raise ValueError(msg)
 
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Return hardware id, firmware version and channel name of the module this channel belongs to."""
         return (
@@ -862,12 +892,14 @@ class Device(EmptyDevice):
             f"firmware {self.smu.get_firmware_version()}, channel {self.channel_name}"
         )
 
-    def get_output_ranges(self) -> tuple[float, float, float, float]:
-        """Return the output ranges of the channel as (min voltage in V, max voltage in V, min current in A, max current in A)."""
+    @command(returns=("voltage_min", "voltage_max", "current_min", "current_max"), reads="state")
+    def get_output_ranges(self) -> tuple[Volts, Volts, Amperes, Amperes]:
+        """Return the output ranges of the channel as (min voltage, max voltage, min current, max current)."""
         v_min, v_max, i_min, i_max = self.channel.output_ranges
         return float(v_min), float(v_max), float(i_min), float(i_max)
 
-    def set_voltage(self, voltage: float) -> None:
+    @command
+    def set_voltage(self, voltage: Volts) -> None:
         """Force a voltage on the channel.
 
         The current compliance for the mode 'Voltage' must have been set before, with 'set_compliance' while this
@@ -902,7 +934,8 @@ class Device(EmptyDevice):
         self.channel.voltage = voltage
         self._apply_clamp(compliance)
 
-    def set_current(self, current: float) -> None:
+    @command
+    def set_current(self, current: Amperes) -> None:
         """Force a current on the channel.
 
         The voltage compliance for the mode 'Current' must have been set before, with 'set_compliance' while this
@@ -938,20 +971,18 @@ class Device(EmptyDevice):
         self.channel.current = current
         self._apply_clamp(compliance)
 
-    def set_current_range(self, range_name: str) -> None:
+    @command
+    def set_current_range(self, range_name: SmuRangeName) -> None:
         """Set a fixed current range of the channel.
 
         Args:
             range_name: One of '5 µA - idSMU2', '20 µA - idSMU2', '200 µA - idSMU2', '2 mA - id SMU2' and
                 '70 mA - idSMU2'. The ranges of the DPS module are not supported here.
         """
-        allowed = [name for name in self.current_ranges if name.endswith("idSMU2") or name.endswith("id SMU2")]
-        if range_name not in allowed:
-            msg = f"Unknown current range '{range_name}'. Allowed: {allowed}"
-            raise ValueError(msg)
         self.channel.autorange = False
         self.board_model.set_current_ranges(self.current_ranges[range_name], [self.channel.name])
 
+    @command
     def set_autorange(self, enabled: bool) -> None:
         """Switch the internal autoranging of the channel on or off.
 
@@ -962,33 +993,43 @@ class Device(EmptyDevice):
         """
         self.channel.autorange = bool(enabled)
 
-    def set_speed(self, speed: str) -> None:
+    @command
+    def set_speed(self, speed: Speed) -> None:
         """Set the measurement speed, i.e. the number of samples averaged per measurement.
 
         Args:
             speed: One of 'Very fast', 'Fast', 'Medium', 'Slow', 'Very slow'.
         """
-        if speed not in self.speed_options:
-            msg = f"Unknown speed '{speed}'. Allowed: {list(self.speed_options)}"
-            raise ValueError(msg)
         self.speed = speed
         self.channel.sample_count = self.speed_options[speed]
 
+    @command
     def enable_output(self) -> None:
         """Switch the output of the channel on."""
         if not self.channel.enabled:
             self.channel.enabled = True
 
+    @command
     def disable_output(self) -> None:
         """Switch the output of the channel off."""
         if self.channel.enabled:
             self.channel.enabled = False
 
+    @command(composite=True)
+    def set_output(self, output: bool) -> None:
+        """Switch the output of the channel on or off, with 'enable_output' or 'disable_output'."""
+        if output:
+            self.enable_output()
+        else:
+            self.disable_output()
+
+    @command(returns=("output",), reads="setpoint")
     def get_output_state(self) -> bool:
         """Return whether the output of the channel is switched on."""
         return bool(self.channel.enabled)
 
-    def get_voltage_and_current(self) -> tuple[float, float]:
+    @command(returns=("voltage", "current"))
+    def get_voltage_and_current(self) -> tuple[Volts, Amperes]:
         """Measure voltage and current of the channel.
 
         Returns:
@@ -996,6 +1037,7 @@ class Device(EmptyDevice):
         """
         return float(self.channel.voltage), float(self.channel.current)
 
+    @command(returns=("compliance",), reads="setpoint")
     def get_compliance(self) -> float:
         """Return the symmetric compliance (clamp) of the channel in V or A, depending on the source mode.
 
@@ -1004,11 +1046,18 @@ class Device(EmptyDevice):
         """
         return float(self.channel.clamp_high_value)
 
+    @command(returns=("current_range",), reads="setpoint")
     def get_current_range(self) -> str:
         """Return the name of the present current range of the channel, e.g. 'Range_2mA'."""
         return str(self.channel.current_range)
 
-    def measure_transient(self, points: int, sample_count: int = 1, measure: str = "current") -> dict:
+    @command(returns=("transient",))
+    def measure_transient(
+        self,
+        points: Annotated[int, Range(1, 1000)],
+        sample_count: SampleCount = 1,
+        measure: Literal["current", "voltage"] = "current",
+    ) -> dict:
         """Record a time-resolved series of measurements of the channel, e.g. the charging current of a capacitor.
 
         Start it right after the voltage step to be observed. The measurements are made back to back by the device,
@@ -1025,15 +1074,6 @@ class Device(EmptyDevice):
         """
         points = int(points)
         sample_count = int(sample_count)
-        if not 1 <= points <= 1000:
-            msg = f"points must be between 1 and 1000, not {points}"
-            raise ValueError(msg)
-        if sample_count not in self.speed_options.values():
-            msg = f"sample_count must be one of {list(self.speed_options.values())}"
-            raise ValueError(msg)
-        if measure not in ("current", "voltage"):
-            msg = "measure must be 'current' or 'voltage'"
-            raise ValueError(msg)
 
         mode = MeasurementMode.isense if measure == "current" else MeasurementMode.vsense
         self.board_model.set_measurement_modes(mode, [self.channel.name])
@@ -1052,13 +1092,14 @@ class Device(EmptyDevice):
             "values": [float(v) for v in result.get_float_values(self.channel.name)],
         }
 
+    @command(returns=("list_sweep",))
     def list_sweep_linear(
         self,
-        start: float,
-        stop: float,
-        points: int,
-        delay_us: int = 1000,
-        sample_count: int = 1,
+        start: Volts,
+        stop: Volts,
+        points: Annotated[int, Range(2, MAX_LIST_POINTS)],
+        delay_us: Microseconds = 1000,
+        sample_count: SampleCount = 1,
     ) -> dict:
         """Run a fast voltage sweep on the device and measure the current at every point.
 
@@ -1069,7 +1110,8 @@ class Device(EmptyDevice):
         Args:
             start: First voltage in V.
             stop: Last voltage in V.
-            points: Number of sweep steps, between 2 and 52. The sweep returns points + 1 values, start and stop included.
+            points: Number of sweep steps, between 2 and 52. The sweep returns points + 1 values, start and stop
+                included.
             delay_us: Settling time between setting a voltage and measuring, in µs.
             sample_count: Number of samples averaged per point, a power of 2.
 
@@ -1078,12 +1120,6 @@ class Device(EmptyDevice):
             and 'others' (channel name -> list of currents in A of the other enabled channels).
         """
         points = int(points)
-        if not 2 <= points <= 52:
-            msg = f"points must be between 2 and 52, not {points}"
-            raise ValueError(msg)
-        if int(sample_count) not in self.speed_options.values():
-            msg = f"sample_count must be one of {list(self.speed_options.values())}"
-            raise ValueError(msg)
         v_min, v_max, _, _ = self.channel.output_ranges
         if not (v_min <= float(start) <= v_max and v_min <= float(stop) <= v_max):
             msg = f"Sweep {start} V to {stop} V out of range {v_min} V to {v_max} V"
@@ -1098,9 +1134,7 @@ class Device(EmptyDevice):
             msg = "idSMUx: Switch the output on with 'enable_output' before the sweep."
             raise RuntimeError(msg)
 
-        other_names = [
-            ch.name for ch in self.smu.smu.channels.as_list() if ch.enabled and ch.name != self.channel.name
-        ]
+        other_names = [ch.name for ch in self.smu.smu.channels.as_list() if ch.enabled and ch.name != self.channel.name]
 
         self.board_model.set_measurement_modes(MeasurementMode.isense, [self.channel.name, *other_names])
 
