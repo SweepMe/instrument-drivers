@@ -1,0 +1,43 @@
+# driver: Logger-Keithley_2700
+# parameter: Mode = 'Voltage DC'
+# parameter: Digits = '6'
+# parameter: Trigger = 'Immediate'
+# parameter: Integration speed = 'Medium'
+# parameter: Range = '1000000'
+# parameter: Temperature unit = '°C'
+# parameter: Scanning = True
+# parameter: Channel list = '101:103'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::16::INSTR'
+# parameter: Device = 'Logger-Keithley_2700'
+parameters	O	variables=['Voltage DC Dev01', 'Voltage DC Dev02', 'Voltage DC Dev03']
+parameters	O	units=['V', 'V', 'V']
+port	P	EOL='\\r'
+port	P	timeout=10
+initialize	W	*RST
+initialize	W	STAT:QUE:CLE
+initialize	W	trac:cle
+initialize	W	*CLS
+initialize	W	SYST:BEEP:STAT OFF
+configure	W	sense:function 'VOLT:DC', (@101:103)
+configure	W	VOLT:DC:range 1000000.0, (@101:103)
+configure	W	VOLT:DC:dig 6, (@101:103)
+configure	W	INIT:CONT OFF
+configure	W	TRIG:SOUR IMM
+configure	W	trigger:count 1
+configure	W	TRIG:DEL 0.5
+configure	W	:SENS:VOLT:DC:NPLC 1.0
+configure	W	sample:count 3
+configure	W	route:scan (@101:103)
+configure	W	ROUT:SCAN:TSO IMM
+configure	W	ROUT:SCAN:LSEL INT
+p1.measure	W	INIT
+p1.read_result	W	TRAC:FREE?
+p1.read_result	R	1000,48
+p1.call	W	form:elem READ\n;FETCh?
+p1.call	R	1.5,2.5,3.5
+p1.call	V	[1.5, 2.5, 3.5]
+deinitialize	W	SYST:BEEP:STAT ON

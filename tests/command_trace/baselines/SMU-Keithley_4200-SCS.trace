@@ -1,0 +1,85 @@
+# driver: SMU-Keithley_4200-SCS
+# parameter: SweepMode = 'Voltage in V'
+# parameter: RouteOut = 'Rear'
+# parameter: Channel = 'SMU2'
+# parameter: Speed = 'Medium'
+# parameter: Compliance = 0.0001
+# parameter: Range = 'Limited 10 nA'
+# parameter: Average = '2'
+# parameter: CheckPulse = False
+# parameter: PulseCount = 1
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 20
+# parameter: PulseOnTime = 5e-07
+# parameter: PulsePeriod = 2e-06
+# parameter: PulseDelay = 2e-08
+# parameter: PulseOffLevel = 0.0
+# parameter: PulseRiseTime = 1e-07
+# parameter: PulseFallTime = 1e-07
+# parameter: PulseImpedance = 1000000.0
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepStart = 0.0
+# parameter: ListSweepEnd = 1.0
+# parameter: ListSweepStepPointsType = 'Step width:'
+# parameter: ListSweepStepPointsValue = 0.1
+# parameter: ListSweepDual = False
+# parameter: ListSweepDelaytime = '0.0'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: PulseOffTime = '200e-3'
+# parameter: ListSweepHoldtime = ''
+# parameter: Port = 'GPIB0::17::INSTR'
+# parameter: Device = 'SMU-Keithley_4200-SCS'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	EOL='\\r\\n'
+port	P	TCPIP_EOLread='\\x00'
+port	P	TCPIP_EOLwrite='\\x00'
+port	P	timeout=10.0
+initialize	W	*OPT?
+initialize	R	SMU1,SMU2,SMU3,SMU4
+initialize	W	BC
+initialize	W	EM 1,0
+initialize	W	US
+initialize	W	DR0
+initialize	W	RS 7
+configure	W	IT2
+configure	W	RG 2, 1e-08
+p1.apply	W	DV2, 0, 0.5, 0.0001
+p1.call	W	DV2, 0, 0.5, 0.0001
+p1.call	W	TI2
+p1.call	R	NBI+5.000000E-04
+p1.call	W	TV2
+p1.call	R	NBV+5.000000E-01
+p1.call	W	DV2, 0, 0.5, 0.0001
+p1.call	W	TI2
+p1.call	R	NBI+5.000000E-04
+p1.call	W	TV2
+p1.call	R	NBV+5.000000E-01
+p1.call	V	[0.5, 0.0005]
+p2.apply	W	DV2, 0, 1.0, 0.0001
+p2.call	W	DV2, 0, 1.0, 0.0001
+p2.call	W	TI2
+p2.call	R	NBI+5.000000E-04
+p2.call	W	TV2
+p2.call	R	NBV+5.000000E-01
+p2.call	W	DV2, 0, 1.0, 0.0001
+p2.call	W	TI2
+p2.call	R	NBI+5.000000E-04
+p2.call	W	TV2
+p2.call	R	NBV+5.000000E-01
+p2.call	V	[0.5, 0.0005]
+poweroff	W	DV2

@@ -1,0 +1,40 @@
+# driver: Logger-Keithley_3706A
+# parameter: Mode = 'Current DC'
+# parameter: Average = 2
+# parameter: NPLC = 'Fast (0.1)'
+# parameter: Range = '10'
+# parameter: Autodelay = True
+# parameter: Line sync = False
+# parameter: Scanning = True
+# parameter: Channel list = '1101;1201'
+# parameter: Channel names = 'a;b'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::5::INSTR'
+# parameter: Device = 'Logger-Keithley_3706A'
+parameters	O	variables=['Current a', 'Current b']
+parameters	O	units=['A', 'A']
+port	P	timeout=20
+configure	W	dmm.func = dmm.DC_CURRENT
+configure	W	dmm.autozero = dmm.AUTOZERO_ONCE
+configure	W	dmm.autodelay = dmm.ON
+configure	W	dmm.autorange = dmm.OFF
+configure	W	dmm.linesync = dmm.OFF
+configure	W	dmm.nplc = 0.1
+configure	W	dmm.measurecount = 2
+configure	W	dmm.range = 10.0
+configure	W	dmm.configure.set("test")
+configure	W	scan.create()
+configure	W	scan.measurecount = 2
+configure	W	scan.addimagestep("1101","test")
+configure	W	scan.addimagestep("1201","test")
+configure	W	buffer1 = dmm.makebuffer(4)
+configure	W	buffer1.collecttimestamps = 1
+p1.measure	W	scan.background(buffer1)
+p1.call	W	print(scan.state())
+p1.call	R	6.000000000e+00
+p1.call	W	printbuffer(1, buffer1.n, buffer1.readings)
+p1.call	R	1.0e-03,2.0e-03,3.0e-03,4.0e-03
+p1.call	V	[0.0015, 0.0035]

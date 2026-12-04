@@ -1,0 +1,26 @@
+# driver: Switch-Keithley_2700
+# parameter: SweepMode = 'Channels'
+# parameter: Switch settling time in ms = 0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::16::INSTR'
+# parameter: Device = 'Switch-Keithley_2700'
+parameters	O	variables=['Channels']
+parameters	O	units=['#']
+port	P	EOL='\\r'
+port	P	timeout=10
+initialize	W	*RST
+initialize	W	*CLS
+initialize	W	SYST:BEEP:STAT OFF
+initialize	W	route:open:all
+p1.apply	W	route:close (@101)
+p1.call	V	[101]
+p2.apply	W	route:close (@105)
+p2.call	V	[105]
+deinitialize	W	SYST:BEEP:STAT ON

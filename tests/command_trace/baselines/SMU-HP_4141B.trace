@@ -1,0 +1,69 @@
+# driver: SMU-HP_4141B
+# parameter: SweepMode = 'Current in A'
+# parameter: Channel = 'CH3'
+# parameter: RouteOut = 'Rear'
+# parameter: Speed = 'Slow'
+# parameter: Range = '10 μA limited auto'
+# parameter: Compliance = '2'
+# parameter: Average = '1'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'GPIB0::17::INSTR'
+# parameter: Device = 'SMU-HP_4141B'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	timeout=3
+initialize	W	ID
+initialize	R	HP4141B
+initialize	W	*RST?
+initialize	W	BC
+initialize	W	FMT 2
+configure	W	CN 3
+configure	W	IT 3
+p1.apply	W	DI 3,5,1.0000E-06,2.0
+p1.measure	W	TI 3
+p1.measure	R	NCI+1.0000E-06
+p1.measure	W	TV 3
+p1.measure	R	NCV+1.0000E+00
+p1.call	V	[1, 1e-06]
+p2.apply	W	DI 3,5,2.0000E-06,2.0
+p2.measure	W	TI 3
+p2.measure	R	NCI+1.0000E-06
+p2.measure	W	TV 3
+p2.measure	R	NCV+1.0000E+00
+p2.call	V	[1, 1e-06]
+poweroff	W	CL
+unconfigure	W	IN3

@@ -1,0 +1,48 @@
+# driver: Logger-LakeShore_M81-CM-10
+# parameter: Channel = 'M2'
+# parameter: Mode = 'AC'
+# parameter: Range limit = '10 µA'
+# parameter: Averaging time (NPLC) = 0.1
+# parameter: Enable bias voltage = True
+# parameter:     = None
+# parameter: Analog input filter = True
+# parameter: Turn off LED = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Filter optimization = 'Highest reserve'
+# parameter: Bias voltage in V = 0.5
+# parameter: Port = 'GPIB0::31::INSTR'
+# parameter: Device = 'Logger-LakeShore_M81-CM-10'
+# parameter: Low pass corner frequency = 'None'
+# parameter: Low pass rolloff = '6 dB/oct'
+# parameter: High pass corner frequency = 'None'
+# parameter: High pass rolloff = '6 dB/oct'
+# parameter:      = None
+parameters	O	variables=['Current RMS']
+parameters	O	units=['A']
+port	P	SOCKET_EOLread='\\n'
+port	P	SOCKET_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	baudrate=921600
+port	P	timeout=15
+initialize	W	SENSe2:MODel?
+initialize	R	CM-10
+initialize	W	SENSe2:PRESet
+configure	W	SENSe2:MODE AC
+configure	W	SENSe2:CURRent:RANGe:AUTO 0
+configure	W	SENSe2:CURRent:RANGe 1e-05
+configure	W	SENSe2:NPLCycles 0.1
+configure	W	SENSe2:FILTer:STATe 1
+configure	W	SENSe2:FILTer:OPTimization REServe
+configure	W	SENSe2:FILTer:LPASs:FREQuency NONE
+configure	W	SENSe2:FILTer:LPASs:ATTenuation R6
+configure	W	SENSe2:FILTer:HPASs:FREQuency NONE
+configure	W	SENSe2:FILTer:HPASs:ATTenuation R6
+configure	W	SENSe2:DMODe 0
+configure	W	SENSe2:BIAS:STATe 1
+configure	W	SENSe2:BIAS:VOLTage 0.5
+p1.measure	W	READ:SENS2:RMS?
+p1.read_result	R	2e-6
+p1.call	V	[2e-06]

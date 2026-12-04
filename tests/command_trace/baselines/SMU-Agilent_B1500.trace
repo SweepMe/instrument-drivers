@@ -1,0 +1,77 @@
+# driver: SMU-Agilent_B1500
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = 'CH3'
+# parameter: RouteOut = 'Rear'
+# parameter: Speed = 'Medium'
+# parameter: Range = '10 μA limited auto'
+# parameter: Compliance = '1e-3'
+# parameter: Average = '4'
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = 0.0
+# parameter: ListSweepEnd = 1.0
+# parameter: ListSweepStepPointsType = 'Points (lin.):'
+# parameter: ListSweepStepPointsValue = 10
+# parameter: ListSweepDual = False
+# parameter: ListSweepHoldtime = '0.0'
+# parameter: ListSweepDelaytime = '0.0'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'GPIB0::17::INSTR'
+# parameter: Device = 'SMU-Agilent_B1500'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	timeout=30
+connect	W	*RST
+initialize	W	BC
+initialize	W	AZ 0
+initialize	W	FMT 2
+configure	W	CN 3
+configure	W	AIT 1,0,1
+configure	W	AAD 3,1
+configure	W	DV 3,0,0.0,0.001, 0,15
+configure	W	AV 4
+configure	W	ERR?
+configure	R	0,0,0,0
+p1.apply	W	DV 3,0,0.5
+p1.apply	W	ERR?
+p1.apply	R	0,0,0,0
+p1.read_result	W	TI 3,0
+p1.read_result	R	1.00000E-04
+p1.read_result	W	TV 3,0
+p1.read_result	R	5.00000E-01
+p1.call	V	[0.5, 0.0001]
+p2.apply	W	DV 3,0,1.0
+p2.apply	W	ERR?
+p2.apply	R	0,0,0,0
+p2.read_result	W	TI 3,0
+p2.read_result	R	1.00000E-04
+p2.read_result	W	TV 3,0
+p2.read_result	R	5.00000E-01
+p2.call	V	[0.5, 0.0001]
+poweroff	W	DZ 3
+poweroff	W	CL 3
