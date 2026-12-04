@@ -1,0 +1,44 @@
+# driver: Temperature-CreaPhys_RCU001
+# parameter: SweepMode = 'Temperature'
+# parameter: TemperatureUnit = 'K'
+# parameter: ZeroPowerAfterSweep = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Sensor = ''
+# parameter: HeaterRange = ''
+# parameter: Rate = ''
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: IdleTemperature = ''
+# parameter: MeasureT = False
+# parameter: ReachT = True
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: Port = 'COM5'
+# parameter: Device = 'Temperature-CreaPhys_RCU001'
+parameters	O	variables=['Temperature', 'Output']
+parameters	O	units=['K', '%']
+port	P	EOL='\\r'
+port	P	timeout=0.5
+configure	W	A2cc06>
+configure	R	A2cc06>
+p1.apply	W	A2ts126.95?
+p1.apply	R	A2ts126.95?
+p1.call	W	A1ct4>
+p1.call	R	A1ct396.654
+p1.call	W	A1co49
+p1.call	R	A1co42.512
+p1.call	V	[669.75, 42.5]
+p2.apply	W	A2ts176.964
+p2.apply	R	A2ts176.964
+p2.call	W	A1ct4>
+p2.call	R	A1ct396.654
+p2.call	W	A1co49
+p2.call	R	A1co42.512
+p2.call	V	[669.75, 42.5]
+unconfigure	W	A2cc16?
+unconfigure	R	A2cc16?
