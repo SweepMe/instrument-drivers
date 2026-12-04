@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2023 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2023-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,173 +25,146 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Keysight B2200A
 
-# SweepMe! device class
-# Type: Switch
-# Device: Keysight B2200
+"""SweepMe! driver for the Keysight B2200A switching matrix."""
 
-from pysweepme.EmptyDeviceClass import EmptyDevice
+from __future__ import annotations
+
+import re
 import time
-import re  # For regex / string validation
+from typing import Any
+
+from pysweepme import EmptyDevice, debug
+from pysweepme.commands import command
+
+# the characters that separate the channels of a sweep value such as "11011; 12011"
+CHANNEL_DELIMITERS = [";", ":", ","]
 
 
 class Device(EmptyDevice):
+    """Driver for the Keysight B2200A switching matrix: closes the channels given as the sweep value."""
 
-    description = """
-        <p><strong>Usage:</strong></p>
-        <ul>
-        <li>Enter semicolon separated configurations, e.g "11011; 12011; 13011".</li>
-        <li>Open means the relay is open/disconnected. No current will flow through. Closed means the relay
-         is closed/connected, and current will flow through.</li>
-        <li>In the user manual (Edition 5, September 2015) page 99 you can find how channel list is 
-        constructed for this instrument. One channel string consists of 5 digits. First digit is the card number,
-        next two digits are input port, and last two digits are output.</li>
+    def __init__(self) -> None:
+        """Define the returned variable and the port."""
+        super().__init__()
 
-        </ul>
-        <p>&nbsp;</p>
-        <p><strong>Known issues:</strong></p>
-        <p>In case SweepBox is used as Sweep value, comma-separated configurations can not be used at the 
-        moment as the comma is already used by the SweepBox to split the values to be set.</p>
-    """
-
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
         self.shortname = "B2200"
-        
-        self.port_manager = True
-        self.port_types = ['GPIB']
-        self.port_properties = {    
-                                    "timeout": 5,
-                                    "EOL": "\r",
-                                }
 
         self.variables = ["Channels"]
         self.units = [""]
-        self.channel_delimiters = [";", ":", ","]
+        self.plottype = [True]
+        self.savetype = [True]
 
-    def set_GUIparameter(self):
-        
-        gui_parameter = {
+        self.port_manager = True
+        self.port_types = ["GPIB"]
+        self.port_properties = {
+            "timeout": 5,
+            "EOL": "\r",
+        }
+
+        self.gui_parameters: dict[str, Any] = {}
+        self.sweep_mode: str = "Channels"
+        self.switch_settling_time: float = 0.02  # in s
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
             "SweepMode": ["Channels"],
             "Switch settling time in ms": 20,
         }
-        return gui_parameter
-        
-    def get_GUIparameter(self, parameter={}):
-        self.device = parameter['Device']
-        self.switch_settling_time_s = float(parameter["Switch settling time in ms"])/1000
-        self.sweepmode = parameter["SweepMode"]
-        self.sweepvalue = parameter["SweepValue"]
 
-    def initialize(self):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the user's selections."""
+        self.gui_parameters = parameters
+        self.sweep_mode = parameters.get("SweepMode", "Channels")
 
-        identification = self.get_identification()
-        print("Identification:", identification)
-        # self.open_all()
+    def initialize(self) -> None:
+        """Identify the instrument and reset it, which opens all relays."""
+        debug(f"Keysight B2200A identification: {self.get_identification()}")
         self.reset_channels()
 
-    def unconfigure(self):
+    def configure(self) -> None:
+        """Convert and check the settling time."""
+        settling_time = self.gui_parameters.get("Switch settling time in ms", 20)
+        try:
+            self.switch_settling_time = float(settling_time) / 1000.0
+        except ValueError:
+            msg = f"The switch settling time must be a number in ms, not '{settling_time}'."
+            raise ValueError(msg) from None
+        if self.switch_settling_time < 0:
+            msg = f"The switch settling time must be 0 ms or more, not {settling_time} ms."
+            raise ValueError(msg)
+
+    def unconfigure(self) -> None:
+        """Open all relays at the end."""
         self.open_all()
-        # print("Closed channels: ", self.get_closed_channels())
-         
-    def apply(self):
-        # self.open_all()
-        channels_string = str(self.value)
 
-        # split channels for all defined delimiters and strip whitespaces, line feed, etc.
-        channels_list = re.split('|'.join(self.channel_delimiters), channels_string)
-        channels_list = [channel.strip() for channel in channels_list]
+    def apply(self) -> None:
+        """Close the channels of the sweep value."""
+        channel_list = self._parse_channel_list(str(self.value))
+        debug(f"Keysight B2200A closes the channels {channel_list}")
+        self.close_channel(channel_list)
 
-        # check whether the string has wrong characters. I don't check for the length of each channel, as this
-        # instrument accepts channels strings without the leading zeros.
-        if not all(channel.isnumeric() for channel in channels_list):
-            raise ValueError("Channels list '%s' contains unallowed characters. " % str(channels_list) +
-                             "Only digits, commas, semicolons, colons, or spaces are allowed.")
-        # for debug reasons
-        print("B2200 selected channels:", channels_list)
-        self.close_channel(",".join(channels_list))
+    def reach(self) -> None:
+        """Wait for the relays to settle."""
+        time.sleep(self.switch_settling_time)
 
-        # print("Closed channels:", self.get_closed_channels())
-        # print("Closed channels:", self.check_channels(self.value))
-
-    def reach(self):
-        time.sleep(self.switch_settling_time_s)
-        
-    def call(self):
+    def call(self) -> Any:  # noqa: ANN401 - the sweep value as it was set
+        """Return the applied sweep value."""
         return self.value
-        
-    """ here, convenience functions start """
 
-    def get_identification(self):
-        """
-        This function gets instrument's identification string.
-        Returns:
-            answer: str
-        """
-        self.port.write("*IDN?")
-        answer = self.port.read()
-        return answer
+    # ----------------------------------------------------------------------------------------------------------------
+    # Communication commands
 
-    def reset_channels(self):
-        """
-        This function resets the instrument.
-        Returns:
-            answer: str
-        """
-        self.port.write('*RST')
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
 
-    def open_all(self):
-        """
-        This function opens all relays.
-        Returns:
-            None
-        """
-        self.port.write(':OPEN:CARD ALL')
+    @command
+    def reset_channels(self) -> None:
+        """Reset the instrument (*RST), which opens all relays and sets the power-on configuration."""
+        self.port.write("*RST")
 
-    def close_channel(self, channels_to_close):
-        """
-        This function closes given channel string.
-        Args:
-            channels_to_close: string
+    @command
+    def open_all(self) -> None:
+        """Open all relays of all cards."""
+        self.port.write(":OPEN:CARD ALL")
 
-        Returns:
-            None
-        """
-        self.port.write(':CLOS (@%s)' % channels_to_close)
-    
-    def open_channel(self, channels_to_open):
-        """
-        This function closes given channel string.
-        Args:
-            channels_to_open: string
+    @command(kind="run")
+    def close_channel(self, channel_list: str) -> None:
+        """Close the channels of a comma-separated channel list such as "10101,10202"."""
+        self.port.write(f":CLOS (@{channel_list})")
 
-        Returns:
-            None
-        """
-        self.port.write(':OPEN (@%s)' % channels_to_open)
+    @command(kind="run")
+    def open_channel(self, channel_list: str) -> None:
+        """Open the channels of a comma-separated channel list such as "10101,10202"."""
+        self.port.write(f":OPEN (@{channel_list})")
 
-    def get_closed_channels(self):
-        """
-        This function gets closed channel list.
+    @command(returns=("closed_channels",), reads="state")
+    def get_closed_channels(self) -> str:
+        """Return the channel list of all closed channels in Auto Config mode (card 0), e.g. "@10101,10202"."""
+        return self.port.query(":CLOS:CARD? 0")
 
-        Returns:
-            answer: str
-        """
-        self.port.write(':CLOS:CARD? 0')
-        answer = self.port.read()
-        return answer
-    
-    def check_channels(self, channels):
-        """
-        This function closes given channel string.
-        Args:
-            channels: string
+    @command(returns=("closed_states",), reads="state")
+    def check_channels(self, channel_list: str) -> str:
+        """Return 1 for each closed and 0 for each open channel of the channel list, e.g. "1,0" for "10101,10102"."""
+        return self.port.query(f":CLOS? (@{channel_list})")
 
-        Returns:
-            answer: str
-        """
-        self.port.write(':CLOS? (@%s)' % channels)
-        answer = self.port.read()
-        return answer
+    # ----------------------------------------------------------------------------------------------------------------
+    # Helpers
+
+    @staticmethod
+    def _parse_channel_list(channels: str) -> str:
+        """Turn a sweep value such as "11011; 12011" into the channel list "11011,12011" of the instrument."""
+        channel_list = [channel.strip() for channel in re.split("|".join(CHANNEL_DELIMITERS), channels)]
+        if not all(channel.isnumeric() for channel in channel_list):
+            msg = (
+                f"The channels '{channels}' may contain only channel numbers separated by commas, semicolons or "
+                "colons, e.g. '11011; 12011'."
+            )
+            raise ValueError(msg)
+        return ",".join(channel_list)
