@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,34 +25,34 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+
 # SweepMe! driver
 # * Module: Switch
 # * Instrument: Keithley 707A
 
+"""SweepMe! driver for the Keithley 707A switching matrix."""
+
 from __future__ import annotations
 
-from EmptyDeviceClass import EmptyDevice
+from typing import Annotated, Any
+
+from pysweepme.commands import Selector, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Row = Annotated[str, Selector()]
+Column = Annotated[int, Selector()]
+Milliseconds = Annotated[int, Unit("ms")]
+
+MAX_CROSSPOINTS = 25
+"""The 707A takes at most 25 crosspoints in one close command."""
 
 
 class Device(EmptyDevice):
-    description = """
-        <p><strong>Usage:</strong></p>
-        <ul>
-        <li>Enter comma or semicolon separated configurations to close a crosspoint, e.g "A1,A4,C12" or "C3;D4".</li>
-        <li>Open means the relay is open/disconnected. No current will flow through. Closed means the relay is closed/
-        connected, and current will flow through.</li>
-        <li>All crosspoints will be opened before setting a new value.</li>
-
-        </ul>
-        <p>&nbsp;</p>
-        <p><strong>Known issues:</strong></p>
-        <p>In case SweepBox is used as Sweep value, comma-separated configurations can not be used at the moment as the 
-        comma is already used by the SweepBox to split the values to be set.</p>
-    """
+    """Driver for the Keithley 707A switching matrix."""
 
     def __init__(self) -> None:
         """Set up device parameters."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.shortname = "Keithley 707A"
 
@@ -71,22 +71,26 @@ class Device(EmptyDevice):
         #     Measurement parameters
         self.sweepmode: str = "Channels"
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
             "SweepMode": ["Channels"],
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.sweepmode = parameter["SweepMode"]
+        self.sweepmode = parameters.get("SweepMode", "Channels")
 
     def initialize(self) -> None:
         """Set Trigger on X."""
-        self.port.write("T4X")
+        self.set_trigger_on_x()
 
     def configure(self) -> None:
         """Clear all crosspoints."""
+        self.open_all_crosspoints()
+
+    def unconfigure(self) -> None:
+        """Open all channels."""
         self.open_all_crosspoints()
 
     def apply(self) -> None:
@@ -97,59 +101,58 @@ class Device(EmptyDevice):
         """
         self.open_all_crosspoints()
 
-        crosspoint_string = self.value.replace(";", ",")
+        crosspoint_string = str(self.value).replace(";", ",")
         self.close_crosspoints_by_string(crosspoint_string)
 
-    def unconfigure(self) -> None:
-        """Open all channels."""
-        self.open_all_crosspoints()
+    def call(self) -> str:
+        """Return the applied crosspoints; the state could be read with the U2,0X command."""
+        return str(self.value)
 
-    def call(self) -> None:
-        """Could return the current state of the matrix as a string via the U2,0X command."""
-        return self.value
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
 
-    """ Wrapped Functions """
+    @command
+    def set_trigger_on_x(self) -> None:
+        """Set the trigger to 'on X', so that every command is executed when its X arrives (T4X)."""
+        self.port.write("T4X")
 
+    @command
     def open_all_crosspoints(self) -> None:
         """Open all crosspoint relays."""
         self.port.write("P0X")
 
-    def close_crosspoints_by_string(self, command: str) -> None:
-        """Enable closing multiple crosspoints at once when given as comma-separated string like A8,C7,C12."""
+    @command
+    def close_crosspoints_by_string(self, crosspoints: str) -> None:
+        """Close the crosspoints of a comma-separated string like A8,C7,C12, in bundles of 25."""
         # The device can only handle 25 crosspoints at once
-        max_commands = 25
-        if len(command.split(",")) > max_commands:
-            crosspoints = command.split(",")
+        if len(crosspoints.split(",")) > MAX_CROSSPOINTS:
+            crosspoint_list = crosspoints.split(",")
 
-            for i in range(0, len(crosspoints), max_commands):
-                bundled_crosspoints = ",".join(crosspoints[i:i+max_commands])
+            for i in range(0, len(crosspoint_list), MAX_CROSSPOINTS):
+                bundled_crosspoints = ",".join(crosspoint_list[i : i + MAX_CROSSPOINTS])
                 self.port.write(f"C{bundled_crosspoints}X")
 
         else:
-            self.port.write(f"C{command}X")
+            self.port.write(f"C{crosspoints}X")
 
-    """Currently unused functions."""
-
-    def open_crosspoint(self, row: str, column: str | int) -> None:
+    @command
+    def open_crosspoint(self, row: Row, column: Column) -> None:
         """Open a crosspoint at a given row and column."""
-        command = f"N{row}{column}X"
-        self.port.write(command)
+        self.port.write(f"N{row}{column}X")
 
-    def close_crosspoint(self, row: str, column: str | int) -> None:
+    @command
+    def close_crosspoint(self, row: Row, column: Column) -> None:
         """Close a crosspoint at a given row and column."""
-        command = f"C{row}{column}X"
-        self.port.write(command)
+        self.port.write(f"C{row}{column}X")
 
-    def set_settling_time(self, settling_time_ms: int) -> None:
-        """Set the settling time for the switch."""
-        self.port.write(f"S{int(settling_time_ms)}X")
+    @command
+    def set_settling_time(self, settling_time: Milliseconds) -> None:
+        """Set the settling time of the relays in ms."""
+        self.port.write(f"S{int(settling_time)}X")
 
+    @command(returns=("matrix_state",), reads="state")
     def get_current_state(self) -> str:
-        """Get the current state of the matrix.
+        """Return the state of the matrix as the instrument sends it (U2,0X).
 
-        Need to set the data format first using the G command.
-        Currently not implemented, as the return matrix can be very large and would need to be transformed first.
-        Can be implemented for a measurement mode where the matrix is not reset at every apply command.
+        The data format must be set first with the G command; the answer can be very large and is not transformed.
         """
-        self.port.write("U2,0X")
-        return self.port.read()
+        return self.port.query("U2,0X")

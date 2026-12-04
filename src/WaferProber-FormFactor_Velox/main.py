@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -27,23 +27,27 @@
 
 # SweepMe! driver
 # * Module: WaferProber
-# * Instrument: Velox
+# * Instrument: FormFactor Velox
+
+"""SweepMe! driver for FormFactor Velox wafer probers."""
 
 from __future__ import annotations
 
 import contextlib
-from typing import Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
-from pysweepme import debug
-from pysweepme.EmptyDeviceClass import EmptyDevice
-from pysweepme.FolderManager import addFolderToPATH
-
-addFolderToPATH()
 import velox
+from pysweepme.commands import Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# SetExternalMode: R = remote control, which disables most of the Velox UI, L = local control
+ExternalMode = Literal["R", "L"]
+
+Degrees = Annotated[float, Unit("deg")]
 
 
 class Device(EmptyDevice):
-    """Driver class for Velox Wafer Prober Systems."""
+    """Driver for FormFactor Velox wafer probers."""
 
     NOTCH_DIRECTIONS: ClassVar[dict[int, str]] = {0: "down", 90: "left", 180: "up", 270: "right"}
     """Flat/notch orientation. Velox documents this under ':prob:waf:ori' as "0 is bottom, 90 equals left,
@@ -58,27 +62,30 @@ class Device(EmptyDevice):
     S = Separation, A = Align and T = Search."""
 
     def __init__(self) -> None:
-        """Initialize measurement and analysis parameter."""
-        EmptyDevice.__init__(self)
+        """Define the returned variables and the default connection."""
+        super().__init__()
 
         self.shortname = "Velox"
-        self.variables = ["Wafer", "Die", "Subsite"]  # defines as much variables you want
+        self.variables = ["Wafer", "Die", "Subsite"]
         self.units = ["", "", ""]
         self.plottype = [True, True, True]
         self.savetype = [True, True, True]
 
-        # Device Communication
+        # Device communication
         self.ip_address: str = "localhost"
         self.target_socket: int = 1412
         self.msg_server: velox.MessageServerInterface | None = None
 
-        # Position Parameters
+        # GUI parameters as given by the user
+        self.load_angle_label: Any = 0.0
+
+        # Position parameters
         self.loader_is_connected: bool = False
         self.load_angle: float = 0.0
-        """Angle in degrees to rotate the wafer during loading."""
+        """Angle in degrees to rotate the wafer during loading, converted in configure()."""
 
-        self.subsites: dict = {}
-        """Dictionary containing the subsite labels and their corresponding subsite number."""
+        self.subsites: dict[str, int] = {}
+        """Subsite labels and their subsite numbers."""
 
         self.sweep_mode_wafer: str = "Wafer table"
         self.current_wafer: str = ""
@@ -86,7 +93,7 @@ class Device(EmptyDevice):
         self.current_subsite: str = ""
 
     def __del__(self) -> None:
-        """Exit Velox Communication before instance is deleted."""
+        """Close the connection to Velox before the instance is deleted."""
         self.disconnect_from_velox()
 
     @staticmethod
@@ -94,28 +101,28 @@ class Device(EmptyDevice):
         """Return a placeholder to enter an IP address and socket."""
         return ["localhost", "IP:xxx.xxx.xxx.xxx; Port:xxxx"]
 
-    def set_GUIparameter(self) -> dict[str, float]:  # noqa: N802
-        """Define standard GUI parameter values."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
         return {
             "Load angle": 0.0,
-            "SweepValueWafer": ["Wafer table"],  # filled by module
+            "SweepValueWafer": ["Wafer table"],  # filled by the module
         }
 
-    def get_GUIparameter(self, parameter: dict[str, str]) -> None:  # noqa: N802
-        """Handle GUI parameter values."""
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the user's selections."""
         # Read with fallbacks: this also runs before the user has picked a port, and from pysweepme
         # scripts that hand over only some of the parameters.
-        self.handle_port_string(parameter.get("Port", ""))
-        self.load_angle = float(parameter.get("Load angle", "0.0"))
-        self.sweep_mode_wafer = parameter.get("SweepValueWafer", "Wafer table")
+        self.handle_port_string(parameters.get("Port", ""))
+        self.load_angle_label = parameters.get("Load angle", 0.0)
+        self.sweep_mode_wafer = parameters.get("SweepValueWafer", "Wafer table")
 
     def handle_port_string(self, port_string: str) -> None:
-        """Extract IP address and socket from port string."""
+        """Extract IP address and socket from the port string."""
         port_string = port_string.strip().lower()
         self.target_socket = 1412
 
         if not port_string:
-            # No port chosen yet. Reporting it here would mean raising from get_GUIparameter, which runs
+            # No port chosen yet. Reporting it here would mean raising from apply_gui_parameters, which runs
             # on every parameter edit; connect_to_velox raises a readable error when it is actually needed.
             self.ip_address = ""
         elif "localhost" in port_string:
@@ -130,23 +137,29 @@ class Device(EmptyDevice):
             self.ip_address = port_string.strip()
 
     def connect(self) -> None:
-        """Establish connection to Velox Software."""
+        """Connect to the Velox message server and check for a loader."""
         self.connect_to_velox()
         self.loader_is_connected = self.check_loader_status()
 
     def disconnect(self) -> None:
-        """Disconnect from Velox Software."""
+        """Disconnect from the Velox message server."""
         self.disconnect_from_velox()
 
     def configure(self) -> None:
-        """Prepare the device for the measurement."""
+        """Check the load angle, switch the loader to remote control and read the position."""
+        try:
+            self.load_angle = float(self.load_angle_label)
+        except (TypeError, ValueError):
+            msg = f"Load angle must be a number of degrees, not '{self.load_angle_label}'."
+            raise ValueError(msg) from None
+
         if self.loader_is_connected:
-            velox.SetExternalMode("R")  # Enable remote control for loader module
+            self.set_external_mode("R")
 
         self.update_current_position()
 
     def unconfigure(self) -> None:
-        """Reset the device after the measurement."""
+        """Move to separation or unload the wafer, and give the loader back to local control."""
         # If no wafer sweep was done or no loader is connected, move to separation without unload
         if self.sweep_mode_wafer == "Current wafer" or not self.loader_is_connected:
             self.separate()
@@ -154,7 +167,7 @@ class Device(EmptyDevice):
             self.unload_wafer()
 
         if self.loader_is_connected:
-            velox.SetExternalMode("L")  # Restore local mode
+            self.set_external_mode("L")
 
     def apply(self) -> None:
         """Move to the next selected wafer, die, and subsite."""
@@ -184,46 +197,10 @@ class Device(EmptyDevice):
         self.update_current_position()
         return self.current_wafer, self.current_die, self.current_subsite
 
-    "--- Wrapper Functions ---"
+    # --- Module hooks of the WaferProber module ---
 
-    def connect_to_velox(self) -> None:
-        """Connect to the Velox SDK."""
-        if self.msg_server is None:
-            if not self.ip_address:
-                msg = (
-                    "No port selected. Click 'Find Ports' and choose 'localhost' if Velox runs on this "
-                    "computer, or enter the address of the Velox PC as 'IP:xxx.xxx.xxx.xxx; Port:xxxx'."
-                )
-                raise ValueError(msg)
-
-            try:
-                self.msg_server = velox.MessageServerInterface(self.ip_address, self.target_socket).__enter__()
-            except Exception as e:
-                # Check if Velox software is running
-                if "The connection to the Velox Message Server was refused." in str(e):
-                    msg = "Unable to connect to Velox software. Please start Velox and try again."
-                    raise ConnectionError(msg) from e
-
-                if isinstance(e, OSError):
-                    # Any other socket-level failure, e.g. WinError 10049 for an address that does not
-                    # exist on this machine. On its own that error names neither the address nor the
-                    # Port field, which is the only thing the user can act on.
-                    msg = (
-                        f"Unable to reach the Velox message server at '{self.ip_address}:{self.target_socket}'. "
-                        "Check the Port field: use 'localhost' if Velox runs on this computer, or "
-                        "'IP:xxx.xxx.xxx.xxx; Port:xxxx' for a remote Velox PC."
-                    )
-                    raise ConnectionError(msg) from e
-
-                raise e
-
-    def disconnect_from_velox(self) -> None:
-        """Disconnect from Velox Software."""
-        if self.msg_server is not None:
-            self.msg_server.__exit__(None, None, None)
-            self.msg_server = None
-
-    def get_probeplan(self) -> tuple[list[str], list[str], list[str]]:
+    # check_driver: ignore DC004 - a hook of the WaferProber module
+    def get_probeplan(self) -> tuple[list[str], list[str], list[str]] | tuple[list[str], list[str]]:
         """Return selected wafers, dies, and subsites. The currently loaded wafermap in VeloxPro is used."""
         self.connect_to_velox()
 
@@ -235,64 +212,11 @@ class Device(EmptyDevice):
 
         if wafer:
             return wafer, dies, subsites
-        else:
-            # If only a single wafer is loaded, return only dies and subsites to avoid displaying an empty wafer label
-            return dies, subsites
 
-    def get_wafer_list(self) -> list[str]:
-        """Check if a loader is connected and return a list of all available wafers in its cassette."""
-        wafer = []
-        if self.check_loader_status():
-            status_strings = velox.GetCassetteStatus().split(";")
-            for status_string in status_strings:
-                # status_string: [0] Cassette, [1] Slot, [2] SlotStatus, [3] WaferIDStatus, [4] WaferID (if present)
-                slot_status = status_string.split(" ")[2]
+        # If only a single wafer is loaded, return only dies and subsites to avoid displaying an empty wafer label
+        return dies, subsites
 
-                if slot_status in ("Testing", "Present"):
-                    wafer_id = status_string.split(" ")[4]  # check here bc if slot is empty, this will fail
-                    wafer.append(wafer_id)
-
-            if not wafer:  # Cassette is empty, get only currently loaded wafer
-                wafer = [velox.GetWaferID()]
-
-        return wafer
-
-    def get_die_list(self) -> list[str]:
-        """Get a list of all selected dies on the current wafer in format x,y."""
-        dies = []
-        for n in range(1, velox.GetNumSelectedDies() + 1):
-            ret = velox.GetDieDataAsNum(n)
-            dies.append(f"{ret[1]},{ret[2]}")
-        return dies
-
-    def get_subsite_list(self) -> list[str]:
-        """Return a list of all enabled subsite labels. Update self.subsites."""
-        self.subsites = {}
-        subsite_number = 0
-        # GetDieInfo returns only the number of selected subsites, not the total number of subsites
-        while True:
-            try:
-                subdie_data = velox.GetSubDieData(subsite_number)
-            except IndexError:
-                # If no subdie label is defined, velox returns an IndexError. Use subsite number as placeholder label.
-                subdie_data = ["", "", "", str(subsite_number)]
-
-            except velox.SciException:
-                # End of subdie list reached
-                break
-
-            label = subdie_data[3]
-
-            status = velox.GetSubDieStatus(subsite_number)
-            if status == "E":  # Enabled
-                # Add the number to the label to ensure uniqueness, as Velox allows multiple subsites with the same label
-                # If no label is given, strip the whitespace.
-                self.subsites[f"#{subsite_number} {label}".strip()] = subsite_number
-
-            subsite_number += 1
-
-        return list(self.subsites.keys())
-
+    # check_driver: ignore DC004 - a hook of the WaferProber module
     def get_wafer_geometry(self) -> dict[str, Any]:
         """Return the physical geometry of the wafer map currently loaded in Velox.
 
@@ -329,6 +253,7 @@ class Device(EmptyDevice):
                 "origin": None,
             }
 
+            # The hook answers the module's dict, so it reads the Velox structures itself instead of through commands
             with contextlib.suppress(velox.SciException):
                 dims = velox.GetMapDims()
                 geometry["map_type"] = "wafer" if str(dims.MapType).upper().startswith("W") else "rectangle"
@@ -355,8 +280,8 @@ class Device(EmptyDevice):
                 geometry["origin"] = self.MAP_ORIGINS.get(int(velox.GetMapOrientation().Orientation))
 
             if all(value is None for value in geometry.values()):
-                msg = "Could not retrieve any wafer map geometry from Velox."
-                raise Exception(msg)
+                msg = "Could not read any wafer map geometry from Velox."
+                raise RuntimeError(msg)
 
             return geometry
         finally:
@@ -365,115 +290,7 @@ class Device(EmptyDevice):
             if opened_here:
                 self.disconnect_from_velox()
 
-    def check_loader_status(self) -> bool:
-        """Check if a loader is connected to the Velox software."""
-        loader_is_connected = True
-        try:
-            status = velox.GetProbingStatus()
-            if status == "Error":
-                loader_is_connected = False
-        except:
-            loader_is_connected = False
-
-        return loader_is_connected
-
-    def get_current_wafer(self) -> str:
-        """Return the current wafer ID."""
-        return str(velox.GetWaferID())
-
-    def get_current_die(self) -> str:
-        """Return the current die position in format [x,y]."""
-        self.update_current_position()
-        return self.current_die
-
-    def get_current_subsite(self) -> str:
-        """Return the current subsite number."""
-        self.update_current_position()
-        return self.current_subsite
-
-    def update_current_position(self) -> None:
-        """Return the current die position and subsite number."""
-        self.current_wafer = self.get_current_wafer()
-
-        ret = velox.ReadMapPosition2()
-        die_x = ret[0]
-        die_y = ret[1]
-        subsite = ret[4]
-
-        self.current_die = f"{die_x},{die_y}"
-        self.current_subsite = str(subsite)
-
-    def load_wafer(self, wafer: str, alignment_angle: float = 0) -> None:
-        """Checks if a wafer is loaded, unloads it if necessary, and loads the new wafer into the prober.
-
-        Currently untested.
-        """
-        slot_id = -1
-        port_id = -1
-
-        # find slot id for given wafer id
-        status_strings = velox.GetCassetteStatus().split(";")
-        for status_string in status_strings:
-            if status_string.split(" ")[2] == "Present":
-                wafer_id = status_string.split(" ")[4]
-                if wafer_id == wafer:
-                    port_id = int(status_string.split(" ")[0])
-                    slot_id = int(status_string.split(" ")[1])
-                    break
-
-        # TODO: Check if port_id must be chosen differently when using two cassettes
-        velox.LoadWafer(port_id, slot_id, str(alignment_angle))
-        # Perform wafer alignment on chuck
-        velox.ProcessWafer("Prober")
-
-    def unload_wafer(self) -> None:
-        """Unloads a wafer from the prober."""
-        # Cannot unload if no wafer on chuck
-        if self.get_current_wafer() == "":
-            return
-
-        if self.loader_is_connected:
-            try:
-                velox.UnloadWafer()
-            except velox.SciException as e:
-                # Double check if no wafer is present - unsure if this only occurs in demo mode
-                if "does not have a wafer" in str(e):
-                    pass
-                else:
-                    raise e
-
-    def step_to_die(self, position: str) -> None:
-        """Move to die with coordinates [x,y]."""
-        x, y = position.split(",")
-        ret = velox.StepNextDie(int(x), int(y))
-
-        new_x = ret[0]
-        new_y = ret[1]
-        new_subsite = ret[2]
-
-        self.current_die = f"{new_x},{new_y}"
-        self.current_subsite = str(new_subsite)
-
-    def step_to_subsite(self, subsite: str) -> None:
-        """Move to subsite with number subsite."""
-        subsite_number = self.subsites[subsite]
-        ret = velox.StepNextSubDie(subsite_number)
-        self.current_subsite = str(ret)
-
-    def contact(self) -> None:
-        """Raise the chuck to contact height, so the probes touch the wafer.
-
-        Implementing this function enables the 'Contact' button in the wafer-map panel.
-        """
-        velox.MoveChuckContact()
-
-    def separate(self) -> None:
-        """Lower the chuck to separation height, so the probes come off the wafer.
-
-        Implementing this function enables the 'Separate' button in the wafer-map panel.
-        """
-        velox.MoveChuckSeparation()
-
+    # check_driver: ignore DC004 - a hook of the WaferProber module
     def get_contact_state(self) -> bool:
         """Return whether the probes are currently in contact with the wafer.
 
@@ -489,3 +306,257 @@ class Device(EmptyDevice):
         finally:
             if opened_here:
                 self.disconnect_from_velox()
+
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the version of the Velox software."""
+        return str(velox.ReportSoftwareVersion())
+
+    @command
+    def set_external_mode(self, external_mode: ExternalMode) -> None:
+        """Switch Velox to remote control (R), which disables most of its UI, or back to local control (L)."""
+        velox.SetExternalMode(external_mode)
+
+    @command(returns=("probing_status",), reads="state")
+    def get_probing_status(self) -> str:
+        """Read the probing status of the station, e.g. AtFirstDie or Error."""
+        return str(velox.GetProbingStatus())
+
+    @command(returns=("cassette_status",), reads="state")
+    def get_cassette_status(self) -> str:
+        """Read cassette, slot, status and ID of every wafer in the cassettes, one entry per wafer separated by ';'."""
+        return str(velox.GetCassetteStatus())
+
+    @command(returns=("wafer",), reads="setpoint")
+    def get_current_wafer(self) -> str:
+        """Return the ID of the wafer on the chuck."""
+        return str(velox.GetWaferID())
+
+    @command(returns=("selected_dies",), reads="state")
+    def get_number_of_selected_dies(self) -> int:
+        """Read the number of dies of the wafer map that are selected for probing."""
+        return int(velox.GetNumSelectedDies())
+
+    @command(returns=("die_x", "die_y"), reads="state")
+    def get_die_coordinates(self, die_index: int) -> tuple[int, int]:
+        """Read column and row of a die of the wafer map by its index, counted from 1."""
+        die_data = velox.GetDieDataAsNum(die_index)
+        return int(die_data[1]), int(die_data[2])
+
+    @command(returns=("subsite_label",), reads="state")
+    def get_subsite_label(self, subsite_number: int) -> str:
+        """Read the label of a subsite, counted from 0; raises IndexError if the subsite has no label."""
+        return str(velox.GetSubDieData(subsite_number)[3])
+
+    @command(returns=("subsite_status",), reads="state")
+    def get_subsite_status(self, subsite_number: int) -> str:
+        """Read the status of a subsite, counted from 0: E enabled, D disabled."""
+        return str(velox.GetSubDieStatus(subsite_number))
+
+    @command(returns=("die_x", "die_y", "subsite_number"), reads="setpoint")
+    def get_map_position(self) -> tuple[int, int, int]:
+        """Read column and row of the current die and the current subsite (-1 if none is selected)."""
+        position = velox.ReadMapPosition2()
+        return int(position[0]), int(position[1]), int(position[4])
+
+    @command(kind="run")
+    def load_wafer_from_slot(self, loadport: int, slot: int, alignment_angle: Degrees) -> None:
+        """Load the wafer of a loadport and slot onto the chuck, rotated by the alignment angle."""
+        velox.LoadWafer(loadport, slot, str(alignment_angle))
+
+    @command
+    def process_wafer(self) -> None:
+        """Run the current recipe of the prober on the wafer, e.g. the wafer alignment."""
+        velox.ProcessWafer("Prober")
+
+    @command
+    def unload_wafer_to_slot(self) -> None:
+        """Unload the wafer from the chuck to the slot it came from."""
+        velox.UnloadWafer()
+
+    @command
+    def step_to_die(self, die: str) -> None:
+        """Move to the die with the coordinates 'x,y'."""
+        x, y = die.split(",")
+        position = velox.StepNextDie(int(x), int(y))
+        self.current_die = f"{position[0]},{position[1]}"
+        self.current_subsite = str(position[2])
+
+    @command
+    def step_to_subsite(self, subsite: str) -> None:
+        """Move to a subsite of the current die by its label of the probe plan, e.g. '#1 Subdie A'."""
+        if subsite not in self.subsites:
+            msg = f"Subsite '{subsite}' is not in the probe plan. Update the probe plan from Velox first."
+            raise ValueError(msg)
+        self.current_subsite = str(velox.StepNextSubDie(self.subsites[subsite])[0])
+
+    @command
+    def contact(self) -> None:
+        """Raise the chuck to contact height, so the probes touch the wafer.
+
+        Implementing this function enables the 'Contact' button in the wafer-map panel.
+        """
+        velox.MoveChuckContact()
+
+    @command
+    def separate(self) -> None:
+        """Lower the chuck to separation height, so the probes come off the wafer.
+
+        Implementing this function enables the 'Separate' button in the wafer-map panel.
+        """
+        velox.MoveChuckSeparation()
+
+    @command(returns=("loader_connected",), reads="state", composite=True)
+    def check_loader_status(self) -> bool:
+        """Return whether a loader is connected to Velox."""
+        try:
+            return bool(self.get_probing_status() != "Error")
+        except velox.SciException:
+            return False
+
+    @command(returns=("wafers",), reads="state", composite=True)
+    def get_wafer_list(self) -> list[str]:
+        """Return the IDs of the wafers in the loader cassette, or of the loaded wafer if the cassette is empty."""
+        wafers: list[str] = []
+        if not self.check_loader_status():
+            return wafers
+
+        for status_string in self.get_cassette_status().split(";"):
+            # status_string: [0] Cassette, [1] Slot, [2] SlotStatus, [3] WaferIDStatus, [4] WaferID (if present)
+            slot_status = status_string.split(" ")[2]
+            if slot_status in ("Testing", "Present"):
+                wafers.append(status_string.split(" ")[4])  # an empty slot has no wafer ID
+
+        if not wafers:  # Cassette is empty, get only currently loaded wafer
+            wafers = [self.get_current_wafer()]
+
+        return wafers
+
+    @command(returns=("dies",), reads="state", composite=True)
+    def get_die_list(self) -> list[str]:
+        """Return all selected dies of the current wafer in the format 'x,y'."""
+        dies = []
+        for die_index in range(1, self.get_number_of_selected_dies() + 1):
+            x, y = self.get_die_coordinates(die_index)
+            dies.append(f"{x},{y}")
+        return dies
+
+    @command(returns=("subsites",), reads="state", composite=True)
+    def get_subsite_list(self) -> list[str]:
+        """Return the labels of all enabled subsites and keep them for step_to_subsite."""
+        self.subsites = {}
+        subsite_number = 0
+        # GetDieInfo returns only the number of selected subsites, not the total number of subsites
+        while True:
+            try:
+                label = self.get_subsite_label(subsite_number)
+            except IndexError:
+                # Velox answers without a label if none is defined. Use the subsite number as placeholder label.
+                label = str(subsite_number)
+            except velox.SciException:
+                # End of subdie list reached
+                break
+
+            if self.get_subsite_status(subsite_number) == "E":
+                # Add the number to the label to ensure uniqueness, as Velox allows several subsites with the same
+                # label. If no label is given, strip the whitespace.
+                self.subsites[f"#{subsite_number} {label}".strip()] = subsite_number
+
+            subsite_number += 1
+
+        return list(self.subsites)
+
+    @command(returns=("die",), reads="setpoint", composite=True)
+    def get_current_die(self) -> str:
+        """Return the current die position in the format 'x,y'."""
+        self.update_current_position()
+        return self.current_die
+
+    @command(returns=("subsite",), reads="setpoint", composite=True)
+    def get_current_subsite(self) -> str:
+        """Return the current subsite number."""
+        self.update_current_position()
+        return self.current_subsite
+
+    @command(composite=True)
+    def load_wafer(self, wafer: str, alignment_angle: Degrees = 0.0) -> None:
+        """Load the wafer with the given ID from the cassette onto the chuck and align it."""
+        loadport = -1
+        slot = -1
+
+        # Find the slot of the wafer
+        for status_string in self.get_cassette_status().split(";"):
+            if status_string.split(" ")[2] == "Present" and status_string.split(" ")[4] == wafer:
+                loadport = int(status_string.split(" ")[0])
+                slot = int(status_string.split(" ")[1])
+                break
+
+        if slot < 0:
+            msg = f"Wafer '{wafer}' is not in the cassette. Check the cassette status in Velox."
+            raise ValueError(msg)
+
+        # With two cassettes, the loadport found here may not be the intended one
+        self.load_wafer_from_slot(loadport, slot, alignment_angle)
+        # Perform wafer alignment on chuck
+        self.process_wafer()
+
+    @command(composite=True)
+    def unload_wafer(self) -> None:
+        """Unload the wafer from the chuck, if there is one and a loader is connected."""
+        # Cannot unload if no wafer on chuck
+        if self.get_current_wafer() == "" or not self.loader_is_connected:
+            return
+
+        try:
+            self.unload_wafer_to_slot()
+        except velox.SciException as e:
+            # Velox may report a missing wafer although GetWaferID answered one, seen in demo mode
+            if "does not have a wafer" not in str(e):
+                raise
+
+    # --- Helpers ---
+
+    def update_current_position(self) -> None:
+        """Read the current wafer, die position and subsite number."""
+        self.current_wafer = self.get_current_wafer()
+        die_x, die_y, subsite = self.get_map_position()
+        self.current_die = f"{die_x},{die_y}"
+        self.current_subsite = str(subsite)
+
+    def connect_to_velox(self) -> None:
+        """Open the connection to the Velox message server, if it is not open yet."""
+        if self.msg_server is not None:
+            return
+
+        if not self.ip_address:
+            msg = (
+                "No port selected. Click 'Find Ports' and choose 'localhost' if Velox runs on this "
+                "computer, or enter the address of the Velox PC as 'IP:xxx.xxx.xxx.xxx; Port:xxxx'."
+            )
+            raise ValueError(msg)
+
+        try:
+            self.msg_server = velox.MessageServerInterface(self.ip_address, self.target_socket).__enter__()
+        except Exception as e:
+            if "The connection to the Velox Message Server was refused." in str(e):
+                msg = "Unable to connect to the Velox software. Start Velox and try again."
+                raise ConnectionError(msg) from e
+
+            if isinstance(e, OSError):
+                # Any other socket error, e.g. WinError 10049 for an address that does not exist on this computer.
+                msg = (
+                    f"Unable to reach the Velox message server at '{self.ip_address}:{self.target_socket}'. "
+                    "Check the Port field: use 'localhost' if Velox runs on this computer, or "
+                    "'IP:xxx.xxx.xxx.xxx; Port:xxxx' for a remote Velox PC."
+                )
+                raise ConnectionError(msg) from e
+
+            raise
+
+    def disconnect_from_velox(self) -> None:
+        """Close the connection to the Velox message server."""
+        if self.msg_server is not None:
+            self.msg_server.__exit__(None, None, None)
+            self.msg_server = None

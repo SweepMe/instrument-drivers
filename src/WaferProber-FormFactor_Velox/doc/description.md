@@ -10,8 +10,8 @@ reads the selected wafers, dies and subsites and steps through them, contacting 
 
 - The Velox software must be installed and running on the prober PC. The driver talks to its Message Server, so
   Velox has to be started before the measurement.
-- No additional Python packages have to be installed. The `velox` package ships with the driver in its `libs`
-  folder.
+- No additional Python packages have to be installed. The `velox` package ships with the driver in its
+  `libraries` folder.
 - The SweepMe! port manager is not used. The **Port** field carries the address of the Message Server instead of a
   COM or GPIB resource, and the default socket is `1412`.
 - A loader module is only required for wafer handling. Everything else works on a system without a loader.
@@ -47,6 +47,27 @@ is unloaded.
   - A plain address such as `192.168.0.10` is also accepted and uses socket `1412`.
 - **Load angle**: angle in degrees by which a wafer is rotated while it is loaded. Only has an effect on systems
   with a loader, as it is passed to the loader together with the load command.
+
+---
+
+### Communication commands:
+
+The driver offers these commands to pysweepme scripts and to the Instrument Control bench. Dies are given as `x,y`,
+subsites by their label of the probe plan, e.g. `#1 Subdie A`.
+
+- `get_identification()`: the version of the Velox software (`ReportSoftwareVersion`).
+- Moving: `step_to_die(die)`, `step_to_subsite(subsite)`, `contact()`, `separate()`.
+- Position: `get_current_wafer()`, `get_current_die()`, `get_current_subsite()`, `get_map_position()` (column, row
+  and subsite number).
+- Probe plan: `get_wafer_list()`, `get_die_list()`, `get_subsite_list()`, and the single reads they use:
+  `get_number_of_selected_dies()`, `get_die_coordinates(die_index)`, `get_subsite_label(subsite_number)`,
+  `get_subsite_status(subsite_number)`. Call `get_subsite_list()` before `step_to_subsite()`, as it fills the
+  subsite labels.
+- Loader: `check_loader_status()`, `get_probing_status()`, `get_cassette_status()`, `load_wafer(wafer,
+  alignment_angle)`, `unload_wafer()`, and the single commands `load_wafer_from_slot(loadport, slot,
+  alignment_angle)`, `process_wafer()`, `unload_wafer_to_slot()`.
+- `set_external_mode(external_mode)`: `R` for remote control, which disables most of the Velox UI, `L` for local
+  control.
 
 ---
 

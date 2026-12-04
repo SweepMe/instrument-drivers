@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -33,34 +33,29 @@
 # * Module: Switch
 # * Instrument: Keithley 707B
 
+"""SweepMe! driver for the Keithley 707B switching matrix."""
+
+from __future__ import annotations
 
 import re  # For regex / string validation
 import time
+from typing import Annotated, Any
 
-from EmptyDeviceClass import EmptyDevice
+from pysweepme.commands import Selector, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+ChannelList = Annotated[str, Selector()]
+
+ALLOWED_CHARACTERS = re.compile(r"[^a-zA-Z0-9\,\;\:\ ]")
+"""Matches a character that is not allowed in a channel list."""
 
 
 class Device(EmptyDevice):
-    description = """
-        <p><strong>Usage:</strong></p>
-        <ul>
-        <li>Enter comma separated configurations, e.g "1101; 1201; 1301".</li>
-        <li>Only certain cards have a bank. For cards without a bank, just put 1 for the bank number.</li>
-        <li>Open means the relay is open/disconnected. No current will flow through. Closed means the relay is closed/
-        connected, and current will flow through.</li>
-        <li>In the user manual (707B-901-01 Rev. B / January 2015) page 152 you can find how Matrix card channel 
-        specifiers are for this instrument.</li>
-
-        </ul>
-        <p>&nbsp;</p>
-        <p><strong>Known issues:</strong></p>
-        <p>In case SweepBox is used as Sweep value, comma-separated configurations can not be used at the moment as the 
-        comma is already used by the SweepBox to split the values to be set.</p>
-    """
+    """Driver for the Keithley 707B switching matrix."""
 
     def __init__(self) -> None:
         """Set up device parameters."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.shortname = "Keithley 707B"
 
@@ -78,21 +73,23 @@ class Device(EmptyDevice):
         self.savetype = [True]
 
         # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.device: str = ""
         self.sweepmode: str = "Channels"
         self.switch_settling_time_s: float = 0.004
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
             "SweepMode": ["Channels"],
             "Switch settling time in ms": 20,  # 4 ms switching time for the 3730 latching electromechanical relays
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.device = parameter["Device"]
-        self.switch_settling_time_s = float(parameter["Switch settling time in ms"]) / 1000
-        self.sweepmode = parameter["SweepMode"]
+        self.gui_parameters = parameters
+        self.device = parameters.get("Device", "")
+        self.sweepmode = parameters.get("SweepMode", "Channels")
 
     def initialize(self) -> None:
         """Initialize the device."""
@@ -101,17 +98,17 @@ class Device(EmptyDevice):
         self.clear_dataqueue()
         self.reset_channels()
 
-    def apply(self) -> None:
-        """Set new relay configuration."""
-        self.open_all()
-
-        channels = str(self.value)
-        if bool(re.compile(r"[^a-zA-Z0-9\,\;\:\ ]").search(channels)):
-            msg = ("Channel list contains unallowed characters. Only digits, commas, semicolons, colons, or spaces are "
-                   "allowed. Some cards use letters.")
+    def configure(self) -> None:
+        """Convert and check the switch settling time."""
+        settling_time = self.gui_parameters.get("Switch settling time in ms", 20)
+        try:
+            self.switch_settling_time_s = float(settling_time) / 1000
+        except (ValueError, TypeError) as e:
+            msg = f"Switch settling time must be a number in ms, not '{settling_time}'."
+            raise ValueError(msg) from e
+        if self.switch_settling_time_s < 0:
+            msg = f"Switch settling time must not be negative, not {settling_time} ms."
             raise ValueError(msg)
-
-        self.exclusiveclose_channel(channels)
 
     def unconfigure(self) -> None:
         """Restore the initial state of the device."""
@@ -119,61 +116,83 @@ class Device(EmptyDevice):
         self.clear_dataqueue()
         self.open_all()
 
+    def apply(self) -> None:
+        """Set new relay configuration."""
+        self.open_all()
+
+        channels = str(self.value)
+        if ALLOWED_CHARACTERS.search(channels):
+            msg = (
+                f"Channel list '{channels}' contains characters that are not allowed. Only digits, commas, "
+                "semicolons, colons, or spaces are allowed. Some cards use letters."
+            )
+            raise ValueError(msg)
+
+        self.exclusiveclose_channel(channels)
+
     def reach(self) -> None:
         """Wait for the switch to settle. Could be done with OPC command instead."""
         time.sleep(self.switch_settling_time_s)
 
     def call(self) -> str:
         """Return the applied state of the matrix as string."""
-        return self.value
+        return str(self.value)
 
-    """ here, convenience functions start """
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
 
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Get the identification string of the device."""
-        self.port.write("*IDN?")
-        return self.port.read()
+        return self.port.query("*IDN?")
 
+    @command(returns=("operation_complete",), reads="state")
     def get_operation_complete(self) -> str:
-        """Get the operation complete status of the device."""
-        self.port.write("*OPC?")
-        return self.port.read()
+        """Return '1' when all pending operations are complete (*OPC?)."""
+        return self.port.query("*OPC?")
 
+    @command
     def open_all(self) -> None:
-        """This function opens all relays."""
+        """Open all relays."""
         self.port.write('channel.open("allslots")')
 
+    @command
     def exclusiveclose_channel(self, channels_to_close: str) -> None:
-        """This function closes given channel string."""
-        self.port.write('channel.close("%s")' % channels_to_close)
+        """Close the given channels, e.g. '1101, 1201', and open all others."""
+        self.port.write(f'channel.close("{channels_to_close}")')
 
+    @command
     def open_channel(self, channels_to_open: str) -> None:
-        """This function opens given channel string."""
-        self.port.write('channel.open("%s")' % channels_to_open)
+        """Open the given channels, e.g. '1101, 1201'."""
+        self.port.write(f'channel.open("{channels_to_open}")')
 
+    @command(returns=("closed_channels",), reads="state")
     def get_closed_channels(self) -> str:
         """Return the closed channels."""
-        self.port.write('print(channel.getclose("allslots"))')
-        return self.port.read()
+        return self.port.query('print(channel.getclose("allslots"))')
 
-    def check_channels(self, channel: str) -> str:
-        """Return the state of the given channel."""
-        self.port.write('print(channel.getstate("%s"))' % channel)
-        return self.port.read()
+    @command(returns=("channel_state",), reads="state")
+    def check_channels(self, channel: ChannelList) -> str:
+        """Return the state of the given channels."""
+        return self.port.query(f'print(channel.getstate("{channel}"))')
 
+    @command
     def reset_channels(self) -> None:
-        """Reset all channels."""
+        """Reset all channels to their default settings."""
         self.port.write('channel.reset("allslots")')
 
+    @command
     def clear_errorqueue(self) -> None:
         """Clear the error queue."""
         self.port.write("errorqueue.clear()")
 
+    @command
     def clear_dataqueue(self) -> None:
         """Clear the data queue."""
         self.port.write("dataqueue.clear()")
 
+    # check_driver: ignore DC008 - switching the beeper on belongs to the beep, both are one action for the user
+    @command(composite=True)
     def beep(self) -> None:
-        """Beep the device."""
+        """Switch the beeper on and beep for 2 s at 2400 Hz."""
         self.port.write("beeper.enable = beeper.ON")
         self.port.write("beeper.beep(2, 2400)")
