@@ -1,0 +1,73 @@
+# driver: Switch-LandgrafHLL_LA-1xx
+# parameter: Address = 5
+# parameter: SweepMode = 'None'
+# parameter: Diameter in mm = 14.5
+# parameter: RS-232 protocol = 'Basic mode'
+# parameter:  = None
+# parameter: Rate unit = 'ml / min'
+# parameter: Rate = '-12.5'
+# parameter:   = None
+# parameter: Volume unit = 'µl'
+# parameter: Volume = '3.25'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-LandgrafHLL_LA-1xx'
+parameters	O	variables=['Rate', 'Volume', 'Volume, infused', 'Volume, withdrawn', 'is finished']
+parameters	O	units=['ml / min', 'µl', 'µl', 'µl', '']
+port	P	EOL=''
+port	P	baudrate=19200
+port	P	timeout=1
+initialize	W	05PHN2\r
+initialize	R	05S
+initialize	W	05FUN STP\r
+initialize	R	05S
+initialize	W	05PHN1\r
+initialize	R	05S
+initialize	W	05FUN RAT\r
+initialize	R	05S
+initialize	W	05DIA14.50\r
+initialize	R	05S
+initialize	W	05VOLUL\r
+initialize	R	05S
+initialize	W	05RAT0UH\r
+initialize	R	05S
+initialize	W	05VOL0\r
+initialize	R	05S
+configure	W	05DIRWDR\r
+configure	R	05S
+configure	W	05RAT12.5MM\r
+configure	R	05S
+configure	W	05VOL3.25\r
+configure	R	05S
+p1.start	W	05STP\r
+p1.start	R	05S
+p1.start	W	05STP\r
+p1.start	R	05S
+p1.start	W	05VOLINF\r
+p1.start	R	05S
+p1.start	W	05VOLWDR\r
+p1.start	R	05S
+p1.start	W	05RUN\r
+p1.start	R	05S
+p1.measure	W	05DIS\r
+p1.measure	R	05SI1.250W0.500UL
+p1.measure	W	05RAT\r
+p1.measure	R	05S12.50MM
+p1.measure	W	05VOL\r
+p1.measure	R	05S3.250UL
+p1.measure	W	05DIS\r
+p1.measure	R	05SI1.250W0.500UL
+p1.measure	W	05DIS\r
+p1.measure	R	05SI1.250W0.500UL
+p1.call	V	[12.5, 3.25, 1.25, 0.5, True]
+unconfigure	W	05STP\r
+unconfigure	R	05S
+unconfigure	W	05STP\r
+unconfigure	R	05S
