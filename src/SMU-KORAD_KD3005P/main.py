@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2022, 2024 SweepMe! GmbH (sweep-me.net)
-# 
+#
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,150 +26,169 @@
 # SOFTWARE.
 
 
-# SweepMe! device class
-# Type: SMU
-# Device: KORAD KD3005P
+# SweepMe! driver
+# * Module: SMU
+# * Instrument: KORAD KD3005P
 
+from __future__ import annotations
 
 import time
-from pysweepme.ErrorMessage import error
+from typing import Any
+
+from pysweepme.commands import command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import error
+
+SWEEP_MODES = ["Voltage in V", "Current in A"]
+# the answers have a fixed length and no terminator
+ANSWER_LENGTH = 5
+IDENTIFICATION_WAIT_S = 0.1
+
 
 class Device(EmptyDevice):
+    """Driver for the KORAD KD3005P power supply."""
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Define the port and the variables."""
+        super().__init__()
+
         self.shortname = "KD3005P"
-        
+
         self.variables = ["Voltage", "Current"]
         self.units = ["V", "A"]
-        self.plottype = [True, True]  # True to plot data
-        self.savetype = [True, True]  # True to save data
+        self.plottype = [True, True]
+        self.savetype = [True, True]
 
         self.port_manager = True
         self.port_types = ["COM"]
-        
         self.port_properties = {
             "timeout": 0.2,
             "EOL": "",
             "baudrate": 9600,
             "delay": 0.05,
             "Exception": False,
-            }
+        }
 
         self.commands = {
-                        "Voltage [V]": "VSET",  # remains for compatibility reasons
-                        "Current [A]": "ISET",  # remains for compatibility reasons
-                        "Voltage in V": "VSET",
-                        "Current in A": "ISET",
-                        }
+            "Voltage [V]": "VSET",  # remains for compatibility reasons
+            "Current [A]": "ISET",  # remains for compatibility reasons
+            "Voltage in V": "VSET",
+            "Current in A": "ISET",
+        }
 
-    def set_GUIparameter(self):
-        
-        gui_parameter = {
-                        "SweepMode": ["Voltage in V", "Current in A"],
-                        "RouteOut": ["Front"],
-                        "Compliance": 0.1,
-                        }
-                        
-        return gui_parameter
-                                 
-    def get_GUIparameter(self, parameter={}):
+        self.source: str = "Voltage in V"
+        self.protection: Any = 0.1
+        self.v: float = float("nan")
+        self.i: float = float("nan")
 
-        self.source = parameter['SweepMode']
-        self.protection = parameter['Compliance']
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": SWEEP_MODES,
+            "RouteOut": ["Front"],
+            "Compliance": 0.1,
+        }
 
-    def initialize(self):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store sweep mode and compliance."""
+        self.source = str(parameters.get("SweepMode", "Voltage in V"))
+        self.protection = parameters.get("Compliance", 0.1)
 
-        identifier = self.get_identification()
-        # print("Identifier:", identifier)
+    def initialize(self) -> None:
+        """Check the sweep mode and read the identification."""
+        if self.source not in self.commands:
+            msg = f"SweepMode '{self.source}' is not supported. Use one of {SWEEP_MODES}."
+            raise ValueError(msg)
+        self.get_identification()
 
-    def configure(self):
+    def configure(self) -> None:
+        """Set the compliance: the current limit when sourcing voltage, the voltage limit when sourcing current."""
         if self.source.startswith("Voltage"):
-            self.port.write("ISET1:%1.2f" % float(self.protection))
-        elif self.source.startswith("Current"):
-            self.port.write("VSET1:%1.2f" % float(self.protection))
+            self.set_current(float(self.protection))
+        else:
+            self.set_voltage(float(self.protection))
 
-    def poweron(self):
-        self.set_output(1)
-        
-    def poweroff(self):
-        self.set_output(0)
+    def poweron(self) -> None:
+        """Switch the output on."""
+        self.set_output(True)
 
-    def apply(self):
-        self.port.write(self.commands[self.source] + "1:%1.2f" % float(self.value))
+    def poweroff(self) -> None:
+        """Switch the output off."""
+        self.set_output(False)
 
-    def measure(self):        
+    def apply(self) -> None:
+        """Set the sweep value."""
+        if self.commands[self.source] == "VSET":
+            self.set_voltage(float(self.value))
+        else:
+            self.set_current(float(self.value))
 
-        self.port.write("IOUT1?")
-        answer = self.port.read(5)
-        try:
-            self.i = float(answer)
-            
-        except:
-            error()
-            self.port.write("IOUT1?")
-            answer = self.port.read(5)
-            try:
-                self.i = float(answer)
-            except:
-                error()
-                self.i = float('nan')
+    def measure(self) -> None:
+        """Read current and voltage."""
+        self.i = self.get_current()
+        self.v = self.get_voltage()
 
-        self.port.write("VOUT1?")   
-        answer = self.port.read(5)
-        try:
-            self.v = float(answer)
-        except:
-            error()
-            self.port.write("VOUT1?")   
-            answer = self.port.read(5)
-            try:
-                self.v = float(answer)
-            except:
-                error()
-                self.v = float('nan')   
-
-    def call(self):
+    def call(self) -> list[float]:
+        """Return voltage and current."""
         return [self.v, self.i]
 
-    # wrapped commands start here
+    def _query_float(self, query: str) -> float:
+        """Send a query and return the number of its answer; it is retried once, then NaN is returned."""
+        for _ in range(2):
+            self.port.write(query)
+            answer = self.port.read(ANSWER_LENGTH)
+            try:
+                return float(answer)
+            except ValueError:
+                error()
+        return float("nan")
 
-    def get_identification(self):
+    # --- Commands ---
 
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification."""
         self.port.write("*IDN?")
-        time.sleep(0.1)
+        time.sleep(IDENTIFICATION_WAIT_S)
         # When using Virtual COM port, a \x00 character is at the end of the message that cannot be printed
-        identifier = self.port.read(self.port.in_waiting()).replace("\x00", "")
-        return identifier
+        return self.port.read(self.port.in_waiting()).replace("\x00", "")
 
-    def get_voltage_limit(self):
+    @command
+    def set_voltage(self, voltage: float) -> None:
+        """Set the voltage in V; when sourcing current, this is the voltage limit."""
+        self.port.write(f"VSET1:{float(voltage):1.2f}")
+
+    @command
+    def set_current(self, current: float) -> None:
+        """Set the current in A; when sourcing voltage, this is the current limit."""
+        self.port.write(f"ISET1:{float(current):1.2f}")
+
+    @command(returns=("voltage_limit",), reads="setpoint")
+    def get_voltage_limit(self) -> float:
+        """Return the set voltage in V."""
         self.port.write("VSET1?")
-        vset = float(self.port.read(5))
-        return vset
+        return float(self.port.read(ANSWER_LENGTH))
 
-    def get_current_limit(self):
+    @command(returns=("current_limit",), reads="setpoint")
+    def get_current_limit(self) -> float:
+        """Return the set current in A."""
         self.port.write("ISET1?")
-        iset = float(self.port.read(6)[:-1])
-        return iset
+        return float(self.port.read(ANSWER_LENGTH + 1)[:-1])
 
-    def set_output(self, state):
-        """
-        Sets the output state of the power supply to On or Off.
-
-        Args:
-            state: 1 or True -> On, 0 or False -> Off
-        """
-
-        if state is False:
-            state = 0
-        elif state is True:
-            state = 1
-
-        if state not in [0, 1]:
-            msg = "Argument 'state' must be 0 (off) or 1 (on)."
+    @command
+    def set_output(self, output: bool) -> None:
+        """Switch the output on (True or 1) or off (False or 0)."""
+        if output not in [0, 1]:  # True and False compare equal to 1 and 0
+            msg = "Argument 'output' must be 0 (off) or 1 (on)."
             raise ValueError(msg)
+        self.port.write(f"OUT{int(output)}")
 
-        self.port.write("OUT%i" % state)
+    @command(returns=("voltage",), reads="measurement")
+    def get_voltage(self) -> float:
+        """Return the measured voltage in V, or NaN if the answer is no number twice."""
+        return self._query_float("VOUT1?")
+
+    @command(returns=("current",), reads="measurement")
+    def get_current(self) -> float:
+        """Return the measured current in A, or NaN if the answer is no number twice."""
+        return self._query_float("IOUT1?")

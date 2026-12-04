@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2019 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2019-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,123 +25,99 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Manual: https://www.idealvac.com/files/ManualsII/Pfeiffer_MultiGauge256A_OpInstructions.pdf
 
-# SweepMe! device class
-# Type: Logger
-# Device: Pfeiffer Vacuum TPGxxx
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Pfeiffer Vacuum TPGxxx
 
+from __future__ import annotations
 
-import time
+from typing import Annotated, Any
 
-from EmptyDeviceClass import EmptyDevice
+from pysweepme.commands import Range, Selector, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+NUMBER_OF_CHANNELS = 6
+ENQ = chr(0x05)
+# The device returns a status as the first digit
+STATUS = {
+    0: "OK",
+    1: "Underrange",
+    2: "Overrange",
+    3: "Sensor error",
+    4: "Sensor off",
+    5: "No sensor",
+    6: "Identification error",
+}
+# a gauge channel of the controller; TPG 25x have one or two, TPG 256 A and TPG 366 six
+Channel = Annotated[int, Selector(), Range(1, NUMBER_OF_CHANNELS)]
+
 
 class Device(EmptyDevice):
-    """
-    <h3>Pfeiffer vacuum Multi Gauge TPGxxx</h3>
-    <p>Supported models: TPG 251 A, TPG 252 A,&nbsp;TPG 256 A,&nbsp;TPG 361,&nbsp;TPG 362,&nbsp;TPG 366,&nbsp;</p>
-    <p><strong>Usage:</strong></p>
-    <p>This driver can be used with controllers for one, two, or six channels. As default, only the first channel is read out. Select further channels to be read out according to the channels your controller provides.</p>
-    <p><strong>Manual:</strong>&nbsp;</p>
-    <p>TPG256A:&nbsp;<a href="https://www.idealvac.com/files/ManualsII/Pfeiffer_MultiGauge256A_OpInstructions.pdf">https://www.idealvac.com/files/ManualsII/Pfeiffer_MultiGauge256A_OpInstructions.pdf</a></p>
-    """
+    """Driver for the Pfeiffer Vacuum TPG 25x and TPG 36x gauge controllers."""
 
-    def __init__(self):
-
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the port and the variables of the first channel."""
+        super().__init__()
 
         self.shortname = "TPGxxx"
 
         self.port_manager = True
         self.port_types = ["COM"]
-        self.port_properties = {"EOLread": "\r\n",
-                                "timeout": 1,
-                                "baudrate": 9600,
-                                "bytesize": 8,
-                                "stopbits": 1,
-                                }
-                                
-        # The device returns a status as the first digit according to this dict
-        self.status = {
-                        0:"OK",
-                        1:"Underrange",
-                        2:"Overrange",
-                        3:"Sensor error",
-                        4:"Sensor off",
-                        5:"No sensor",
-                        6:"Identification error"
-                      }
+        self.port_properties = {
+            "EOLread": "\r\n",
+            "timeout": 1,
+            "baudrate": 9600,
+            "bytesize": 8,
+            "stopbits": 1,
+        }
 
-       
-    def set_GUIparameter(self):
+        self.status = STATUS
 
-        GUIparameter = {}
-        
-        for i in range(6): 
-        
-            j = i + 1
-            
-            GUIparameter["Use Channel %i" % j] = (True if j == 1 else False)
-            GUIparameter["Channel %i" % j] = "Ch %i" % j
- 
-        return GUIparameter
+        self.channels: list[int] = [1]
+        self.variables = ["Ch 1 pressure", "Ch 1 status"]
+        self.units = ["mbar", ""]
+        self.plottype = [True, True]
+        self.savetype = [True, True]
 
-    def get_GUIparameter(self, parameter={}):
-           
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return a check box and a name for each channel; only channel 1 is used by default."""
+        gui_parameters: dict[str, Any] = {}
+        for channel in range(1, NUMBER_OF_CHANNELS + 1):
+            gui_parameters[f"Use Channel {channel}"] = channel == 1
+            gui_parameters[f"Channel {channel}"] = f"Ch {channel}"
+        return gui_parameters
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Set a pressure and a status variable for each used channel."""
+        self.channels = []
         self.variables = []
         self.units = []
         self.plottype = []
         self.savetype = []
-        self.pressure_values = []
-        self.status_values = []
-        self.channels = []
 
-        for i in range(6):
-            
-            j = i + 1
-
-            if parameter["Use Channel %i" % j]:
-            
-                self.channels.append(j)
-                
-                self.variables.append(parameter["Channel %i" % j] + " pressure")
-                self.variables.append(parameter["Channel %i" % j]  + " status")
+        for channel in range(1, NUMBER_OF_CHANNELS + 1):
+            if parameters.get(f"Use Channel {channel}", channel == 1):
+                name = str(parameters.get(f"Channel {channel}", f"Ch {channel}"))
+                self.channels.append(channel)
+                self.variables += [f"{name} pressure", f"{name} status"]
                 self.units += ["mbar", ""]
                 self.plottype += [True, True]
                 self.savetype += [True, True]
-                
-                # Variables need to be initialized in order to  loop during call()
-                self.pressure_values += [float('nan'), float('nan')]
-                self.status_values += ["", ""]
 
+    def call(self) -> list[Any]:
+        """Return pressure and status of each used channel."""
+        values: list[Any] = []
+        for channel in self.channels:
+            status, pressure = self.get_pressure(channel)
+            values += [pressure, status]
+        return values
 
-    def initialize(self):
-        pass
-        # print(self.variables[0])
-        # self.variables[0] = self.channel1
-        # print(self.variables[0])
-
-    def call(self):
-        
-        # Empty list to be filled with values
-        varlist = []
-                  
-        for i in self.channels:
-        
-            self.port.write(f"PR{i}\r")
-            self.port.read()
-            self.port.write(chr(0x05)) # send ENQ
-            readout = self.port.read()
-            #print(readout)
-            
-            status, pressure = readout.split(',')
-            
-            # append the pressure value
-            varlist.append(float(pressure))
-            
-            # append the status value
-            varlist.append(self.status[int(status)])
-            
-        return varlist
-
-
+    @command(returns=("status", "pressure"), reads="measurement")
+    def get_pressure(self, channel: Channel) -> tuple[str, float]:
+        """Return the status text and the pressure in mbar of a channel, 1 to 6."""
+        self.port.write(f"PR{int(channel)}\r")
+        self.port.read()  # acknowledge
+        self.port.write(ENQ)
+        status, pressure = self.port.read().split(",")
+        return STATUS.get(int(status), f"Unknown status {status}"), float(pressure)

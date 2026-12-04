@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
+#
 # Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
-# 
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -29,6 +29,8 @@
 # * Module: Robot
 # * Instrument: Dobot MG400
 
+"""SweepMe! driver for the Dobot MG400 robot arm, controlled over its TCP/IP remote interface."""
+
 from __future__ import annotations
 
 import importlib
@@ -36,23 +38,33 @@ import json
 import select
 import socket
 import time
-from typing import Any
+from typing import Annotated, Any, ClassVar
 
-from pysweepme.FolderManager import addFolderToPATH
+from pysweepme import EmptyDevice, addFolderToPATH, debug
+from pysweepme.commands import CommandError, Range, Unit, command
+
 addFolderToPATH()
 
-import dobot_alarms
-import dobot_api
+import dobot_alarms  # noqa: E402 - found through the libs folder added to the path above
+import dobot_api  # noqa: E402 - found through the libs folder added to the path above
 
 # SweepMe! reloads this file automatically when it changes, but modules from the libs folder stay cached in
 # sys.modules. Reload them here so that a driver update does not run with stale library code.
 importlib.reload(dobot_alarms)
 importlib.reload(dobot_api)
 
-from pysweepme.EmptyDeviceClass import EmptyDevice
-
-
+# Log every command sent to and every reply received from the robot.
 DEBUG_MODE: bool = False
+
+Millimetres = Annotated[float, Unit("mm")]
+Degrees = Annotated[float, Unit("°")]
+Kilograms = Annotated[float, Unit("kg")]
+Seconds = Annotated[float, Unit("s")]
+Percent = Annotated[int, Unit("%")]
+CollisionLevel = Annotated[int, Range(0, 5)]
+
+# The home position of the 'Go home' movement, fixed in the driver: x, y, z in mm and r in deg
+HOME_POSITION: tuple[float, float, float, float] = (350.0, 0.0, 0.0, 0.0)
 
 
 class DobotConnectionError(Exception):
@@ -63,40 +75,44 @@ class DobotTimeoutError(Exception):
     """Raised when the robot does not reply to a command within the timeout."""
 
 
-class DobotResponseError(Exception):
-    """Raised when the robot replies to a command with a non-zero error code."""
+class DobotResponseError(CommandError):
+    """Raised when the robot replies to a command with a non-zero error code, which is kept in `code`."""
+
+
+class DobotMotionError(Exception):
+    """Raised when a movement fails or is interrupted, e.g. by a collision or an alarm."""
 
 
 class Device(EmptyDevice):
     """Driver to control a Dobot MG400 robotic arm."""
 
-    # needs to be defined for Robot drivers to define the variables and default values for the axes section
-    axes = {
-    "x": {
-        "Value": 350.0
-        },
-    "y": {
-        "Value": 0.0
-        },
-    "z": {
-        "Value": 0.0
-        },
-    "r": {
-        "Value": 0.0
-        },
+    # the axes of the Robot module with their default values
+    axes: ClassVar[dict[str, dict[str, float]]] = {
+        "x": {"Value": 350.0},
+        "y": {"Value": 0.0},
+        "z": {"Value": 0.0},
+        "r": {"Value": 0.0},
     }
 
-    actions = ["go_home"]
+    actions: ClassVar[list[str]] = ["go_home"]
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Define the returned variables and the default settings."""
+        super().__init__()
+
         self.shortname = "MG400"  # short name will be shown in the sequencer
-            
-        self.reach_position_timeout = 30.0
 
-        self._last_xyzr = (None, None, None, None)
+        self.variables = ["x", "y", "z", "r"]
+        self.units = ["mm", "mm", "mm", "°"]
+        self.plottype = [True, True, True, True]
+        self.savetype = [True, True, True, True]
+
+        # the driver opens its own TCP connections to the dashboard (29999) and motion (30003) ports
+        self.port_manager = False
+
+        self.reach_position_timeout: float = 30.0
+
+        self._last_xyzr: tuple[float | None, float | None, float | None, float | None] = (None, None, None, None)
 
         # Set when a movement fails (collision, timeout, alarm). Used to skip the 'go home at end' movement,
         # so that the robot pauses where it stopped instead of moving through a possibly blocked path.
@@ -106,17 +122,16 @@ class Device(EmptyDevice):
         # because the Sync() reply of the robot can arrive while the robot is still moving.
         self._last_target: tuple[float, float, float, float] | None = None
 
-        # Measurement Parameters
-        self.variables: list[str] = []
-        self.units: list[str] = []
-        self.plottype: list[bool] = []
-        self.savetype: list[bool] = []
+        # set by the Robot module before apply(): axis -> new value
+        self.sweepvalues: dict[str, Any] = {}
 
-        # Communication Parameters
+        # Communication
         self.port_string: str = ""
-        self.api_dashboard: DobotDashboard
-        self.api_move: DobotMove
+        self.api_dashboard: DobotDashboard | None = None
+        self.api_move: DobotMove | None = None
 
+        # GUI parameters as handed over, and the values converted from them in configure()
+        self.gui_parameters: dict[str, Any] = {}
         self.length_unit: str = "mm"
         self.go_home_start: bool = False
         self.go_home_end: bool = False
@@ -124,72 +139,54 @@ class Device(EmptyDevice):
         self.payload_weight: float = 0.0
         self.payload_x_offset: float = 0.0
         self.payload_y_offset: float = 0.0
-        self.collision_level: str = "5"
+        self.collision_level: int = 5
 
         self.acceleration_factor: int = 10
         self.global_speed_factor: int = 100
-        self.speed_factor: str = "10"
+        self.speed_factor: int = 10
 
         self.use_jump_mode: bool = False
         self.movement_height: float = 0.0
-            
-    def set_GUIparameter(self) -> dict[str, Any]:
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
         return {
             "Port": "192.168.1.6",  # Standard IP of first Ethernet port
             "Unit": ["mm"],
-            # "Reach position": True,
-            "Collision level": ["5", "4", "3", "2", "1", "0"],  # TODO: turn
+            "Collision level": ["5", "4", "3", "2", "1", "0"],
             "Acceleration factor": 10,
             "Global speed factor": 100,
             "Speed factor": "10",
             "": None,  # Empty line
             "Payload": None,  # Section label
             "Payload weight in kg": 0.0,
-            # "Payload inertia in kgm²": 0.0,
             "Payload x offset": 0.0,
             "Payload y offset": 0.0,
-            # "Payload z offset": 0.0,
             " ": None,  # Another empty line with a different empty key
             "Jump": None,  # Section label
             "Use jump mode": False,
             "Movement height": 0.0,
-            "  ": None,   # Another empty line with a different empty key
-
+            "  ": None,  # Another empty line with a different empty key
             "GoHomeStart": True,
             "GoHomeEnd": True,
         }
 
-    def get_GUIparameter(self, parameter: dict[str, Any]) -> None:
-        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.port_string = parameter["Port"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI values; they are converted in configure()."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", "192.168.1.6")
 
-        self.length_unit = parameter["Unit"]
-        # self.reach_position = parameter["Reach position"]
-        self.go_home_start = parameter["GoHomeStart"]
-        self.go_home_end = parameter["GoHomeEnd"]
-        
-        self.payload_weight = parameter["Payload weight in kg"]
-        # self.payload_inertia = parameter["Payload inertia in kgm²"]
-        self.payload_x_offset = parameter["Payload x offset"]
-        self.payload_y_offset = parameter["Payload y offset"]
-        # self.payload_z_offset = parameter["Payload z offset"]
-        self.collision_level = parameter["Collision level"]
+        self.length_unit = parameters.get("Unit", "mm")
+        self.go_home_start = bool(parameters.get("GoHomeStart", True))
+        self.go_home_end = bool(parameters.get("GoHomeEnd", True))
 
-        self.acceleration_factor = parameter["Acceleration factor"]
-        self.global_speed_factor = parameter["Global speed factor"]
-        self.speed_factor = parameter["Speed factor"]
-
-        self.use_jump_mode = parameter["Use jump mode"]  # Activates jump mode
-        self.movement_height = float(parameter["Movement height"])  # Lateral movement height in jump mode
-        
-        self.variables = ["x", "y", "z", "r"] 
+        self.variables = ["x", "y", "z", "r"]
         self.units = [self.length_unit] * 3 + ["°"]
         self.plottype = [True] * len(self.variables)
         self.savetype = [True] * len(self.variables)
-        
+
     def connect(self) -> None:
-        """Connect to the device. This function is called only once at the start of the measurement."""
+        """Open the TCP connections to the dashboard and the motion port and check that the robot answers."""
         port_api_dashboard = 29999
         port_api_move = 30003
 
@@ -218,17 +215,20 @@ class Device(EmptyDevice):
 
         if DEBUG_MODE:
             mode_name = dobot_alarms.ROBOT_MODES.get(mode, "unknown")
-            print(f"MG400: connected, robot mode is {mode} ({mode_name})")
+            debug(f"MG400: connected, robot mode is {mode} ({mode_name})")
 
     def disconnect(self) -> None:
-        """Disconnect from the device. This function is called only once at the end of the measurement."""
-        if hasattr(self, "api_dashboard"):
+        """Close the TCP connections."""
+        if self.api_dashboard is not None:
             self.api_dashboard.close()
-        if hasattr(self, "api_move"):
+        if self.api_move is not None:
             self.api_move.close()
-        
+
     def initialize(self) -> None:
-        """Initialize the device. This function is called only once at the start of the measurement."""
+        """Clear the alarms, enable the robot with the payload, set the collision handling and go home if wanted."""
+        # initialize() runs before configure() and needs the payload and the collision level
+        self._convert_gui_parameters()
+
         self._motion_error = False
         self.clear_error()
         self.reset_robot()
@@ -240,31 +240,30 @@ class Device(EmptyDevice):
         self.set_collision_level(self.collision_level)
         self.set_collision_response_pause()
 
-        # The line below should be used to set payload properties. However, the command did not work correctly
-        # and now payload properties are handed over during self.enable_robot()
-        # self.set_payload(self.payload_weight, self.payload_inertia)
+        # set_payload() should be used to set the payload properties. However, the command did not work correctly
+        # and now the payload properties are handed over with enable_robot().
 
         if self.go_home_start:
             self.go_home()
-        
+
     def deinitialize(self) -> None:
-        """Deinitialize the device. This function is called only once at the end of the measurement."""
-        if not hasattr(self, "api_dashboard"):
+        """Go home if wanted and no movement failed, then disable the robot."""
+        if self.api_dashboard is None:
             return  # connect() failed - there is nothing to move or to disable
 
         try:
             if self.go_home_end:
                 try:
                     has_alarm, alarm_message = self.read_alarms()
-                except Exception:
-                    has_alarm = True  # robot state unknown - do not risk a movement
+                except Exception:  # robot state unknown: do not risk a movement
+                    has_alarm = True
                     alarm_message = "The robot alarms could not be read."
                 if self._motion_error or has_alarm:
                     # Safety: after a collision or failed movement the robot must pause where it stopped
                     # instead of moving to the home position through a possibly blocked path.
-                    print(
+                    debug(
                         "MG400: skipping 'go home at end' because a movement failed or the robot has alarms. "
-                        "The robot stays at its current position.\n" + alarm_message
+                        "The robot stays at its current position.\n" + alarm_message,
                     )
                 else:
                     self.go_home()
@@ -272,88 +271,97 @@ class Device(EmptyDevice):
             # disabling must not raise a secondary error during shutdown, e.g. when the connection was lost
             try:
                 self.disable_robot()
-            except Exception as exc:
-                print(f"MG400: could not disable the robot during shutdown: {exc}")
+            except Exception as exc:  # shutdown continues, the reason goes to the debug log
+                debug(f"MG400: could not disable the robot during shutdown: {exc}")
 
     def configure(self) -> None:
-        """Configure the device. This function is called every time the device is used in the sequencer."""
-        self.set_acceleration_linear(self.acceleration_factor)  # Linear acceleration factor 1-100
-        self.set_speed_global(self.global_speed_factor)  # Global speed factor 1-100
-        self.set_speed_linear(self.speed_factor)  # Linear speed factor 1-100
+        """Convert and check the GUI values, then set accelerations and speeds and read the start position."""
+        self._convert_gui_parameters()
+        self.set_acceleration_linear(self.acceleration_factor)
+        self.set_speed_global(self.global_speed_factor)
+        self.set_speed_linear(self.speed_factor)
         self._last_xyzr = self.get_position()
 
     def unconfigure(self) -> None:
-        """Unconfigure the device. This function is called when the procedure leaves a branch of the sequencer."""
-        if not hasattr(self, "api_move"):
+        """Move up to the movement height in jump mode, unless a movement failed."""
+        if self.api_move is None:
             return  # connect() failed - there is nothing to move
         if self.use_jump_mode and not self._motion_error:
             self.move_linear(self._last_xyzr[0], self._last_xyzr[1], self.movement_height, self._last_xyzr[3])
             self.sync(self.reach_position_timeout)
 
-    def reconfigure(self, parameters, keys) -> None:
-        """'reconfigure' is called whenever parameters of the GUI change by using the {...}-parameter system."""
-        if "Speed factor" in keys:
-            self.speed_factor = parameters["Speed factor"]
+    def reconfigure(self, parameters: dict[str, Any] | None = None, keys: list[str] | None = None) -> None:
+        """Apply a changed speed factor; other GUI values changed by the {...} parameter system are not applied."""
+        parameters = parameters or {}
+        if "Speed factor" in (keys or []):
+            self.gui_parameters = {**self.gui_parameters, "Speed factor": parameters.get("Speed factor", "10")}
+            self.speed_factor = self._to_int(self.gui_parameters["Speed factor"], "Speed factor", 1, 100)
             self.set_speed_linear(self.speed_factor)  # Linear speed factor 1-100
 
     def apply(self) -> None:
-        """This function is called if the set value has changed. Applies the new value available as self.value."""
-        # Position
-        if "x" in self.sweepvalues and self.sweepvalues["x"] != "nan":
-            x = float(self.sweepvalues["x"])
-        else:
-            x = self._last_xyzr[0]
-            
-        if "y" in self.sweepvalues and self.sweepvalues["y"] != "nan":
-            y = float(self.sweepvalues["y"])
-        else: 
-            y = self._last_xyzr[1]
-
-        if "z" in self.sweepvalues and self.sweepvalues["z"] != "nan":
-            z = float(self.sweepvalues["z"])
-        else: 
-            z = self._last_xyzr[2]
-                    
-        if "r" in self.sweepvalues and self.sweepvalues["r"] != "nan":
-            r = float(self.sweepvalues["r"])   
-        else: 
-            r = self._last_xyzr[3]     
+        """Move to the new position of the axes; axes without a new value keep their position."""
+        x = self._sweep_value("x", self._last_xyzr[0])
+        y = self._sweep_value("y", self._last_xyzr[1])
+        z = self._sweep_value("z", self._last_xyzr[2])
+        r = self._sweep_value("r", self._last_xyzr[3])
 
         if self._last_xyzr != (x, y, z, r):
+            # we only move to movement height if x, y, or r change
+            # in case of a z scan, we do not need to go back to movement height
+            if self.use_jump_mode and (self._last_xyzr[0:2] != (x, y) or self._last_xyzr[3] != r):
+                # vertical move to movement height
+                self.move_linear(self._last_xyzr[0], self._last_xyzr[1], self.movement_height, self._last_xyzr[3])
+                self.sync(self.reach_position_timeout)
 
-            if self.use_jump_mode:
-
-                # we only move to movement height if x, y, or r change
-                # in case of a z scan, we do not need to go back to movement height                
-                if self._last_xyzr[0:2] != (x, y) or self._last_xyzr[3] != r:
-
-                    # vertical move to movement height
-                    self.move_linear(self._last_xyzr[0], self._last_xyzr[1], self.movement_height, self._last_xyzr[3])
-                    self.sync(self.reach_position_timeout)
-
-                    # lateral move at movement height
-                    self.move_linear(x, y, self.movement_height, r)
-                    self.sync(self.reach_position_timeout)
+                # lateral move at movement height
+                self.move_linear(x, y, self.movement_height, r)
+                self.sync(self.reach_position_timeout)
 
             self.move_linear(x, y, z, r)
             self._last_xyzr = (x, y, z, r)
 
     def reach(self) -> None:
-        """'reach' can be added to make sure the latest setvalue applied during 'apply' is reached."""
+        """Wait until the position set in apply() is reached."""
         self.sync(self.reach_position_timeout)  # wait to finish all commands in queue
-                    
+
     def call(self) -> tuple[float, float, float, float]:
-        """Return the measurement results. Must return as many values as defined in self.variables."""
+        """Return the current position x, y, z and r."""
         x, y, z, r = self.get_position()
         return x, y, z, r
 
-    def enable_robot(self, *args) -> None:
-        response = self.api_dashboard.EnableRobot(args)
+    # --- communication commands ------------------------------------------------------------------------------------
+    # Positions are Cartesian coordinates in mm, r is the rotation in deg. Commands to the robot go to the dashboard
+    # port 29999, movements to the motion port 30003; both need an open connection (connect).
+
+    @command
+    def enable_robot(
+        self,
+        payload_weight: Kilograms | None = None,
+        payload_x_offset: Millimetres | None = None,
+        payload_y_offset: Millimetres | None = None,
+        payload_z_offset: Millimetres | None = None,
+    ) -> None:
+        """Enable the robot, without payload values, with the payload weight alone, or with weight and offsets."""
+        offsets = (payload_x_offset, payload_y_offset, payload_z_offset)
+        if payload_weight is None and all(offset is None for offset in offsets):
+            payload: tuple[float, ...] = ()
+        elif payload_weight is not None and all(offset is None for offset in offsets):
+            payload = (payload_weight,)
+        elif payload_weight is not None and all(offset is not None for offset in offsets):
+            payload = (payload_weight, *offsets)  # type: ignore[arg-type]  # checked above: no offset is None
+        else:
+            msg = (
+                "EnableRobot() requires 0, 1, or 4 parameters: no payload values, the payload weight alone, or the "
+                "payload weight with all three offsets."
+            )
+            raise ValueError(msg)
+
+        response = self._dashboard().EnableRobot(*payload)
         try:
             status = int(response.split(",")[0])
         except ValueError:
             msg = f"EnableRobot() returned an unreadable response: {response}"
-            raise Exception(msg) from None
+            raise DobotResponseError(msg) from None
         if status != 0:
             msg = (
                 f"EnableRobot() failed with error code {status}: {dobot_alarms.describe_response_error(status)} "
@@ -361,117 +369,126 @@ class Device(EmptyDevice):
                 "and that no emergency stop is active."
             )
             try:
-                has_alarm, alarm_message = self.read_alarms()
-            except Exception:
+                has_alarm, alarm_message = self._read_alarms()
+            except Exception:  # the alarms only add detail to the error raised below
                 has_alarm = False
                 alarm_message = ""
             if has_alarm:
                 msg += f"\nActive robot alarms:\n{alarm_message}"
-            raise Exception(msg)
+            raise DobotResponseError(msg, code=status)
 
+    @command
     def disable_robot(self) -> None:
-        self.api_dashboard.DisableRobot()
-        
-    def clear_error(self) -> None:
-        self.api_dashboard.ClearError()
-        
-    def reset_robot(self) -> None:
-        self.api_dashboard.ResetRobot()
-        
-    def set_payload(self, weight, inertia) -> None:
-        self.api_dashboard.PayLoad(float(weight), float(inertia))
-        
-    def set_collision_level(self, level) -> None:
-        self.api_dashboard.SetCollisionLevel(level)
+        """Disable the robot (servos off)."""
+        self._dashboard().DisableRobot()
 
+    @command
+    def clear_error(self) -> None:
+        """Clear the controller alarms."""
+        self._dashboard().ClearError()
+
+    @command
+    def reset_robot(self) -> None:
+        """Stop the robot."""
+        self._dashboard().ResetRobot()
+
+    # check_driver: ignore DC010 - the same payload weight that enable_robot hands over
+    @command
+    def set_payload(self, payload_weight: Kilograms, payload_inertia: float) -> None:
+        """Set the payload weight and inertia; did not work as expected, initialize uses enable_robot instead."""
+        self._dashboard().PayLoad(float(payload_weight), float(payload_inertia))
+
+    @command
+    def set_collision_level(self, collision_level: CollisionLevel) -> None:
+        """Set the collision detection level: 0 switches it off, 1 to 5 are increasingly sensitive."""
+        self._dashboard().SetCollisionLevel(collision_level)
+
+    @command
     def set_collision_response_pause(self) -> None:
         """Set the robot to pause at its current position after detecting a collision.
 
         Older firmware versions may not support the SetPostCollisionMode command. In that case a note is
-        printed and the response configured in DobotStudioPro applies - set it to 'pause' there.
+        written to the debug log and the response configured in DobotStudioPro applies - set it to 'pause' there.
         """
         try:
-            self.api_dashboard.SetPostCollisionMode(1)  # 1: pause status after a collision
+            self._dashboard().SetPostCollisionMode(1)  # 1: pause status after a collision
         except DobotResponseError as exc:
-            if "-10000" in str(exc):  # command does not exist on this firmware
-                print(
+            if exc.code == -10000:  # noqa: PLR2004 - the command does not exist on this firmware
+                debug(
                     "MG400: this firmware does not support setting the collision response via TCP. The "
                     "response configured in DobotStudioPro applies - set it to 'pause' there, or update "
-                    "the robot firmware."
+                    "the robot firmware.",
                 )
             else:
                 raise
-        
-    def set_speed_global(self, factor) -> None:
-        self.api_dashboard.SpeedFactor(int(float(factor)))  # Global speed factor 1-100
-        
-    def set_speed_linear(self, speed) -> None:
-        self.api_dashboard.SpeedL(int(float(speed)))
 
-    def set_acceleration_linear(self, acc) -> None:
-        self.api_dashboard.AccL(int(float(acc)))
+    @command
+    def set_speed_global(self, global_speed_factor: Annotated[Percent, Range(1, 100)]) -> None:
+        """Set the global speed factor that scales all movements."""
+        self._dashboard().SpeedFactor(global_speed_factor)
 
+    @command
+    def set_speed_linear(self, speed_factor: Annotated[Percent, Range(1, 100)]) -> None:
+        """Set the speed factor of linear movements."""
+        self._dashboard().SpeedL(speed_factor)
+
+    @command
+    def set_acceleration_linear(self, acceleration_factor: Annotated[Percent, Range(1, 100)]) -> None:
+        """Set the acceleration factor of linear movements."""
+        self._dashboard().AccL(acceleration_factor)
+
+    @command(returns=("robot_mode",), reads="state")
     def get_robot_mode(self) -> int:
-        """Read the current robot mode. See dobot_alarms.ROBOT_MODES for the meaning of the values."""
-        response = self.api_dashboard.RobotMode()
+        """Return the robot mode, e.g. 4 disabled, 5 enabled, 7 running, 9 error, 10 pause."""
+        response = self._dashboard().RobotMode()
         return int(self.get_response_data(response)[0])
 
-    def move_linear(self, x, y, z, r) -> None:
-        """Linear move to the given cartesian coordinates.
+    @command
+    def move_linear(self, x: Millimetres, y: Millimetres, z: Millimetres, r: Degrees) -> None:
+        """Start a linear movement to the given Cartesian position; sync() waits until it is reached.
 
         If the position is out of the robot's working range, the robot will beep and go into error state.
         When the robot is controlled remotely, this is only noticed when the next move command is sent and results in a
         timeout. To prevent the timeout, the error state is checked after each movement.
         """
-        self.api_move.MovL(x, y, z, r)
+        self._move().MovL(x, y, z, r)
         self._last_target = (float(x), float(y), float(z), float(r))
-        has_alarm, alarm_message = self.read_alarms()
+        has_alarm, alarm_message = self._read_alarms()
         if has_alarm:
             self._motion_error = True
             msg = (
                 f"MovL({x}, {y}, {z}, {r}) failed. Check if the position is within the robot's working range.\n"
                 f"Robot alarms:\n{alarm_message}"
             )
-            raise Exception(msg)
+            raise DobotMotionError(msg)
 
+    @command(returns=("has_alarm", "alarm_message"), reads="state")
     def read_alarms(self) -> tuple[bool, str]:
-        """Read the robot alarms via GetErrorID() and return them as human-readable text.
+        """Return whether an alarm is active and a description of all active alarms, one per line."""
+        return self._read_alarms()
 
-        Returns:
-            Tuple of a bool indicating whether at least one alarm is active and a string describing all active
-            alarms, one per line.
-        """
-        response = self.api_dashboard.GetErrorID()
-        # The response has the format "ErrorID,{[[id,...], [id], ...]},GetErrorID();". The first inner list holds
-        # the controller/algorithm alarms, the following lists hold the servo alarms of the individual joints.
-        try:
-            alarm_lists = json.loads(response[response.find("{") + 1 : response.rfind("}")])
-        except (ValueError, json.JSONDecodeError):
-            # Fallback for unknown response formats: a response longer than the empty alarm structure indicates
-            # an alarm, but the ids cannot be extracted.
-            return len(response) > 51, f"The robot alarm response could not be parsed: {response}"
-        has_alarm = any(alarm_id != 0 for alarms in alarm_lists for alarm_id in alarms)
-        return has_alarm, dobot_alarms.describe_alarms(alarm_lists)
-
+    @command(returns=("has_error",), reads="state")
     def has_error(self) -> bool:
-        """Readout the robot alarms and return True if at least one alarm is active."""
-        has_alarm, _ = self.read_alarms()
+        """Return True if at least one robot alarm is active."""
+        has_alarm, _ = self._read_alarms()
         return has_alarm
-        
+
+    @command(composite=True)
     def go_home(self) -> None:
-        """Move the robot to the fixed home position.
+        """Move the robot to the fixed home position x = 350 mm, y = 0 mm, z = 0 mm, r = 0 deg.
 
         Besides being called during initialize/deinitialize, this method is triggered by the 'Go home' button
         of the Robot module, which connects to the robot but skips the initialization, and by driver actions,
         which do not even connect. The robot state is therefore checked first to give a readable message
-        instead of running into a Sync timeout on a robot that cannot move.
+        instead of running into a Sync timeout on a robot that cannot move. A disabled robot is enabled for the
+        movement and disabled again afterwards; a robot with active alarms does not move.
         """
-        if not hasattr(self, "api_dashboard"):
+        if self.api_dashboard is None:
             msg = (
                 "Cannot go home: the driver is not connected to the robot. "
                 "This can happen when 'go_home' is triggered as a driver action outside of a run."
             )
-            raise Exception(msg)
+            raise DobotConnectionError(msg)
 
         mode = self.get_robot_mode()
         if mode == dobot_alarms.ROBOT_MODE_ERROR:
@@ -479,7 +496,7 @@ class Device(EmptyDevice):
             has_alarm, alarm_message = self.read_alarms()
             if has_alarm:
                 msg += f"\nRobot alarms:\n{alarm_message}"
-            raise Exception(msg)
+            raise DobotMotionError(msg)
 
         # A collision stop can leave the robot enabled (mode 5) with the alarm still pending, so the alarms
         # must be checked in addition to the mode before moving through a possibly blocked path.
@@ -489,11 +506,12 @@ class Device(EmptyDevice):
                 "Cannot go home: the robot has active alarms and might move through a blocked path. "
                 f"Clear the error first, e.g. by starting a run.\nRobot alarms:\n{alarm_message}"
             )
-            raise Exception(msg)
+            raise DobotMotionError(msg)
 
         was_disabled = mode == dobot_alarms.ROBOT_MODE_DISABLED
         if was_disabled:
             # convenience for the 'Go home' button: enable a disabled robot temporarily for the homing move
+            self._convert_gui_parameters()  # the button does not run initialize, which converts the payload
             self.enable_robot()  # first without parameters to avoid error 105 "Servo on failed"
             self.enable_robot(self.payload_weight, self.payload_x_offset, self.payload_y_offset, 0.0)
         elif mode not in (dobot_alarms.ROBOT_MODE_ENABLED, dobot_alarms.ROBOT_MODE_RUNNING):
@@ -502,17 +520,18 @@ class Device(EmptyDevice):
                 f"Cannot go home: the robot is '{mode_name}' (mode {mode}) and will not execute movements. "
                 "Enable the robot first, e.g. with the 'Apply' button, by starting a run, or in DobotStudioPro."
             )
-            raise Exception(msg)
+            raise DobotMotionError(msg)
 
         try:
-            self.move_linear(350.0, 0.0, 0.0, 0.0)  # linear move to home position
+            self.move_linear(*HOME_POSITION)  # linear move to home position
             self.sync(self.reach_position_timeout)
             self._last_xyzr = self.get_position()
         finally:
             if was_disabled:
                 self.disable_robot()  # restore the state the robot was found in
-                
-    def sync(self, timeout=10.0) -> None:
+
+    @command(composite=True, kind="run")
+    def sync(self, timeout: Seconds = 10.0) -> None:
         """Wait until the robot has reached the target of the last movement command.
 
         The Sync() reply of the robot is not reliable: it can arrive while the robot is still moving
@@ -522,7 +541,8 @@ class Device(EmptyDevice):
         not report at all) is detected within about two seconds.
         """
         target = self._last_target
-        self.api_move.send_data("Sync()")
+        # sent without waiting for the reply: it is consumed by the polling loop below whenever it arrives
+        self._move().send_data("Sync()")
         sync_replied = False
         end_time = time.time() + timeout
         standstill_polls = 0  # consecutive polls in which the robot position did not change
@@ -537,7 +557,7 @@ class Device(EmptyDevice):
                 return
 
             self._abort_if_alarms(
-                "The movement was interrupted - the robot reported alarms and pauses at its current position:"
+                "The movement was interrupted - the robot reported alarms and pauses at its current position:",
             )
             self._abort_if_pause_or_error_mode()
 
@@ -549,7 +569,7 @@ class Device(EmptyDevice):
 
             standstill_polls = standstill_polls + 1 if self._is_standstill(pose, last_pose) else 0
             last_pose = pose
-            if standstill_polls >= 3:
+            if standstill_polls >= 3:  # noqa: PLR2004 - about 1.5 s without movement
                 self._motion_error = True
                 msg = (
                     "The movement was interrupted - the robot has not moved for about 2 seconds without "
@@ -557,7 +577,7 @@ class Device(EmptyDevice):
                     "paused the movement. The robot stays at its current position. Remove the obstacle and "
                     "start a new run to clear the state."
                 )
-                raise Exception(msg)
+                raise DobotMotionError(msg)
 
             if time.time() > end_time:
                 self._motion_error = True
@@ -566,12 +586,135 @@ class Device(EmptyDevice):
                     "movement is slow (low speed factor) and needs a larger timeout, or the motion queue is "
                     "blocked. To recover a blocked queue, start a new run or restart the robot."
                 )
-                raise Exception(msg)
+                raise DobotMotionError(msg)
 
         # an alarm can also appear right at the end of the movement, e.g. when stopping at the target
         self._abort_if_alarms(
-            "The robot reported alarms during the movement and may have stopped short of the target position:"
+            "The robot reported alarms during the movement and may have stopped short of the target position:",
         )
+
+    @command(returns=("x", "y", "z", "r"))
+    def get_pose(self) -> tuple[Millimetres, Millimetres, Millimetres, Degrees]:
+        """Return the current Cartesian position x, y, z and the rotation r."""
+        answer = self._dashboard().GetPose()
+        x, y, z, r = tuple(map(float, self.get_response_data(answer)[0:4]))
+        return x, y, z, r
+
+    @command(returns=("x", "y", "z", "r"), composite=True)
+    def get_position(self) -> tuple[Millimetres, Millimetres, Millimetres, Degrees]:
+        """Return the current Cartesian position x, y, z and the rotation r, the same as get_pose."""
+        return self.get_pose()
+
+    @command(returns=("j1", "j2", "j3", "j4"))
+    def get_angles(self) -> tuple[Degrees, Degrees, Degrees, Degrees]:
+        """Return the angles of the four joints."""
+        answer = self._dashboard().GetAngle()
+        # Kept from the original driver: the reply is a string such as '0,{j1,j2,j3,j4},GetAngle();' and is not
+        # parsed, so the unpacking below fails for every real reply.
+        a, b, c, r = answer
+        return a, b, c, r
+
+    # --- helpers -----------------------------------------------------------------------------------------------------
+
+    # check_driver: ignore DC004 - a parser of the replies, not an instrument command
+    @staticmethod
+    def get_response_data(msg: str) -> list[str]:
+        """Return the comma-separated values between the curly brackets of a reply."""
+        lindex = msg.find("{") + 1
+        rindex = msg.find("}")
+        data_string = msg[lindex:rindex]
+        return data_string.split(",")
+
+    def _dashboard(self) -> DobotDashboard:
+        """Return the connection to the dashboard port, or raise if the driver is not connected."""
+        if self.api_dashboard is None:
+            msg = "The driver is not connected to the robot."
+            raise DobotConnectionError(msg)
+        return self.api_dashboard
+
+    def _move(self) -> DobotMove:
+        """Return the connection to the motion port, or raise if the driver is not connected."""
+        if self.api_move is None:
+            msg = "The driver is not connected to the robot."
+            raise DobotConnectionError(msg)
+        return self.api_move
+
+    def _convert_gui_parameters(self) -> None:
+        """Convert the GUI values into typed attributes and check them."""
+        parameters = self.gui_parameters
+        self.payload_weight = self._to_float(parameters.get("Payload weight in kg", 0.0), "Payload weight in kg")
+        self.payload_x_offset = self._to_float(parameters.get("Payload x offset", 0.0), "Payload x offset")
+        self.payload_y_offset = self._to_float(parameters.get("Payload y offset", 0.0), "Payload y offset")
+        self.collision_level = self._to_int(parameters.get("Collision level", "5"), "Collision level", 0, 5)
+
+        self.acceleration_factor = self._to_int(
+            parameters.get("Acceleration factor", 10),
+            "Acceleration factor",
+            1,
+            100,
+        )
+        self.global_speed_factor = self._to_int(
+            parameters.get("Global speed factor", 100),
+            "Global speed factor",
+            1,
+            100,
+        )
+        self.speed_factor = self._to_int(parameters.get("Speed factor", "10"), "Speed factor", 1, 100)
+
+        self.use_jump_mode = bool(parameters.get("Use jump mode", False))  # Activates jump mode
+        # Lateral movement height in jump mode
+        self.movement_height = self._to_float(parameters.get("Movement height", 0.0), "Movement height")
+
+    @staticmethod
+    def _to_float(raw: object, name: str) -> float:
+        """Convert a GUI value into a float, with a message naming the field if it is not a number."""
+        try:
+            return float(raw)  # type: ignore[arg-type]  # any GUI value; what float() refuses raises below
+        except (TypeError, ValueError):
+            msg = f"{name} must be a number, not '{raw}'."
+            raise ValueError(msg) from None
+
+    @staticmethod
+    def _to_int(raw: object, name: str, minimum: int, maximum: int) -> int:
+        """Convert a GUI value into an integer (decimals are cut off) and check its range."""
+        try:
+            value = int(float(raw))  # type: ignore[arg-type]  # any GUI value; what float() refuses raises below
+        except (TypeError, ValueError):
+            msg = f"{name} must be a number from {minimum} to {maximum}, not '{raw}'."
+            raise ValueError(msg) from None
+        if not minimum <= value <= maximum:
+            msg = f"{name} must be from {minimum} to {maximum}, not {value}."
+            raise ValueError(msg)
+        return value
+
+    def _sweep_value(self, axis: str, last: float | None) -> float | None:
+        """Return the new value of an axis, or its last value if the Robot module hands over none (empty or nan)."""
+        value = self.sweepvalues.get(axis)
+        if value is None:
+            return last
+        text = str(value).strip()
+        if text.lower() in ("", "nan"):
+            return last
+        return float(text)
+
+    def _read_alarms(self) -> tuple[bool, str]:
+        """Read the robot alarms via GetErrorID() and return them as human-readable text.
+
+        Returns:
+            Tuple of a bool indicating whether at least one alarm is active and a string describing all active
+            alarms, one per line.
+        """
+        response = self._dashboard().GetErrorID()
+        # The response has the format "ErrorID,{[[id,...], [id], ...]},GetErrorID();". The first inner list holds
+        # the controller/algorithm alarms, the following lists hold the servo alarms of the individual joints.
+        try:
+            alarm_lists = json.loads(response[response.find("{") + 1 : response.rfind("}")])
+        except (ValueError, json.JSONDecodeError):
+            # Fallback for unknown response formats: a response longer than the empty alarm structure indicates
+            # an alarm, but the ids cannot be extracted.
+            return len(response) > 51, f"The robot alarm response could not be parsed: {response}"  # noqa: PLR2004
+        has_alarm = any(alarm_id != 0 for alarms in alarm_lists for alarm_id in alarms)
+        return has_alarm, dobot_alarms.describe_alarms(alarm_lists)
 
     def _wait_poll_interval(self, sync_replied: bool) -> bool:
         """Wait one polling interval of 0.5 s and consume the Sync reply when it arrives.
@@ -582,8 +725,8 @@ class Device(EmptyDevice):
         if sync_replied:
             time.sleep(0.5)
             return True
-        if self.api_move.is_package_ready(timeout=0.5):
-            self.api_move.wait_reply(timeout=1.0)
+        if self._move().is_package_ready(timeout=0.5):
+            self._move().wait_reply(timeout=1.0)
             return True
         return False
 
@@ -592,7 +735,8 @@ class Device(EmptyDevice):
         has_alarm, alarm_message = self.read_alarms()
         if has_alarm:
             self._motion_error = True
-            raise Exception(f"{description}\n{alarm_message}")
+            msg = f"{description}\n{alarm_message}"
+            raise DobotMotionError(msg)
 
     def _abort_if_pause_or_error_mode(self) -> None:
         """Raise an exception if the robot changed to the pause or error mode, e.g. after a collision.
@@ -609,7 +753,7 @@ class Device(EmptyDevice):
                 "because a collision was detected. The robot stays at its current position. Remove the "
                 "obstacle and start a new run to clear the state."
             )
-            raise Exception(msg)
+            raise DobotMotionError(msg)
 
     @staticmethod
     def _is_target_reached(
@@ -618,7 +762,7 @@ class Device(EmptyDevice):
         tolerance: float = 0.1,
     ) -> bool:
         """Check whether the position matches the movement target within the tolerance (in mm and deg)."""
-        return target is not None and all(abs(a - b) <= tolerance for a, b in zip(pose, target))
+        return target is not None and all(abs(a - b) <= tolerance for a, b in zip(pose, target, strict=True))
 
     @staticmethod
     def _is_standstill(
@@ -632,27 +776,7 @@ class Device(EmptyDevice):
         firmware reports neither an alarm nor the pause mode in this case, but DobotStudioPro shows the
         warning.
         """
-        return last_pose is not None and all(abs(a - b) <= tolerance for a, b in zip(pose, last_pose))
-        
-    def get_pose(self) -> tuple[float, float, float, float]:
-        answer = self.api_dashboard.GetPose()  # added function
-        x,y,z,r = tuple(map(float, self.get_response_data(answer)[0:4]))
-        return x,y,z,r
-      
-    def get_position(self) -> tuple[float, float, float, float]:
-        return self.get_pose()
-        
-    def get_angles(self):
-        answer = self.api_dashboard.GetAngle()
-        a,b,c,r = answer
-        return a,b,c,r
-
-    @staticmethod
-    def get_response_data(msg):
-        lindex = msg.find("{")+1
-        rindex = msg.find("}")
-        data_string = msg[lindex:rindex]
-        return data_string.split(",")
+        return last_pose is not None and all(abs(a - b) <= tolerance for a, b in zip(pose, last_pose, strict=True))
 
 
 class DobotSocket:
@@ -661,14 +785,15 @@ class DobotSocket:
     connect_timeout: float = 5.0
 
     def __init__(self, ip: str, port: int) -> None:
+        """Open the TCP connection to the given port of the robot."""
         self.ip = ip
         self.port = port
-        self.socket_dobot = 0
+        self.socket_dobot: Any = 0
         self.text_log = None
         self.last_command = ""
         try:
             self.socket_dobot = socket.create_connection((ip, port), timeout=self.connect_timeout)
-        except socket.timeout as exc:
+        except TimeoutError as exc:
             msg = (
                 f"Connecting to the robot at {ip}:{port} timed out after {self.connect_timeout} s. "
                 "Check that the robot is powered on and has finished booting (takes about 1 minute), that the "
@@ -693,7 +818,9 @@ class DobotSocket:
             )
             raise DobotConnectionError(msg) from exc
 
+    # check_driver: ignore DC004 - a method of the socket helper, not a driver command
     def is_package_ready(self, timeout: float = 0.0) -> bool:
+        """Return True if a reply can be read within the timeout in s."""
         ready, _, _ = select.select([self.socket_dobot], [], [], timeout)
         return bool(ready)
 
@@ -714,6 +841,7 @@ class DobotSocket:
         raise DobotConnectionError(msg)
 
     def send_data(self, string: str) -> None:
+        """Send a command, after discarding stale replies of earlier commands."""
         # Discard stale replies of earlier commands that ran into a timeout, so that the next reply that is
         # read belongs to the command sent here.
         while self.is_package_ready():
@@ -721,11 +849,11 @@ class DobotSocket:
             if not stale:
                 self.raise_connection_closed()
             if DEBUG_MODE:
-                self.log(f"Discard stale reply: {str(stale, encoding='utf-8')}")
+                debug(f"Discard stale reply: {str(stale, encoding='utf-8')}")
 
         self.last_command = string
         if DEBUG_MODE:
-            self.log(f"Send to {self.ip}:{self.port}: {string}")
+            debug(f"Send to {self.ip}:{self.port}: {string}")
         try:
             self.socket_dobot.send(str.encode(string, "utf-8"))
         except OSError as exc:
@@ -749,7 +877,7 @@ class DobotSocket:
             self.raise_connection_closed()
         data_str = str(data, encoding="utf-8")
         if DEBUG_MODE:
-            self.log(f"Receive from {self.ip}:{self.port}: {data_str}")
+            debug(f"Receive from {self.ip}:{self.port}: {data_str}")
         if check:
             self.check_response(data_str)
         return data_str
@@ -765,97 +893,79 @@ class DobotSocket:
                 f"The robot answered '{self.last_command}' with error code {error_id}: "
                 f"{dobot_alarms.describe_response_error(error_id)}"
             )
-            raise DobotResponseError(msg)
+            raise DobotResponseError(msg, code=error_id)
 
 
 class DobotDashboard(DobotSocket, dobot_api.DobotApiDashboard):
+    """Connection to the dashboard port 29999, with the commands this driver adds or changes."""
 
-    def ClearError(self):
+    def ClearError(self) -> str:  # noqa: N802 - the name of the dobot_api method it replaces
         """Clear controller alarms. Not checked because it is used to recover from alarm states."""
         self.send_data("ClearError()")
         return self.wait_reply(check=False)
 
-    def ResetRobot(self):
+    def ResetRobot(self) -> str:  # noqa: N802 - the name of the dobot_api method it replaces
         """Stop the robot. Not checked because it is used to recover from alarm states."""
         self.send_data("ResetRobot()")
         return self.wait_reply(check=False)
 
-    def DisableRobot(self):
+    def DisableRobot(self) -> str:  # noqa: N802 - the name of the dobot_api method it replaces
         """Disable the robot. Not checked because it is called during shutdown."""
         self.send_data("DisableRobot()")
         return self.wait_reply(check=False)
 
-    def EnableRobot(self, *args):
-        """
-        Enable the robot
-        """
-        if len(*args) == 0:
+    def EnableRobot(self, *args: float) -> str:  # noqa: N802 - the name of the dobot_api method it replaces
+        """Enable the robot with 0, 1 (payload weight) or 4 (weight and x, y, z offset) parameters."""
+        if len(args) == 0:
             string = "EnableRobot()"
-        elif len(*args) == 1:
-            string = "EnableRobot({:f})".format(float(*args[0]))
-        elif len(*args) == 4:
-            string = "EnableRobot({:f},{:f},{:f},{:f})".format(*tuple(map(float, *args)))
+        elif len(args) == 1:
+            string = f"EnableRobot({float(args[0]):f})"
+        elif len(args) == 4:  # noqa: PLR2004 - payload weight and its three offsets
+            string = "EnableRobot({:f},{:f},{:f},{:f})".format(*map(float, args))
         else:
-            raise Exception("EnableRobot() requires 0, 1, or 4 parameters")
+            msg = "EnableRobot() requires 0, 1, or 4 parameters"
+            raise ValueError(msg)
 
         self.send_data(string)
         return self.wait_reply(check=False)  # the error code is evaluated in Device.enable_robot
 
-    def GetPose(self):
-        """
-        Retrieve position in cartesian coordinates
-        """
-        string = "GetPose()"
+    def GetPose(self) -> str:  # noqa: N802 - named like the other dobot_api methods
+        """Retrieve the position in Cartesian coordinates."""
+        self.send_data("GetPose()")
+        return self.wait_reply()
+
+    def GetAngle(self) -> str:  # noqa: N802 - named like the other dobot_api methods
+        """Retrieve the angles of all joints."""
+        self.send_data("GetAngle()")
+        return self.wait_reply()
+
+    def SetCollisionLevel(self, level: int) -> str:  # noqa: N802 - named like the other dobot_api methods
+        """Set the collision level: 0 switches the collision detection off, 1 to 5 are more sensitive."""
+        string = f"SetCollisionLevel({int(level):d})"
         self.send_data(string)
         return self.wait_reply()
 
-    def GetAngle(self):
-        """
-        Retrieve angles of all joints
-        """
-        string = "GetAngle()"
+    def SetPostCollisionMode(self, mode: int) -> str:  # noqa: N802 - named like the other dobot_api methods
+        """Set the status the robot enters after detecting a collision: 0 stop, 1 pause."""
+        string = f"SetPostCollisionMode({int(mode):d})"
         self.send_data(string)
         return self.wait_reply()
 
-    def SetCollisionLevel(self, level):
-        """
-        Set the collision level
-        collision level:
-            0: switch off collision detection
-            1~5: more sensitive with higher level
-        """
-        string = "SetCollisionLevel({:d})".format(int(level))
-        self.send_data(string)
-        return self.wait_reply()
+    def ToolDO(self, index: int, status: int) -> str:  # noqa: N802 - named like the other dobot_api methods
+        """Set a digital output at the robot arm (queue instruction), index 1 or 2, status 0 low or 1 high.
 
-    def SetPostCollisionMode(self, mode):
+        For the digital outputs at the back panel of the robot, use DO(index, status).
         """
-        Set the status the robot enters after detecting a collision
-            0: stop status
-            1: pause status
-        """
-        string = "SetPostCollisionMode({:d})".format(int(mode))
-        self.send_data(string)
-        return self.wait_reply()
-
-    def ToolDO(self, index, status):
-        """
-        Set digital signal output at the robotic arm (Queue instruction). If you want to set the digital outputs at the
-        back panel of the robot, use DO(index, status).
-        index : Digital output index (Value range:1~2)
-        status : Status of digital signal output port(0:Low level，1:High level
-        """
-        string = "ToolDO({:d},{:d})".format(index, status)
+        string = f"ToolDO({index:d},{status:d})"
         self.send_data(string)
         return self.wait_reply()
 
 
 class DobotMove(DobotSocket, dobot_api.DobotApiMove):
+    """Connection to the motion port 30003."""
 
-    def Sync(self, timeout = 10.0):
-        """
-        The blocking program executes the queue instruction and returns after all the queue instructions are executed
-        """
+    def Sync(self, timeout: float = 10.0) -> str:  # noqa: N802 - the name of the dobot_api method it replaces
+        """Block until all queued instructions are executed; the reply can come before the movement ends."""
         string = "Sync()"
         self.send_data(string)
         return self.wait_reply(timeout)
