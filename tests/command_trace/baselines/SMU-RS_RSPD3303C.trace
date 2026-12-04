@@ -1,0 +1,67 @@
+# driver: SMU-RS_RSPD3303C
+# parameter: SweepMode = 'Current in A'
+# parameter: Channel = 'CH2'
+# parameter: RouteOut = 'Front'
+# parameter: Compliance = '5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'USB0::0xF4EC::0x1430::SPD3XIDQ000000::INSTR'
+# parameter: Device = 'SMU-RS_RSPD3303C'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+initialize	W	*IDN?
+initialize	R	SweepMe!,Command Trace,0,1.0
+initialize	W	OUTP:TRACK 0
+configure	W	CH2:CURR 0.000
+configure	W	CH2:VOLT 5.000
+poweron	W	OUTP CH2, ON
+p1.apply	W	CH2:CURR 0.100
+p1.call	W	MEAS:VOLT? CH2
+p1.call	R	1.000
+p1.call	W	MEAS:CURR? CH2
+p1.call	R	1.000
+p1.call	V	[1, 1]
+p2.apply	W	CH2:CURR 0.250
+p2.call	W	MEAS:VOLT? CH2
+p2.call	R	1.000
+p2.call	W	MEAS:CURR? CH2
+p2.call	R	1.000
+p2.call	V	[1, 1]
+poweroff	W	OUTP CH2, OFF
+unconfigure	W	CH2:CURR 0.000

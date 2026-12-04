@@ -1,0 +1,87 @@
+# driver: SMU-TDKLambda_Genesys
+# parameter: SweepMode = 'Voltage in V'
+# parameter: RouteOut = 'Rear'
+# parameter: Channel = '6'
+# parameter: Compliance = '0.5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM7'
+# parameter: Device = 'SMU-TDKLambda_Genesys'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	EOL='\\r'
+port	P	timeout=1
+initialize	W	ADR 6
+initialize	R	OK
+initialize	W	*IDN?
+initialize	R	SweepMe!,Command Trace,0,1.0
+initialize	W	*SN?
+initialize	R	OK
+initialize	W	RMT REM
+initialize	R	OK
+configure	W	PC 0.5000
+configure	R	OK
+configure	W	PV 0.0000
+configure	R	OK
+poweron	W	OUT ON
+poweron	R	OK
+p1.apply	W	PV 1.0000
+p1.apply	R	OK
+p1.adapt	W	OUT?
+p1.adapt	R	OFF
+p1.adapt	W	OUT ON
+p1.adapt	R	OK
+p1.measure	W	MV?
+p1.measure	R	1.000
+p1.measure	W	MC?
+p1.measure	R	0.100
+p1.call	V	[1, 0.1]
+p2.apply	W	PV 2.5000
+p2.apply	R	OK
+p2.adapt	W	OUT?
+p2.adapt	R	OFF
+p2.adapt	W	OUT ON
+p2.adapt	R	OK
+p2.measure	W	MV?
+p2.measure	R	1.000
+p2.measure	W	MC?
+p2.measure	R	0.100
+p2.call	V	[1, 0.1]
+poweroff	W	OUT OFF
+poweroff	R	OK

@@ -1,0 +1,32 @@
+# driver: Logger-PfeifferVacuum_TPGxxx
+# parameter: Use Channel 1 = True
+# parameter: Channel 1 = 'Ch 1'
+# parameter: Use Channel 2 = False
+# parameter: Channel 2 = 'Ch 2'
+# parameter: Use Channel 3 = True
+# parameter: Channel 3 = 'Load lock'
+# parameter: Use Channel 4 = False
+# parameter: Channel 4 = 'Ch 4'
+# parameter: Use Channel 5 = False
+# parameter: Channel 5 = 'Ch 5'
+# parameter: Use Channel 6 = False
+# parameter: Channel 6 = 'Ch 6'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-PfeifferVacuum_TPGxxx'
+parameters	O	variables=['Ch 1 pressure', 'Ch 1 status', 'Load lock pressure', 'Load lock status']
+parameters	O	units=['mbar', '', 'mbar', '']
+port	P	EOLread='\\r\\n'
+port	P	timeout=1
+p1.call	W	PR1\r
+p1.call	R	
+p1.call	W	
+p1.call	R	0,1.2340E-06
+p1.call	W	PR3\r
+p1.call	R	
+p1.call	W	
+p1.call	R	0,1.2340E-06
+p1.call	V	[1.234e-06, 'OK', 1.234e-06, 'OK']

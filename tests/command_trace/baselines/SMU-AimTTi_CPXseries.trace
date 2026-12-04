@@ -1,0 +1,67 @@
+# driver: SMU-AimTTi_CPXseries
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = '2'
+# parameter: RouteOut = 'Front'
+# parameter: Compliance = '0.25'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'SMU-AimTTi_CPXseries'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	delay=0.1
+port	P	timeout=1
+initialize	W	*IDN?
+initialize	R	THURLBY THANDAR, CPX400DP, 123456, 1.00-1.00
+configure	W	V2 0.000
+configure	W	I2 0.250
+poweron	W	OP2 1
+p1.apply	W	V2 1.500
+p1.measure	W	I2O?
+p1.measure	R	0.120A
+p1.measure	W	V2O?
+p1.measure	R	3.250V
+p1.call	V	[3.25, 0.12]
+p2.apply	W	V2 3.250
+p2.measure	W	I2O?
+p2.measure	R	0.120A
+p2.measure	W	V2O?
+p2.measure	R	3.250V
+p2.call	V	[3.25, 0.12]
+poweroff	W	OP2 0
