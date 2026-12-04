@@ -29,14 +29,64 @@
 # * Module: Temperature
 # * Instrument: JUMO diraTRON
 
+"""SweepMe! Temperature driver for the JUMO diraTRON compact controllers via Modbus RTU."""
+
 from __future__ import annotations
 
 import struct
-import time
+from typing import Annotated, Any
 
-from typing import Any
-
+from pysweepme.commands import CommandError, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.Ports import IncompleteMessageError
+
+Celsius = Annotated[float, Unit("°C")]
+Kelvin = Annotated[float, Unit("K")]
+Percent = Annotated[float, Unit("%")]
+
+MIN_MODBUS_ADDRESS = 1
+MAX_MODBUS_ADDRESS = 254
+ModbusAddress = Annotated[int, Selector(), Range(MIN_MODBUS_ADDRESS, MAX_MODBUS_ADDRESS)]
+"""The Modbus device address of the controller (1 to 254), the GUI field 'Channel'."""
+
+# GUI label of the SweepMode -> quantity that the sweep value sets
+SWEEP_MODES: dict[str, str] = {
+    "None": "None",
+    "Temperature in °C": "Temperature",
+    "Output in %": "Output",
+}
+
+# Modbus function codes
+FUNCTION_READ_WORDS = 0x03
+FUNCTION_WRITE_WORD = 0x06
+FUNCTION_WRITE_WORDS = 0x10
+
+# Modbus registers of the diraTRON
+REGISTER_SETPOINT = 0x2114  # 8468, setpoint value 1 (float)
+REGISTER_MANUAL_MODE = 0x5352  # 21330, change to manual mode (bool)
+REGISTER_AUTOMATIC_MODE = 0x5353  # 21331, change to automatic mode (bool)
+REGISTER_MANUAL_OUTPUT = 0x5354  # 21332, manual output level (float)
+REGISTER_PROCESS_VALUES = 0x7010  # 28688, setpoint, actual value, control deviation and output level (4 floats)
+PROCESS_VALUES_REGISTER_COUNT = 8  # 2 registers per float
+
+# Lengths of the replies in bytes
+WRITE_REPLY_LENGTH = 8  # address, function, register (2), value or count (2), CRC (2)
+PROCESS_VALUES_REPLY_LENGTH = 21  # address, function, byte count, 16 data bytes, CRC (2)
+ERROR_REPLY_LENGTH = 5  # address, function | 0x80, error code, CRC (2)
+
+MODBUS_ERROR_CODES: dict[int, str] = {
+    1: "invalid function",
+    2: "invalid address or too many words",
+    8: "value is write-protected",
+}
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
 
 
 class Device(EmptyDevice):
@@ -70,10 +120,11 @@ class Device(EmptyDevice):
             "stopbits": 1,
             "timeout": 1,
         }
-        self.modbus_address: int = 1
 
         # Measurement parameters
-        self.sweep_mode: str = "None"
+        self.gui_parameters: dict[str, Any] = {}
+        self.sweep_mode: str = "None"  # "None", "Temperature" or "Output", see SWEEP_MODES
+        self.modbus_address: int = 1
 
         self.temperature_setpoint: float = 0.0
         self.current_temperature: float = 0.0
@@ -84,37 +135,52 @@ class Device(EmptyDevice):
         """Determine the new GUI parameters of the driver depending on the current parameters."""
         del parameters
         return {
-            "SweepMode": ["None", "Temperature in °C", "Output in %"],
+            "SweepMode": list(SWEEP_MODES),
             "Channel": 1,
         }
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+        self.gui_parameters = parameters
         self.port_string = parameters.get("Port", "")
-        self.sweep_mode = parameters.get("SweepMode", "None")
-        self.modbus_address = parameters.get("Channel", 1)
 
     def configure(self) -> None:
-        """Enter manual mode when sweeping output power."""
-        if self.sweep_mode.startswith("Output"):
-            self.set_manual_mode(True)
+        """Convert and check the GUI values, then enter manual mode when sweeping the output level."""
+        parameters = self.gui_parameters
+        self.sweep_mode = lookup(SWEEP_MODES, "SweepMode", parameters.get("SweepMode", "None"))
+
+        channel = parameters.get("Channel", 1)
+        try:
+            self.modbus_address = int(channel)
+        except (TypeError, ValueError) as e:
+            msg = f"Channel must be the Modbus device address of the controller, a whole number, not '{channel}'."
+            raise ValueError(msg) from e
+        if not MIN_MODBUS_ADDRESS <= self.modbus_address <= MAX_MODBUS_ADDRESS:
+            msg = (
+                f"Channel must be the Modbus device address of the controller, from {MIN_MODBUS_ADDRESS} to "
+                f"{MAX_MODBUS_ADDRESS}, not {self.modbus_address}."
+            )
+            raise ValueError(msg)
+
+        if self.sweep_mode == "Output":
+            self.set_manual_mode(self.modbus_address, True)
 
     def unconfigure(self) -> None:
-        """Return controller to automatic mode after sweeping output power."""
-        if self.sweep_mode.startswith("Output"):
-            self.set_manual_mode(False)
+        """Return the controller to automatic mode after sweeping the output level."""
+        if self.sweep_mode == "Output":
+            self.set_manual_mode(self.modbus_address, False)
 
     def apply(self) -> None:
-        """'apply' is used to set the new setvalue that is always available as 'self.value'."""
-        if self.sweep_mode.startswith("Temperature"):
-            self.set_setpoint(float(self.value))
+        """Set the new sweep value 'self.value' as setpoint or as manual output level."""
+        if self.sweep_mode == "Temperature":
+            self.set_setpoint(self.modbus_address, float(self.value))
 
-        elif self.sweep_mode.startswith("Output"):
-            self.set_output_percent(float(self.value))
+        elif self.sweep_mode == "Output":
+            self.set_output_percent(self.modbus_address, float(self.value))
 
     def call(self) -> list[float]:
         """Return the measurement results. Must return as many values as defined in self.variables."""
-        self.read_registers()
+        self._read_process_values()
         return [
             self.current_temperature,
             self.temperature_setpoint,
@@ -122,52 +188,56 @@ class Device(EmptyDevice):
             self.output_power_percent,
         ]
 
+    # check_driver: ignore DC004 - a hook of the Temperature module, which polls it against the setpoint
     def measure_temperature(self) -> float:
         """Measure the current temperature from the device."""
-        self.read_registers()
+        self._read_process_values()
         return self.current_temperature
 
-    # Wrapper functions
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
 
-    def set_manual_mode(self, enable: bool) -> None:
-        """Switch controller to manual mode (True) or automatic mode (False)."""
-        register = 0x5352 if enable else 0x5353  # 21330 = enter manual, 21331 = enter automatic
-        cmd = self.generate_write_register_command(int(self.modbus_address), register, 1)
-        self.port.port.write(cmd)
-        self.port.port.read(32)
+    @command
+    def set_manual_mode(self, channel: ModbusAddress, manual_mode: bool) -> None:
+        """Switch the controller to manual mode (True) or to automatic mode (False)."""
+        register = REGISTER_MANUAL_MODE if manual_mode else REGISTER_AUTOMATIC_MODE
+        cmd = self.generate_write_register_command(channel, register, 1)
+        self.port.write_raw(cmd)
+        self._read_reply(WRITE_REPLY_LENGTH)
 
-    def set_output_percent(self, value: float) -> None:
-        """Set the manual output power level in %."""
+    @command
+    def set_output_percent(self, channel: ModbusAddress, output_level: Percent) -> None:
+        """Set the manual output level in %, which the controller uses in manual mode."""
         cmd = self.generate_set_register_command(
-            slave_address=int(self.modbus_address),
-            register_address=0x5354,  # 21332 = manual output level
-            register_value=value,
+            slave_address=channel,
+            register_address=REGISTER_MANUAL_OUTPUT,
+            register_value=output_level,
         )
-        self.port.port.write(cmd)
-        self.port.port.read(32)
+        self.port.write_raw(cmd)
+        self._read_reply(WRITE_REPLY_LENGTH)
 
-    def set_setpoint(self, setpoint: float) -> None:
-        """Set the controller setpoint."""
+    @command
+    def set_setpoint(self, channel: ModbusAddress, temperature_setpoint: Celsius) -> None:
+        """Set the temperature setpoint (setpoint value 1) of the controller."""
         cmd = self.generate_set_register_command(
-            slave_address=int(self.modbus_address),
-            register_address=8468,  # register for the temperature setpoint
-            register_value=setpoint,
+            slave_address=channel,
+            register_address=REGISTER_SETPOINT,
+            register_value=temperature_setpoint,
         )
-        self.port.port.write(cmd)
-        self.port.read_raw(32)  # Read response to clear the buffer
+        self.port.write_raw(cmd)
+        self._read_reply(WRITE_REPLY_LENGTH)
 
-    def read_registers(self) -> None:
-        """Read the 4 relevant 4-byte float values from the device and store them in instance variables."""
+    @command(returns=("temperature", "temperature_setpoint", "temperature_deviation", "output_level"))
+    def get_process_values(self, channel: ModbusAddress) -> tuple[Celsius, Celsius, Kelvin, Percent]:
+        """Read the actual temperature, the setpoint, the control deviation and the output level in one request."""
         cmd = self.generate_read_command(
-            slave_address=int(self.modbus_address),
-            function_code=3,  # read holding registers
-            register_address=28688,  # starting register for setpoint, other values follow
-            num_registers=8,  # read 8 registers to get all 4 float values (2 registers per float)
+            slave_address=channel,
+            function_code=FUNCTION_READ_WORDS,
+            register_address=REGISTER_PROCESS_VALUES,  # setpoint, the other values follow
+            num_registers=PROCESS_VALUES_REGISTER_COUNT,
         )
-        self.port.port.write(cmd)  # write bytes directly to the port
-        # TODO: use minimalmodbus read function instead of manually writing and reading bytes
-        # TODO: read only required byte length and validate the response
-        response = self.port.port.read(32)  # read up to 32 bytes
+        self.port.write_raw(cmd)
+        # the CRC of the response is not checked
+        response = self._read_reply(PROCESS_VALUES_REPLY_LENGTH)
 
         # Extract the data payload (skip address, function code, byte count)
         data_start = 3
@@ -178,41 +248,66 @@ class Device(EmptyDevice):
         for i in range(4):
             offset = data_start + (i * 4)
             # Get 4 bytes: [0, 1, 2, 3] but they're stored as [2, 3, 0, 1] -> swap the word order: read bytes 2,3,0,1
-            word1 = response[offset + 2:offset + 4]  # bytes 2,3
-            word0 = response[offset:offset + 2]  # bytes 0,1
+            word1 = response[offset + 2 : offset + 4]  # bytes 2,3
+            word0 = response[offset : offset + 2]  # bytes 0,1
             # Reconstruct in correct order: word0, word1 (which is bytes 2,3,0,1)
             float_bytes = word1 + word0
             # Unpack as big-endian float
-            value = struct.unpack('>f', float_bytes)[0]
+            value = struct.unpack(">f", float_bytes)[0]
             values.append(value)
 
-        self.current_temperature = values[1]
-        self.temperature_difference = values[2]
-        self.temperature_setpoint = values[0]
-        self.output_power_percent = values[3]
+        setpoint, temperature, deviation, output_level = values
+        return temperature, setpoint, deviation, output_level
+
+    # --- helpers ---
+
+    def _read_process_values(self) -> None:
+        """Read the process values of the controller and store them for call() and measure_temperature()."""
+        (
+            self.current_temperature,
+            self.temperature_setpoint,
+            self.temperature_difference,
+            self.output_power_percent,
+        ) = self.get_process_values(self.modbus_address)
+
+    def _read_reply(self, count: int) -> bytes:
+        """Read a Modbus reply of count bytes; raise a CommandError if the controller answers an error code."""
+        try:
+            return self.port.read_bytes(count)
+        except IncompleteMessageError as e:
+            received = e.received
+            if len(received) >= ERROR_REPLY_LENGTH and received[1] & 0x80:
+                code = received[2]
+                msg = f"The diraTRON answered Modbus error code {code} ({MODBUS_ERROR_CODES.get(code, 'unknown')})."
+                raise CommandError(msg, code=code) from e
+            raise
 
     def generate_write_register_command(self, slave_address: int, register_address: int, register_value: int) -> bytes:
         """Generate a Modbus FC 0x06 write single register command for BOOL16/INT16/UINT16 values."""
-        command = bytes([slave_address, 0x06])
-        command += register_address.to_bytes(2, byteorder='big')
-        command += register_value.to_bytes(2, byteorder='big')
+        command = bytes([slave_address, FUNCTION_WRITE_WORD])
+        command += register_address.to_bytes(2, byteorder="big")
+        command += register_value.to_bytes(2, byteorder="big")
         command += self.calculate_crc16(command)
         return command
 
-    def generate_read_command(self, slave_address: int, function_code: int, register_address: int,
-                              num_registers: int) -> bytes:
-        """
-        Generate a Modbus RTU command for reading registers.
+    def generate_read_command(
+        self,
+        slave_address: int,
+        function_code: int,
+        register_address: int,
+        num_registers: int,
+    ) -> bytes:
+        """Generate a Modbus RTU command for reading registers.
 
         Args:
-            slave_address: Modbus slave address (1-247), typically matches the channel
+            slave_address: Modbus slave address (1-254), the channel
             function_code: Modbus function code (e.g., 0x03 for read holding registers)
             register_address: Starting register address to read from
-            num_registers: Number of registers to read)
+            num_registers: Number of registers to read
         """
         command = bytes([slave_address, function_code])
-        command += register_address.to_bytes(2, byteorder='big')
-        command += num_registers.to_bytes(2, byteorder='big')
+        command += register_address.to_bytes(2, byteorder="big")
+        command += num_registers.to_bytes(2, byteorder="big")
         command += self.calculate_crc16(command)
         return command
 
@@ -231,26 +326,25 @@ class Device(EmptyDevice):
         return bytes([crc & 0xFF, (crc >> 8) & 0xFF])
 
     def generate_set_register_command(
-            self,
-            slave_address: int,
-            register_address: int,
-            register_value: float,
+        self,
+        slave_address: int,
+        register_address: int,
+        register_value: float,
     ) -> bytes:
         """Generate a Modbus RTU command for setting a single register to a float value."""
-        function_code = 0x10  # Write command
         num_registers = 0x0002  # 2 for float32
         byte_count = num_registers * 2  # 4 bytes for 2 registers
 
         # The JUMO device uses word-swapped byte order for float values
         # Bytes come in as [0, 1, 2, 3] but need to be sent as [2, 3, 0, 1]
-        float_bytes = struct.pack('>f', register_value)
+        float_bytes = struct.pack(">f", register_value)
         swapped_float_bytes = self.swap_bytes(float_bytes)
 
         # Build the command payload
-        command = bytes([slave_address, function_code])
-        command += register_address.to_bytes(2, byteorder='big')  # Register address 0x2114 -> 21 14
-        command += num_registers.to_bytes(2, byteorder='big')
-        command += byte_count.to_bytes(1, byteorder='big')
+        command = bytes([slave_address, FUNCTION_WRITE_WORDS])
+        command += register_address.to_bytes(2, byteorder="big")  # Register address 0x2114 -> 21 14
+        command += num_registers.to_bytes(2, byteorder="big")
+        command += byte_count.to_bytes(1, byteorder="big")
         command += swapped_float_bytes
 
         # Calculate CRC16
@@ -263,18 +357,18 @@ class Device(EmptyDevice):
 
     @staticmethod
     def swap_bytes(data: bytes) -> bytes:
-        """
-        Swap bytes in pairs for word-swapped order.
+        """Swap bytes in pairs for word-swapped order.
 
         The input [0, 1, 2, 3] becomes [2, 3, 0, 1].
         """
-        if len(data) != 4:
-            raise ValueError("Data must be exactly 4 bytes for float32 swapping")
+        if len(data) != 4:  # noqa: PLR2004 - a float32 has 4 bytes
+            msg = "Data must be exactly 4 bytes for float32 swapping"
+            raise ValueError(msg)
 
         swapped = bytearray(4)
-        swapped[0] = data[2]  # byte 2 goes to position
-        swapped[1] = data[3]  # byte 3 goes to position
-        swapped[2] = data[0]  # byte 0 goes to position
-        swapped[3] = data[1]  # byte 1 goes to position
+        swapped[0] = data[2]  # byte 2 goes to position 0
+        swapped[1] = data[3]  # byte 3 goes to position 1
+        swapped[2] = data[0]  # byte 0 goes to position 2
+        swapped[3] = data[1]  # byte 1 goes to position 3
 
         return bytes(swapped)
