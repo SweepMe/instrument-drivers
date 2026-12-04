@@ -33,7 +33,7 @@ print(ktx.reset())
 
 # example for axis = 1
 axis = 1
-print(ktx.report_frequencies(axis))
+print(ktx.get_frequencies(axis))
 ktx.relative_move(axis, 1000)
 ktx.relative_move(axis, -1000)
 
