@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2022-2023 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -27,37 +27,56 @@
 
 # Contribution: We like to thank TU Dresden/Fred Kretschmer for providing the initial version of this driver.
 
-# SweepMe! device class
-# Type: Switch
-# Device: TOFRA Filterwheel (107 series and 109 series)
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: TOFRA Filterwheel (107 series and 109 series)
 
-from pysweepme.ErrorMessage import error
-
-from pysweepme.EmptyDeviceClass import EmptyDevice
-import numpy as np
+from __future__ import annotations
 
 import time
+from typing import Any
+
+import numpy as np
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import error
+
+POSITIONS = [str(position) for position in range(1, 13)]  # 12 filter positions
+SWEEP_MODES = ["Filter", "None", "Wavelength in nm", "Energy in eV"]
+# one turn of the wheel has 16 microsteps x 200 steps and holds 12 filters
+MICRO_STEPS = 16
+BIG_STEPS = 200
+NUMBER_OF_FILTERS = 12
+MOVE_RETRIES = 3
+POSITION_POLL_S = 0.02
+REACH_TIMEOUT_S = 3
+# Planck constant in eVs times speed of light in m/s
+HC_EV_M = 4.135667e-15 * 2.99792e8
+
+# Initialization of the filter wheel according to the manual
+# http://www.allmotion.com/PDF_Datasheets/Command_Set_EZHR17EN.pdf
+SETUP_COMMANDS = [
+    "/1j16R",  # set number of microsteps to 1/16th of one step
+    "/1h10R",  # set hold current to 10 % of max current (2A)
+    "/1m75R",  # set run current to 75% of of max current (2A)
+    "/1V1000R",  # set slew velocity
+    "/1L12R",  # set acceleration/deceleration to 12
+    "/1f0R",  # set flag polarity to 0
+    "/1n0R",  # disable limits
+]
+
 
 class Device(EmptyDevice):
+    """Driver for the TOFRA filter wheels of the 107 and 109 series.
 
-    description =   """
-        <p><strong>Usage:</strong></p>
-        <ul>
-        <li>If Sweep mode == "Position", the selected Sweep value is used.</li>
-        <li>If Sweep mode == "Wavelength in nm", the filter is selected in accordance to the 'Filter position'.</li>
-        <li>If Sweep mode == "Energy in eV", the filter is selected in accordance to the 'Filter position'.</li>
-        Define your own filter-wavelength dependencies in the .ini file using the format:<br>
-        wl -> filter slot &lt;- wl -> filter slot &lt;- wl
-        <li>If Sweep mode == "None", the position given in the field 'Value' is used, if button apply is pressed. It can be used as convenience setting for when no sweep is made (equivalent to one value sweep)</li>
-        <li>If button "Apply" is pressed, the position given in the field 'Value' is set except for Sweep Mode "Energy in eV"</li>
-        <li>Home position: position to return to at end of program ("None" = stay) or after pressing "Stop"</li>
+    In the sweep modes 'Wavelength in nm' and 'Energy in eV', the filter is chosen with the wavelength map selected in
+    'Filter position', e.g. '3 <- 400 nm -> 2 <- 600 nm -> 4', defined in the .ini file of the driver.
     """
 
-    def __init__(self):
-
+    def __init__(self) -> None:
+        """Define the port, the variables and the filter positions, including those of the .ini file."""
         super().__init__()
 
-        # Short name in sequencer
         self.shortname = "TOFRA filterwheel"
 
         self.variables = ["Filter"]
@@ -65,12 +84,11 @@ class Device(EmptyDevice):
         self.plottype = [True]
         self.savetype = [True]
 
-        # Filter positions
-        self.positions = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]  # 12 filter positions
-        
+        self.positions = POSITIONS
+
         # loads from further Filter configurations from .ini that is expected in public folder "CustomFiles"
         self.positions_to_add = list(self.get_configoptions("Filter").values())
-        
+
         self.port_manager = True
         self.port_types = ["COM"]
 
@@ -80,246 +98,165 @@ class Device(EmptyDevice):
             "baudrate": 9600,
         }
 
-    def set_GUIparameter(self):
+        self.sweepmode: str = "Filter"
+        self.pos: str = "1"
+        self.end_position: str = "None"
+        self.pos_list: Any = np.array([1], dtype=int)
+        self.filter_wavelengths: Any = np.array([], dtype=float)
+        self.wavelength_to_set: float = float("nan")
+        self._current_filter_position: Any = None
 
-        GUIparameter = {
-                         "Filter position": self.positions + self.positions_to_add,
-                         "End position": ["None"] + self.positions,
-                         "SweepMode": ["Filter", "None", "Wavelength in nm", "Energy in eV"],  
-                        }
-        return GUIparameter   
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "Filter position": self.positions + self.positions_to_add,
+            "End position": ["None", *self.positions],
+            "SweepMode": SWEEP_MODES,
+        }
 
-    def get_GUIparameter(self, parameter={}):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store sweep mode, filter position or wavelength map, and end position."""
+        self.sweepmode = str(parameters.get("SweepMode", "Filter"))
+        self.pos = str(parameters.get("Filter position", "1"))
+        self.end_position = str(parameters.get("End position", "None"))
 
-        self.sweepmode = parameter["SweepMode"] 
-        self.pos = parameter["Filter position"]
-        self.filter_readout = self.pos.replace("<", "").replace(">", "").replace("nm", "").replace(" ", "").split("-")
-        self.pos_list = np.array(self.filter_readout[::2], dtype = int)
-        self.filter_wavelengths = np.array(self.filter_readout[1::2], dtype = float)
-        self.end_position = parameter["End position"]
+    def connect(self) -> None:
+        """Check that the motor is connected."""
+        self.get_identification()
 
-    def connect(self):
-        """
-        Check, if the motor is connected
-        """
+    def initialize(self) -> None:
+        """Read the filter position or the wavelength map."""
+        filter_readout = self.pos.replace("<", "").replace(">", "").replace("nm", "").replace(" ", "").split("-")
+        try:
+            self.pos_list = np.array(filter_readout[::2], dtype=int)
+            self.filter_wavelengths = np.array(filter_readout[1::2], dtype=float)
+        except ValueError:
+            msg = f"Filter position '{self.pos}' is no filter and no map like '3 <- 400 nm -> 2'."
+            raise ValueError(msg) from None
 
-        self.port.write("/1&")   # returns the motor identity
-        answer = self.port.read()
+        if self.sweepmode == "None" and len(self.pos_list) > 1:
+            msg = "Please use a single filter in field 'Filter position' if Sweep mode is None."
+            raise ValueError(msg)
 
-    def disconnect(self):
-        pass
+    def configure(self) -> None:
+        """Set up the motor, go to the home position and, without sweep, to the value."""
+        for cmd in SETUP_COMMANDS:
+            self.port.write(cmd)
+            self.port.read()
 
-    def initialize(self):
-
-        # set instrument at GUI selected state and ready for next commands
-        if self.sweepmode == "None":
-            if len(self.pos_list) > 1:
-                raise Exception("Please use a single filter in field 'Filter position' if Sweep mode is None.")
-
-    def deinitialize(self):
-        pass
-
-        """
-        Initializes the filter wheel to the first filter position.
-        This command is automatically executed at power-up.
-        The filter wheel controller keeps track of filter
-        position as long as power is applied. It should not be
-        necessary to execute this command under normal
-        circumstances, although it is available if desired. This
-        command follows the same format as in FILTER above
-        for entry and response.
-        """
-        #if self.home != "None":
-            #self.go_home()
-            #self.get_position()
-
-    def configure(self):
-        """
-        Initialization of filter wheel according to the manual
-        http://www.allmotion.com/PDF_Datasheets/Command_Set_EZHR17EN.pdf
-        """
-
-        # set number of microsteps to 1/16th of one step
-        self.port.write('/1j16R')
-        answer = self.port.read()
-
-        # set hold current to 10 % of max current (2A)
-        self.port.write('/1h10R')  
-        answer = self.port.read()
-
-        # set run current to 75% of of max current (2A)
-        self.port.write('/1m75R')  
-        answer = self.port.read()
-
-        # set slew velocity
-        self.port.write("/1V1000R") 
-        answer = self.port.read()
-
-        # set acceleration/deceleration to 12
-        self.port.write('/1L12R')
-        answer = self.port.read()
-
-        # set flag polarity to 0
-        self.port.write('/1f0R')
-        answer = self.port.read()
-
-        # disable limits
-        self.port.write('/1n0R')
-        answer = self.port.read()
-
-        # go to home position
         self.go_home()
-        
+
         if self.sweepmode == "None":  # case for set value
             self.move_to_filter(int(self.value))
 
         self._current_filter_position = None
 
-    def unconfigure(self):
+    def unconfigure(self) -> None:
+        """Move to the end position, unless it is 'None'."""
         if self.end_position != "None":
-            """
-            Initializes the filter wheel to the first filter position.
-            This command is automatically executed at power-up.
-            The filter wheel controller keeps track of filter
-            position as long as power is applied. It should not be
-            necessary to execute this command under normal
-            circumstances, although it is available if desired. This
-            command follows the same format as in FILTER above
-            for entry and response.
-            """
             self.move_to_filter(self.end_position)
 
-    def apply(self):
-        if (self.sweepmode != "Wavelength in nm" and self.sweepmode != "Energy in eV" and
-                str(int(self.value)) not in self.positions):
-            raise Exception("Filter position %s not in 1-12 range" % str(int(self.value)))
-            
-        if self.sweepmode == "Filter":
-            self.move_to_filter(int(self.value))
-            
-        elif self.sweepmode == "None":
-            self.move_to_filter(int(self.value))
-            
-        elif self.sweepmode == "Wavelength in nm":
+    def apply(self) -> None:
+        """Move to the filter of the sweep value."""
+        if self.sweepmode not in ("Wavelength in nm", "Energy in eV") and str(int(self.value)) not in self.positions:
+            msg = f"Filter position {int(self.value)} not in 1-12 range"
+            raise ValueError(msg)
 
+        if self.sweepmode in ("Filter", "None"):
+            self.move_to_filter(int(self.value))
+
+        elif self.sweepmode == "Wavelength in nm":
             # do not send more than three digits after decimal separator
             self.wavelength_to_set = round(float(self.value), 3)
-            # Based on the wavelength the filter will be chosen
-            # 1. step: find the index at which between two wavelengths, the filter has to be changed 
-            # 2. step: find the filter slot based on that index
-            pos = np.sum(np.array(self.filter_wavelengths, dtype=float) < self.wavelength_to_set)
-            filter_to_set = self.pos_list[pos]
-            
+            # the filter is the one of the wavelength interval in which the wavelength lies
+            filter_to_set = self.pos_list[
+                np.sum(np.array(self.filter_wavelengths, dtype=float) < self.wavelength_to_set)
+            ]
+
             # if apply is pressed and not run, then value in "configuration box" is set,
             # otherwise the filter in accordance to the "filter position box" is set
             if self.value in self.positions:
                 self.move_to_filter(int(self.value))
             else:
                 self.move_to_filter(int(filter_to_set))
-                
+
         elif self.sweepmode == "Energy in eV":
             # if apply is pressed and not run, then value in "Values" is not set, if "Energy in eV" is selected
-            
-            # do not send more than three digits after decimal separator
-            # change eV into nm 
-            self.wavelength_to_set = round(float(4.135667e-15*2.99792e8/(float(self.value)*1e-9)),3)
-            # Based on the wavelength the filter will be chosen
-            # 1. step: find the index at which between two wavelengths, the filter has to be changed 
-            # 2. step: find the filter slot based on that index
-            filter_to_set = self.pos_list[np.sum(np.array(self.filter_wavelengths, dtype = float) < self.wavelength_to_set)]
+            # change eV into nm and do not send more than three digits after decimal separator
+            self.wavelength_to_set = round(float(HC_EV_M / (float(self.value) * 1e-9)), 3)
+            filter_to_set = self.pos_list[
+                np.sum(np.array(self.filter_wavelengths, dtype=float) < self.wavelength_to_set)
+            ]
             self.move_to_filter(int(filter_to_set))
 
-    def call(self):
-        return self._current_filter_position
+    def call(self) -> list[Any]:
+        """Return the filter position."""
+        return [self._current_filter_position]
 
-    def move_to_filter(self, filter_number):
-        """
-        Moves to filter using set_filter by multiple retries in case the new position is not reached.
-        
-        Args:
-            filter_number (str) number of filter
-        """
+    # --- Internal helpers ---
 
-        retries = 3
-        
-        for i in range(retries):
-            set_position = self.set_filter(filter_number)
-            try:
-                self.reach_position(set_position)
-                break
-            except:
-                error("Unable to reach new filter position")
-        
-        self._current_filter_position = filter_number
+    def _write_position(self, motor_position: int) -> None:
+        """Send the motor position in steps and read the answer."""
+        self.port.write(f"/1A{motor_position}R")
+        time.sleep(POSITION_POLL_S)
+        self.port.read()
 
-    def set_filter(self, filter_number):
-        """
-        Moves to filter, according to the initial filter number.
-        Converts the filter number to the absolute motor position.
-        Initial is the filter number as an integer. 
-        Args:
-            filter_number (str) number of filter
-        """
-
-        filter_number = int(filter_number)
-        
-        # microsteps 
-        micro_steps = 16 
-        
-        # number of big steps
-        big_steps = 200
-        
-        # number of total steps 
-        num_total_steps = micro_steps * big_steps
-        
-        set_position = int(num_total_steps / 12 * (filter_number - 1))
-        self.set_position(set_position)
-        self.answer = self.port.read()
-        
-        return set_position
-
-    def reach_position(self, set_position):
-        """
-        Checks, if the target position is reached
-        Args:
-            set_position: (int) motor position of target filter
-        """        
-
-        starttime = time.time()
-        while True:
-            real_position = self.get_position()
-            if real_position == set_position:
-                break
-            time.sleep(0.02)
-            if time.time() - starttime > 3:
-                raise TimeoutError("Unable to reach new filter position within timeout")
-        
-    def go_home(self):
-        """
-        Motor moves to home position of the filter, which is position 1 
-        """
-        self.port.write("/1Z30000R") 
-        answer = self.port.read()
-        self.reach_position(0)
-        time.sleep(0.02)
-
-    def set_position(self, position):
-        """
-        set the motor position in steps
-        Args:
-            position: (int) motor position in steps
-        """
-        self.port.write('/1A{}R'.format(position))
-        time.sleep(0.02)
-        
-    def get_position(self):
-        """
-        gets the motor position in steps
-
-        Returns:
-            int: motor positions in steps
-
-        """
+    def _read_position(self) -> int:
+        """Return the motor position in steps."""
         self.port.write("/1?0")
         answer = self.port.read()
         return int(answer[4:-1])
+
+    def _reach_position(self, motor_position: int) -> None:
+        """Wait until the motor reaches a position in steps."""
+        start_time = time.time()
+        while self._read_position() != motor_position:
+            time.sleep(POSITION_POLL_S)
+            if time.time() - start_time > REACH_TIMEOUT_S:
+                msg = "Unable to reach new filter position within timeout"
+                raise TimeoutError(msg)
+
+    def _set_filter(self, filter_number: int | str) -> int:
+        """Move to a filter and return its motor position in steps."""
+        motor_position = int(MICRO_STEPS * BIG_STEPS / NUMBER_OF_FILTERS * (int(filter_number) - 1))
+        self._write_position(motor_position)
+        return motor_position
+
+    # --- Commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the motor identity."""
+        self.port.write("/1&")
+        return self.port.read()
+
+    @command
+    def move_to_filter(self, filter_number: int) -> None:
+        """Move to a filter, 1 to 12; the move is retried up to three times if the position is not reached."""
+        for _ in range(MOVE_RETRIES):
+            motor_position = self._set_filter(filter_number)
+            try:
+                self._reach_position(motor_position)
+                break
+            except Exception:  # the move is retried
+                error("Unable to reach new filter position")
+
+        self._current_filter_position = filter_number
+
+    @command(kind="run")
+    def go_home(self) -> None:
+        """Move to the home position, which is filter 1."""
+        self.port.write("/1Z30000R")
+        self.port.read()
+        self._reach_position(0)
+        time.sleep(POSITION_POLL_S)
+
+    @command
+    def set_position(self, motor_position: int) -> None:
+        """Move the motor to a position in steps."""
+        self._write_position(int(motor_position))
+
+    @command(returns=("motor_position",), reads="measurement")
+    def get_position(self) -> int:
+        """Return the motor position in steps."""
+        return self._read_position()
