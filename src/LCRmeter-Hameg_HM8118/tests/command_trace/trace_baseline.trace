@@ -1,0 +1,95 @@
+# driver: LCRmeter-Hameg_HM8118
+# parameter: Average = '4'
+# parameter: SweepMode = 'Frequency in Hz'
+# parameter: StepMode = 'None'
+# parameter: Integration = 'Medium'
+# parameter: ValueTypeRMS = 'Voltage RMS in V:'
+# parameter: ValueRMS = 0.5
+# parameter: ValueTypeBias = 'Voltage bias in V:'
+# parameter: ValueBias = 1.0
+# parameter: Frequency = 1000.0
+# parameter: Trigger = 'Internal'
+# parameter: TriggerDelay = 0.0
+# parameter: ExternalBias = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: StepValue = ''
+# parameter: SweepEditor = None
+# parameter: OperatingMode = ''
+# parameter: Range = ''
+# parameter: ALC = ''
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = ''
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsType = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ModulusZ = True
+# parameter: PhaseDeg = True
+# parameter: PhaseRad = False
+# parameter: AngularFrequency = False
+# parameter: Cp = True
+# parameter: Rp = False
+# parameter: Gp = False
+# parameter: Lp = False
+# parameter: Cs = False
+# parameter: Rs = False
+# parameter: Gs = False
+# parameter: Ls = False
+# parameter: Port = 'COM5'
+# parameter: Device = 'LCRmeter-Hameg_HM8118'
+parameters	O	variables=['R', 'X', 'Frequency', 'Voltage bias']
+parameters	O	units=['V/A', 'V/A', 'Hz', 'V']
+port	P	EOL='\\r'
+port	P	delay=0.15
+port	P	timeout=20
+initialize	W	*IDN?
+initialize	R	SweepMe!,Command Trace,0,1.0
+initialize	W	*RST
+initialize	W	LOCK 1
+initialize	W	CIRC 1
+initialize	W	RNGH 0
+initialize	W	OUTP 0
+configure	W	RATE 1
+configure	W	AVGM 1
+configure	W	NAVG 4
+configure	W	PMOD 8
+configure	W	MMOD 1
+configure	W	FREQ 1.00000e+03
+configure	W	VOLT 0.500
+configure	W	VBIA 1.000e+00
+poweron	W	BIAS 1
+p1.apply	W	FREQ 1.00000e+03
+p1.measure	W	*TRG; *OPC?
+p1.request_result	R	1
+p1.request_result	W	XALL?
+p1.read_result	R	1.0E+03,2.0E+02,3.0E+00
+p1.read_result	W	FREQ?
+p1.read_result	R	1.0E+03
+p1.read_result	W	VBIA?
+p1.read_result	R	1.000
+p1.call	V	[1000, 200, 1000, 1]
+p2.apply	W	FREQ 2.00000e+03
+p2.measure	W	*TRG; *OPC?
+p2.request_result	R	1
+p2.request_result	W	XALL?
+p2.read_result	R	1.0E+03,2.0E+02,3.0E+00
+p2.read_result	W	FREQ?
+p2.read_result	R	1.0E+03
+p2.read_result	W	VBIA?
+p2.read_result	R	1.000
+p2.call	V	[1000, 200, 1000, 1]
+poweroff	W	BIAS 0
+unconfigure	W	FREQ 1.00000e+03
+unconfigure	W	VOLT 0.100
+unconfigure	W	PMOD 3
+unconfigure	W	MMOD 0
+unconfigure	W	VBIA 0.000e+00
+deinitialize	W	LOCK 0
