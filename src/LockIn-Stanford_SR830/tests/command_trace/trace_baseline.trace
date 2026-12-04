@@ -1,0 +1,71 @@
+# driver: LockIn-Stanford_SR830
+# parameter: SweepMode = 'Frequency in Hz'
+# parameter: Source = 'External (Sine)'
+# parameter: Input = 'A-B'
+# parameter: Reserve = 'High Reserve'
+# parameter: Filter1 = 'No Filter'
+# parameter: Filter2 = 'Sync Filter'
+# parameter: Channel1 = 'X'
+# parameter: Channel2 = 'Phi'
+# parameter: TimeConstant = '100 ms'
+# parameter: Sensitivity = '1 mV'
+# parameter: Slope = '18dB'
+# parameter: Coupling = 'DC'
+# parameter: Ground = 'Ground'
+# parameter: WaitTimeConstants = '0.5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OscillatorFrequency = ''
+# parameter: OscillatorAmplitude = ''
+# parameter: BiasVoltage = ''
+# parameter: Gain = ''
+# parameter: LowPassFilter = ''
+# parameter: HighPassFilter = ''
+# parameter: Port = 'GPIB0::8::INSTR'
+# parameter: Device = 'LockIn-Stanford_SR830'
+parameters	O	variables=['Magnitude', 'Phase', 'Frequency', 'X', 'Y', 'Ch1-X', 'Phi', 'TimeConstant', ... 9 items, sha256 2d59c7a235fa]
+parameters	O	units=['V', '°', 'Hz', 'V', 'V', 'V', '°', 's', ... 9 items, sha256 2c671f57418c]
+port	P	EOL='\\r'
+port	P	timeout=60
+initialize	W	*IDN?
+initialize	R	Stanford_Research_Systems,SR830,s/n00111,ver1.07
+initialize	W	KCLK 0
+initialize	W	ALRM 0
+configure	W	FMOD 0; RSLP 0
+configure	W	ISRC 1
+configure	W	ICPL 1
+configure	W	OFSL 2
+configure	W	IGND 1
+configure	W	RMOD 0
+configure	W	ILIN 0
+configure	W	SYNC 1
+configure	W	SENS 17
+configure	W	OFLT 8
+p1.apply	W	FREQ 1234.5
+p1.measure	W	SNAP?1,2,3,4,9
+p1.measure	W	OUTR?1
+p1.measure	W	OUTR?2
+p1.measure	W	SENS?
+p1.measure	W	OFLT?
+p1.read_result	R	0.1,0.2,0.3,45.0,1000.0
+p1.read_result	R	0.5
+p1.read_result	R	0.5
+p1.read_result	R	17
+p1.read_result	R	8
+p1.call	V	[0.3, 45, 1000, 0.1, 0.2, 0.5, 0.5, 0.1, 0.001]
+p2.apply	W	FREQ 2000.0
+p2.measure	W	SNAP?1,2,3,4,9
+p2.measure	W	OUTR?1
+p2.measure	W	OUTR?2
+p2.measure	W	SENS?
+p2.measure	W	OFLT?
+p2.read_result	R	0.1,0.2,0.3,45.0,1000.0
+p2.read_result	R	0.5
+p2.read_result	R	0.5
+p2.read_result	R	17
+p2.read_result	R	8
+p2.call	V	[0.3, 45, 1000, 0.1, 0.2, 0.5, 0.5, 0.1, 0.001]
