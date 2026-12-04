@@ -323,6 +323,10 @@ class RawHandle:
         TRACE.add("RB", repr(data))
         return data
 
+    def control_ren(self, mode: int) -> None:
+        """Set the remote enable line like pyvisa (e.g. go to local); recorded as a call."""
+        TRACE.add("C", f"port.control_ren({int(mode)})")
+
     def reset_input_buffer(self) -> None:
         """Drop an unanswered command."""
         self.channel.clear()
@@ -347,8 +351,14 @@ def fake_port_class(port_type: str) -> type:
     from pysweepme import Ports  # noqa: PLC0415 - pysweepme is loaded by the tracer
 
     if port_type not in FAKE_PORT_CLASSES:
-        FAKE_PORT_CLASSES[port_type] = type(f"{port_type}port", (FakePortMixin, Ports.Port), {})
+        members = {"in_waiting": com_in_waiting} if port_type == "COM" else {}  # only pysweepme's COM port has it
+        FAKE_PORT_CLASSES[port_type] = type(f"{port_type}port", (FakePortMixin, Ports.Port), members)
     return FAKE_PORT_CLASSES[port_type]
+
+
+def com_in_waiting(self: Any) -> int:  # noqa: ANN401
+    """Bytes waiting, like pysweepme's COMport.in_waiting()."""
+    return self.port.in_waiting
 
 
 def port_type_of(resource: str) -> str:
