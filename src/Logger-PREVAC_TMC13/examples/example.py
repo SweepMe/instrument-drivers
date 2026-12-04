@@ -30,7 +30,7 @@ tmcontrol.initialize()
 tmcontrol.configure()
 
 print("Getting Pressure")
-pressure = tmcontrol.get_pressure()
+pressure = tmcontrol.get_pressure(1)
 print("Pressure: ", repr(pressure))
 
 # values = tmcontrol.call()

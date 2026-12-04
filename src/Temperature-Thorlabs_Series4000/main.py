@@ -35,113 +35,113 @@ import time
 from enum import Enum
 from typing import Any
 
+from pysweepme.commands import command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
 
 class PIDState(Enum):
     """Enumeration for PID auto-tuning states."""
+
     NEVER_RUN = "Never run for this sensor/configuration"
     RUNNING = "Auto-PID currently running"
     CANCELED = "Canceled by user"
     FAILED = "Auto-PID failed"
     FINISHED = "Auto-PID finished successfully"
 
-pid_phase = {
+
+PID_STATES = {
+    "0": PIDState.NEVER_RUN,
+    "1": PIDState.RUNNING,
+    "2": PIDState.CANCELED,
+    "3": PIDState.FAILED,
+    "4": PIDState.FINISHED,
+}
+PID_PHASES = {
     "0": "Full tuning Auto-PID procedure",
     "1": "Fine tuning Auto-PID procedure",
 }
+TEMPERATURE_UNITS = {
+    "°C": "C",
+    "°F": "F",
+    "K": "K",
+}
+# For TED4000 Series instruments the command suffix is 1 (can be omitted), for ITC4000 Series instruments it is 2.
+COMMAND_SUFFIXES = {
+    "TED": "1",  # TED4000 Series
+    "ITC": "2",  # ITC4000 Series
+}
+CONNECT_ATTEMPTS = 4
 
 
 class Device(EmptyDevice):
-    """Driver class Thorlabs Series 4000 temperature controllers."""
-
-    description = """
-    <h3>Thorlabs Series 4000</h3>
-    <p>E.g. TED4015, ITC40xx. LDC is not supported as it does not allow for direct temperature control.</p>
-    <h4>Parameters</h4>
-    <ul>
-         <li>Reach Temperature: Use the SweepMe! reach temperature feature, which continuously measures the temperature until the target temperature is reached..</li>
-    </ul>
-    """
+    """Driver for the Thorlabs Series 4000 temperature controllers (TED4015, ITC40xx)."""
 
     def __init__(self) -> None:
-        """Initialize measurement and analysis parameter."""
-        EmptyDevice.__init__(self)
+        """Define the port and the default variables."""
+        super().__init__()
 
         self.shortname = "Series 4000"
         self.variables = ["Temperature"]
-        self.units = [""]
+        self.units = ["°C"]
         self.plottype = [True]
         self.savetype = [True]
 
-        # Device Communication
         self.port_manager = True
         self.port_types = ["USB"]
         self.port_properties = {
             "timeout": 1,
-            # "baudrate": 57600,
-            # "stopbits": 1,
-            # "parity": "N",
-            # "EOL": "\n",
-        }
-        self.channel: str = "1"
-        self.device_type: str = ""  # "TED" or "ITC"
-        # For TED4000 Series instruments the command suffix is 1 (can be omitted), for ITC4000 Series instruments its 2.
-        self.command_suffixes = {
-            "TED": "1",  # TED4000 Series
-            "ITC": "2",  # ITC4000 Series
         }
 
-        # Measurement Parameter
+        # the TEC channel used by the PID functions; there is no GUI parameter for it yet
+        self.channel: str = "1"
+        self.device_type: str = ""  # "TED" or "ITC"
+        self.command_suffixes = COMMAND_SUFFIXES
+
         self.sweep_mode: str = "Temperature"
-        self.use_reach: bool = True  # use the SweepMe! reach temperature feature, which continuously measures the temperature until the target temperature is reached.
-        self.temperature_units = {
-            "°C": "C",
-            "°F": "F",
-            "K": "K",
-        }
+        # use the SweepMe! reach temperature feature, which measures the temperature until the target is reached
+        self.use_reach: bool = True
+        self.temperature_units = TEMPERATURE_UNITS
         self.temperature_unit: str = "C"
         self.temperature_max: float = -275.0
         self.temperature_min: float = -275.0
         self.measured_temperature: float = 0.0
-        self.idle_temperature: str = ""  # temperature when unconfiguring, empty string means no action. Can be different from last sweep value
+        # temperature when unconfiguring, empty string means no action; can differ from the last sweep value
+        self.idle_temperature: str = ""
         self.zero_power_after_sweep: bool = False  # whether to switch off after the sweep is finished
 
-    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
-        """Determine the new GUI parameters of the driver depending on the current parameters."""
-        del parameters
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
         return {
             "SweepMode": ["Temperature", "None"],
-            "TemperatureUnit": list(self.temperature_units.keys()),
-            # "Channel": ["1", "2"],  # Only needed for PID control, which is currently not used
+            "TemperatureUnit": list(TEMPERATURE_UNITS),
             "ReachT": True,
             "IdleTemperature": "",
             "ZeroPowerAfterSweep": False,
         }
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
-        """Apply the parameters received from the SweepMe GUI or the pysweepme instance to the driver instance."""
-        self.sweep_mode = parameters.get("SweepMode", "None")
-        self.channel = parameters.get("Channel", "1")
+        """Store sweep mode, temperature unit, idle temperature and the power and reach options."""
+        self.sweep_mode = str(parameters.get("SweepMode", "None"))
+        self.channel = str(parameters.get("Channel", "1"))
 
-        self.temperature_unit = self.temperature_units[parameters.get("TemperatureUnit", "C")]
-        self.units = [parameters["TemperatureUnit"]]
+        unit = str(parameters.get("TemperatureUnit", "°C"))
+        self.temperature_unit = TEMPERATURE_UNITS.get(unit, "C")
+        self.units = [unit]
 
-        self.idle_temperature = parameters.get("IdleTemperature", "")
-        self.zero_power_after_sweep = parameters.get("ZeroPowerAfterSweep", False)
-
-        self.use_reach = bool(parameters["ReachT"])
+        self.idle_temperature = str(parameters.get("IdleTemperature", ""))
+        self.zero_power_after_sweep = bool(parameters.get("ZeroPowerAfterSweep", False))
+        self.use_reach = bool(parameters.get("ReachT", True))
 
     def connect(self) -> None:
-        """Establish connection to device."""
+        """Read the identification to find out whether the controller is a TED or ITC."""
         # In some instances the device does not respond to the first command, so the IDN command is tried multiple times
-        for _ in range(4):
+        identification = ""
+        for _ in range(CONNECT_ATTEMPTS):
             try:
                 identification = self.get_identification()
-            except Exception:
-                pass
-            else:
-                break
+            except Exception:  # noqa: S112 - an unanswered first command is retried
+                continue
+            break
         else:
             msg = "Failed to connect to the device after multiple attempts. Try restarting the device or SweepMe!."
             raise RuntimeError(msg)
@@ -154,169 +154,189 @@ class Device(EmptyDevice):
             msg = f"Unsupported device type: {identification}. Only TED and ITC series are supported."
             raise RuntimeError(msg)
 
+    def configure(self) -> None:
+        """Check the parameters, set temperature mode and unit and read the temperature limits."""
+        if self.idle_temperature:
+            try:
+                float(self.idle_temperature)
+            except ValueError:
+                msg = f"IdleTemperature must be a number or empty, not '{self.idle_temperature}'."
+                raise ValueError(msg) from None
+
+        self.set_temperature_mode()
+        self.set_temperature_unit(self.temperature_unit)  # also reads the temperature limits in this unit
+
+    def unconfigure(self) -> None:
+        """Set the idle temperature if one is given.
+
+        The 'ABORt' command cancels ongoing measurement operations and returns the device to an idle state. It is not
+        used, as it results in timeout errors sometimes.
+        """
+        if self.idle_temperature:
+            self.set_temperature(float(self.idle_temperature))
+
     def poweron(self) -> None:
-        """Switch on the TEC output device."""
+        """Switch on the TEC output."""
         self.set_output_state(True)
 
     def poweroff(self) -> None:
-        """Switch off the TEC output of the device."""
+        """Switch off the TEC output if selected."""
         if self.zero_power_after_sweep:
             self.set_output_state(False)
-
-    def configure(self) -> None:
-        """Configure the device."""
-        self.port.write("CONF:TEMP")  # Set the device to temperature mode
-        self.port.write(f"UNIT:TEMP {self.temperature_unit}")  # Possible values: C, F, K
-        self.update_temperature_limits()
-
-    def unconfigure(self) -> None:
-        """Unconfigure the device.
-
-        The 'ABORt' command cancels ongoing measurement operations and returns the device to an idle state.
-        Currently unsure if it should be used, as it results in timeout errors sometimes.
-        """
-        # self.port.write("ABOR")
-        # self.wait_for_operation_complete()
-        if self.idle_temperature:
-            self.set_temperature(float(self.idle_temperature))
 
     def apply(self) -> None:
         """Set the target temperature."""
         if self.sweep_mode == "Temperature":
-            self.set_temperature(self.value)
-        self.wait_for_operation_complete()
+            self.set_temperature(float(self.value))
+        self._wait_for_operation_complete()
 
     def measure(self) -> None:
         """Trigger the acquisition of new data."""
-        self.port.write("INIT")
+        self.start_measurement()
 
     def read_result(self) -> None:
-        """Read the measured data."""
-        self.measured_temperature = float(self.port.query("FETC:TEMP?"))
+        """Read the measured temperature."""
+        self.measured_temperature = self.fetch_temperature()
 
-    def call(self) -> float:
-        """Return the current temperature."""
-        return self.measured_temperature
+    def call(self) -> list[float]:
+        """Return the temperature."""
+        return [self.measured_temperature]
 
-    def set_temperature(self, temperature: float) -> None:
-        """Sets the target temperature.
+    # --- Helpers ---
 
-        This corresponds to the TEC Temperature Setpoint (see manual 3.11.5)
-        """
-        if self.device_type not in self.command_suffixes:
+    def _suffix(self) -> str:
+        """Return the command suffix of the controller type: 1 for TED, 2 for ITC."""
+        if self.device_type not in COMMAND_SUFFIXES:
             msg = f"Unsupported device type: {self.device_type}. Only TED and ITC series are supported."
             raise RuntimeError(msg)
+        return COMMAND_SUFFIXES[self.device_type]
 
-        if self.temperature_min <= temperature <= self.temperature_max:
-            self.port.write(f"SOUR{self.command_suffixes[self.device_type]}:TEMP {temperature}")
-        else:
-            raise ValueError(f"Temperature setpoint {temperature} is out of limits. MIN: {self.temperature_min} MAX: {self.temperature_max}.")
-
-    # Wrapper Functions
-
-    def get_max_temperature(self) -> float:
-        """Returns the maximum allowed temperature setpoint."""
-        if self.device_type not in self.command_suffixes:
-            msg = f"Unsupported device type: {self.device_type}. Only TED and ITC series are supported."
-            raise RuntimeError(msg)
-
-        return float(self.port.query(f"SOUR{self.command_suffixes[self.device_type]}:TEMP:LIM:HIGH?"))
-
-    def get_min_temperature(self) -> float:
-        """Returns the minimum allowed temperature setpoint."""
-        if self.device_type not in self.command_suffixes:
-            msg = f"Unsupported device type: {self.device_type}. Only TED and ITC series are supported."
-            raise RuntimeError(msg)
-
-        return float(self.port.query(f"SOUR{self.command_suffixes[self.device_type]}:TEMP:LIM:LOW?"))
-
-    def update_temperature_limits(self) -> None:
-        """Updates the maximum and minimum allowed temperature setpoints."""
+    def _update_temperature_limits(self) -> None:
+        """Read the maximum and minimum allowed temperature setpoints; no setpoint is accepted if reading fails."""
+        self.temperature_max = float("nan")
+        self.temperature_min = float("nan")
         self.temperature_max = self.get_max_temperature()
         self.temperature_min = self.get_min_temperature()
 
-    def set_output_state(self, state: bool) -> None:
-        """Set the output state of the device.
-
-        Depending on the device type, the temperature control is either denoted as output 2 or without a number.
-        """
-        channel_num = "2" if self.device_type == "ITC" else ""
-        state_command = "ON" if state else "OFF"
-        self.port.write(f"OUTPut{channel_num} {state_command}")
-
-    def measure_temperature(self) -> float:
-        """Retrieve measured temperature directly.
-
-        LDC Series does not support temperature measurement.
-        This command is simple, but does not offer any additional configuration options.
-        """
-        return float(self.port.query("MEAS:TEMP?"))
-
-    def wait_for_operation_complete(self, timeout: float = 10.0) -> bool:
-        """Checks the Operation complete query and continues when it returns 1 (completed)."""
+    def _wait_for_operation_complete(self, timeout: float = 10.0) -> bool:
+        """Query *OPC? until it returns 1 (completed), the timeout in s is over or the run is stopped."""
         start_time = time.time()
         while not self.is_run_stopped():
             self.port.write("*OPC?")
             time.sleep(0.01)
-            complete_status = self.port.read()
-
-            if complete_status == "1":
+            if self.port.read() == "1":
                 return True
-
             if time.time() - start_time > timeout:
                 return False
-
         return False
 
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
-        """Return the device identification string."""
+        """Return the identification of the controller."""
         return str(self.port.query("*IDN?").strip())
 
-    # PID Control Functions - currently not used
+    @command(kind="run")
+    def set_temperature_mode(self) -> None:
+        """Set the controller to temperature mode."""
+        self.port.write("CONF:TEMP")
 
-    def set_pid_constants(self, gain: float = 1.0, integral: float = 0.1, derivative: float = 0,
-                          period: float = 1) -> None:
-        """Sets the PID constants for the temperature control.
+    @command
+    def set_temperature_unit(self, temperature_unit: str) -> None:
+        """Set the temperature unit: C, F or K; the temperature limits are read again in the new unit."""
+        if temperature_unit not in TEMPERATURE_UNITS.values():
+            msg = f"Temperature unit must be one of {list(TEMPERATURE_UNITS.values())}, not '{temperature_unit}'."
+            raise ValueError(msg)
+        self.port.write(f"UNIT:TEMP {temperature_unit}")
+        self.temperature_unit = temperature_unit
+        self._update_temperature_limits()
 
-        The gain value (proportional) is in [A/K], its default value is 1.0. The integral value is in [A/K×s], its
-        default value is 0.1. The derivative value is in [A×s/K], its default value is 0. The period value specifies the
-        thermal load oscillation period in seconds [s], its default value is 1s.
+    @command
+    def set_temperature(self, temperature: float) -> None:
+        """Set the TEC temperature setpoint (manual 3.11.5) in the selected unit, within the limits read before."""
+        suffix = self._suffix()
+        if not self.temperature_min <= temperature <= self.temperature_max:
+            msg = (
+                f"Temperature setpoint {temperature} is out of limits. "
+                f"MIN: {self.temperature_min} MAX: {self.temperature_max}."
+            )
+            raise ValueError(msg)
+        self.port.write(f"SOUR{suffix}:TEMP {temperature}")
+
+    @command(returns=("maximum_temperature",), reads="state")
+    def get_max_temperature(self) -> float:
+        """Return the maximum allowed temperature setpoint."""
+        return float(self.port.query(f"SOUR{self._suffix()}:TEMP:LIM:HIGH?"))
+
+    @command(returns=("minimum_temperature",), reads="state")
+    def get_min_temperature(self) -> float:
+        """Return the minimum allowed temperature setpoint."""
+        return float(self.port.query(f"SOUR{self._suffix()}:TEMP:LIM:LOW?"))
+
+    @command
+    def set_output_state(self, output_on: bool) -> None:
+        """Switch the TEC output on or off; it is output 2 on an ITC and output without number on a TED."""
+        channel_num = "2" if self.device_type == "ITC" else ""
+        self.port.write(f"OUTPut{channel_num} {'ON' if output_on else 'OFF'}")
+
+    @command(kind="run")
+    def start_measurement(self) -> None:
+        """Trigger the acquisition of new data."""
+        self.port.write("INIT")
+
+    @command(returns=("temperature",), reads="measurement")
+    def fetch_temperature(self) -> float:
+        """Return the temperature of the last acquisition."""
+        return float(self.port.query("FETC:TEMP?"))
+
+    @command(returns=("temperature",), reads="measurement")
+    def measure_temperature(self) -> float:
+        """Measure the temperature directly, without further configuration. LDC controllers cannot measure it."""
+        return float(self.port.query("MEAS:TEMP?"))
+
+    # --- PID control, currently not used ---
+
+    @command
+    def set_pid_constants(
+        self,
+        gain: float = 1.0,
+        integral: float = 0.1,
+        derivative: float = 0,
+        period: float = 1,
+    ) -> None:
+        """Set the PID constants of the temperature control.
+
+        The gain (proportional) is in A/K, default 1.0. The integral is in A/(K s), default 0.1. The derivative is in
+        A s/K, default 0. The period is the thermal load oscillation period in s, default 1 s.
         """
         self.port.write(f"SOUR:TEMP:LCON:GAIN {gain}; INT {integral}; DER {derivative}; PER {period}")
 
+    @command(kind="run")
     def start_pid_auto_tune(self) -> None:
-        """Starts the PID auto-tuning procedure."""
+        """Start the PID auto-tuning procedure."""
         self.port.write(f"SOUR{self.channel}:TEMP:ATUN:INIT")
 
+    @command(kind="run")
     def stop_pid_auto_tune(self) -> None:
-        """Stops the PID auto-tuning procedure."""
+        """Stop the PID auto-tuning procedure."""
         self.port.write(f"SOUR{self.channel}:TEMP:ATUN:CANC")
 
+    @command(returns=("pid_state",), reads="state")
     def get_pid_auto_tune_status(self) -> PIDState:
-        """Returns the status of the PID auto-tuning procedure."""
+        """Return the state of the PID auto-tuning procedure."""
         status = self.port.query(f"SOUR{self.channel}:TEMP:ATUN:STAT?").strip()
-        state, phase, loop = status.split(",")
+        state, _phase, _loop = status.split(",")
+        return PID_STATES[state]
 
-        pid_state = {
-            "0": PIDState.NEVER_RUN,
-            "1": PIDState.RUNNING,
-            "2": PIDState.CANCELED,
-            "3": PIDState.FAILED,
-            "4": PIDState.FINISHED,
-        }
-
-        return pid_state[state]
-
+    @command(kind="run", composite=True)
     def wait_for_pid_auto_tune(self) -> None:
-        """Waits for the PID auto-tuning procedure to finish."""
+        """Wait until the PID auto-tuning procedure is finished; raise if it failed or was canceled."""
         while not self.is_run_stopped():
             state = self.get_pid_auto_tune_status()
-
             if state == PIDState.FINISHED:
                 break
-
             if state in [PIDState.FAILED, PIDState.CANCELED, PIDState.NEVER_RUN]:
                 msg = f"PID auto-tuning failed or was canceled. Current state: {state}"
                 raise RuntimeError(msg)
-
             time.sleep(0.5)
