@@ -1,0 +1,37 @@
+# driver: Logger-HP_3456A
+# parameter: Mode = '4W-Resistance'
+# parameter: Resolution = '5 Digits'
+# parameter: Range = '10 MOhm'
+# parameter: NPLC = 'Very Fast (0.01)'
+# parameter: Auto-Zero = 'Off'
+# parameter: Filter = 'Off'
+# parameter: Trigger Source = 'INT'
+# parameter: Display = 'Off'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::22::INSTR'
+# parameter: Device = 'Logger-HP_3456A'
+parameters	O	variables=['4W-Resistance']
+parameters	O	units=['Ohm']
+port	P	timeout=10
+initialize	W	H
+configure	W	P0
+configure	W	O1
+configure	W	S0 F5 Z0
+configure	W	R7
+configure	W	5STG
+configure	W	.01STI
+configure	W	Z0
+configure	W	FL0
+configure	W	D0
+configure	W	T4
+p1.measure	W	T3
+p1.measure	R	+1.234560E+06
+p1.call	V	[1.23456e+06]
+p2.measure	W	T3
+p2.measure	R	+1.234560E+06
+p2.call	V	[1.23456e+06]
+unconfigure	W	D1
+unconfigure	W	T1

@@ -1,0 +1,39 @@
+# driver: Logger-Inficon_XTM2
+# parameter: Reset thickness = True
+# parameter: Channel = '2'
+# parameter: Set density = True
+# parameter: Density in g/cm³ = '2.7'
+# parameter: Set tooling = True
+# parameter: Tooling in % = '95.5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'COM1'
+# parameter: Device = 'Logger-Inficon_XTM2'
+parameters	O	variables=['Thickness', 'Rate', 'Tooling', 'Density', 'Xtal life']
+parameters	O	units=['nm', 'A/s', '%', 'g/cm^3', '%']
+port	P	EOL='\\x06'
+port	P	timeout=1
+initialize	W	H
+initialize	R	XTM/2
+configure	W	R4
+configure	R	0
+configure	W	U 6 2
+configure	R	0
+configure	W	Q 6
+configure	R	2
+configure	W	U 3 2 2.7
+configure	R	0
+configure	W	U 0 2 95.5
+configure	R	0
+p1.call	W	S2
+p1.call	R	0.1234
+p1.call	W	S1
+p1.call	R	1.5
+p1.call	W	Q 0 2
+p1.call	R	95.5
+p1.call	W	Q 3 2
+p1.call	R	2.7
+p1.call	W	S5
+p1.call	R	12
+p1.call	V	[12.34, 1.5, 95.5, 2.7, 88]

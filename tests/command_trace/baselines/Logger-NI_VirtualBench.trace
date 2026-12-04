@@ -1,0 +1,17 @@
+# driver: Logger-NI_VirtualBench
+# parameter: Mode = 'DC current'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'VB8012-30A2D5B'
+# parameter: Device = 'Logger-NI_VirtualBench'
+parameters	O	variables=['Voltage']
+parameters	O	units=['V']
+connect	C	PyVirtualBench('VB8012-30A2D5B')
+connect	C	PyVirtualBench().acquire_digital_multimeter()
+initialize	C	acquire_digital_multimeter().reset_instrument()
+configure	C	acquire_digital_multimeter().configure_measurement(2)
+p1.call	C	acquire_digital_multimeter().read()
+p1.call	V	[0.0123]
+deinitialize	C	acquire_digital_multimeter().release()

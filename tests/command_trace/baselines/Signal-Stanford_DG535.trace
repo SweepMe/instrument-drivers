@@ -1,0 +1,55 @@
+# driver: Signal-Stanford_DG535
+# parameter: Channel = 'B -> A'
+# parameter: SweepMode = 'Delay in s'
+# parameter: Waveform = 'NIM inverted'
+# parameter: PeriodFrequency = 'Period in s:'
+# parameter: PeriodFrequencyValue = 0.002
+# parameter: AmplitudeHiLevel = 'Amplitude in V:'
+# parameter: OffsetLoLevel = 'Offset in V:'
+# parameter: AmplitudeHiLevelValue = 1.0
+# parameter: OffsetLoLevelValue = 0.0
+# parameter: DelayPhase = 'Delay in s:'
+# parameter: DelayPhaseValue = 1e-06
+# parameter: Impedance = 'High-Z'
+# parameter: Trigger = 'Internal'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = '50'
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'GPIB0::15::INSTR'
+# parameter: Device = 'Signal-Stanford_DG535'
+parameters	O	variables=['Delay']
+parameters	O	units=['s']
+initialize	W	CL
+configure	W	DT 3,2,0.000001000000
+configure	W	OP 3,0
+configure	W	OM 3,1
+configure	W	TZ 3,1
+configure	W	TR 0,500.0000
+p1.apply	W	DT 3,2,0.000003500000
+p1.apply	W	TM 0
+p1.call	W	DT 3
+p1.call	R	1,2.5E-6
+p1.call	V	[2.5e-06]
+p2.apply	W	DT 3,2,0.000007000000
+p2.apply	W	TM 0
+p2.call	W	DT 3
+p2.call	R	1,2.5E-6
+p2.call	V	[2.5e-06]
+unconfigure	W	TM 2

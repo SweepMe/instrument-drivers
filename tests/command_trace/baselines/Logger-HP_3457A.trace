@@ -1,0 +1,43 @@
+# driver: Logger-HP_3457A
+# parameter: RouteOut = 'Rear'
+# parameter: Mode = 'Voltage DC'
+# parameter: Resolution = '7 Digits (if NPLC set to 10 or 100)'
+# parameter: Range = 'Auto'
+# parameter: NPLC = 'Slow (10)'
+# parameter: Auto-Zero = 'On'
+# parameter: Display = 'Off'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::21::INSTR'
+# parameter: Device = 'Logger-HP_3457A'
+parameters	O	variables=['Voltage DC']
+parameters	O	units=['V']
+port	P	timeout=10
+initialize	W	END 2
+initialize	W	ID?
+initialize	R	HP3457A
+initialize	W	CSB
+initialize	W	OFORMAT ASCII
+configure	W	TERM 2
+configure	W	MFORMAT ASCII
+configure	W	TARM AUTO
+configure	W	NRDGS 1,AUTO
+configure	W	TRIG SGL
+configure	W	DCV AUTO
+configure	W	NDIG 6
+configure	W	NPLC 10
+configure	W	AZERO 1
+configure	W	DISP 0
+p1.measure	W	?
+p1.measure	R	+1.234567E+00
+p1.measure	W	RMATH HIRES
+p1.measure	R	+1.0E-07
+p1.call	V	[1.23457]
+p2.measure	W	?
+p2.measure	R	+1.234567E+00
+p2.measure	W	RMATH HIRES
+p2.measure	R	+1.0E-07
+p2.call	V	[1.23457]
+unconfigure	W	DISP 1

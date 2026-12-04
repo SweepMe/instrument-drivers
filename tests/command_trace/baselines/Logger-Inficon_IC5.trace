@@ -1,0 +1,21 @@
+# driver: Logger-Inficon_IC5
+# parameter: Reset thickness = True
+# parameter: Channel = '2'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'COM1'
+# parameter: Device = 'Logger-Inficon_IC5'
+parameters	O	variables=['Thickness', 'Rate']
+parameters	O	units=['nm', 'A/s']
+port	P	EOL='\\x06'
+port	P	timeout=1
+configure	W	RL 3 1
+configure	R	0
+configure	W	RL 3 2
+configure	R	0
+p1.call	W	SL 3 2
+p1.call	R	0.1234
+p1.call	W	SL 1 2
+p1.call	R	1.5
+p1.call	V	[12.34, 1.5]
