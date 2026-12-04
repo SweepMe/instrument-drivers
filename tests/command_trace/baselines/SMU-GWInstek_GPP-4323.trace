@@ -1,0 +1,61 @@
+# driver: SMU-GWInstek_GPP-4323
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = '2'
+# parameter: RouteOut = 'Front'
+# parameter: Compliance = '0.05'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'SMU-GWInstek_GPP-4323'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	baudrate=115200
+port	P	timeout=0.01
+initialize	W	*RST
+configure	W	SOURce2:CURR 0.050
+poweron	W	OUTP2:STATe ON
+p1.apply	W	SOURce2:VOLT 1.000
+p1.measure	W	MEAS2:ALL?
+p1.read_result	R	1.000,0.010,0.010
+p1.call	V	[1, 0.01]
+p2.apply	W	SOURce2:VOLT 2.500
+p2.measure	W	MEAS2:ALL?
+p2.read_result	R	1.000,0.010,0.010
+p2.call	V	[1, 0.01]
+poweroff	W	OUTP2:STATe OFF

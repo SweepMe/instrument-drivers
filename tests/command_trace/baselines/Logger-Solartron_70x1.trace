@@ -1,0 +1,41 @@
+# driver: Logger-Solartron_70x1
+# parameter: Mode = 'True Ohm Resistance'
+# parameter: Resolution = '6 Digits'
+# parameter: Range = '1000'
+# parameter: NPLC = 'Normal (0.2s)'
+# parameter: Filter = 'ON'
+# parameter: Drift Correction = 'OFF'
+# parameter: Use stored NULL comp. = 'ON'
+# parameter: Initialize on Start = 'ON'
+# parameter: External Trigger = 'OFF'
+# parameter: Ext. Trig. Edge = 'Pos'
+# parameter: Ext. Trig. Debounce = 'OFF'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::16::INSTR'
+# parameter: Device = 'Logger-Solartron_70x1'
+parameters	O	variables=['True Ohm Resistance']
+parameters	O	units=['Ohm']
+port	P	delay=0.05
+port	P	timeout=22
+initialize	W	INItialise
+initialize	W	GPib Output ON
+initialize	W	GPib Delimit Eoi
+configure	W	FOrmat Engineering
+configure	W	LIterals OFF
+configure	W	MODE Trueohm
+configure	W	DIGits 6
+configure	W	RANge 1000
+configure	W	ITime User=0000.2
+configure	W	FIlter ON
+configure	W	DRift OFF
+configure	W	NUll ON
+configure	W	SCan OFF
+configure	W	TRAck OFF
+configure	W	ONTRigger Sample=1
+p1.measure	W	TRIgger
+p1.measure	R	1.234567E+02
+p1.call	V	[123.457]
+unconfigure	W	TRAck ON

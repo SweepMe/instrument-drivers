@@ -1,0 +1,65 @@
+# driver: SMU-KORAD_KWR100
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = '3'
+# parameter: RouteOut = 'Front'
+# parameter: Compliance = '0.2'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM5'
+# parameter: Device = 'SMU-KORAD_KWR100'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	baudrate=115200
+initialize	W	*IDN3?
+initialize	R	KORAD KWR103 V1.0
+configure	W	ISET3:0.200
+poweron	W	OUT3:1
+p1.apply	W	VSET3:1.00
+p1.measure	W	IOUT3?
+p1.measure	R	1.000
+p1.measure	W	VOUT3?
+p1.measure	R	1.000
+p1.call	V	[1, 1]
+p2.apply	W	VSET3:2.50
+p2.measure	W	IOUT3?
+p2.measure	R	1.000
+p2.measure	W	VOUT3?
+p2.measure	R	1.000
+p2.call	V	[1, 1]
+poweroff	W	OUT3:0
