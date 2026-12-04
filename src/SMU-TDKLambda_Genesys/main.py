@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
-# 
+#
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,229 +26,223 @@
 # SOFTWARE.
 
 
-# SweepMe! device class
-# Type: SMU
-# Device: TDK-Lambda Genesys
+# SweepMe! driver
+# * Module: SMU
+# * Instrument: TDK-Lambda Genesys
 
-import time
-from pysweepme.ErrorMessage import error
+from __future__ import annotations
+
+from typing import Any
+
+from pysweepme.commands import command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
-class Device(EmptyDevice):
+SWEEP_MODES = ["Voltage in V", "Current in A", "Manual control"]
+MANUAL_CONTROL = "Manual control"
+# address of the power supply on the RS-485 bus; 6 is the default address
+ADDRESSES = ["6"] + [str(address) for address in range(1, 31)]
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
+
+class Device(EmptyDevice):
+    """Driver for the TDK-Lambda Genesys power supplies; 'Manual control' only measures."""
+
+    def __init__(self) -> None:
+        """Define the port and the variables."""
+        super().__init__()
+
         self.shortname = "Genesys"
-        
+
         self.variables = ["Voltage", "Current"]
         self.units = ["V", "A"]
-        self.plottype = [True, True] # True to plot data
-        self.savetype = [True, True] # True to save data
+        self.plottype = [True, True]
+        self.savetype = [True, True]
 
         self.port_manager = True
         self.port_types = ["COM"]  # can be both RS-232 or RS-485. It depends on the used adapter.
-        
         self.port_properties = {
             "timeout": 1,
             "EOL": "\r",
             "baudrate": 9600,  # factory default
-            }
+        }
 
-    def set_GUIparameter(self):
-        
-        gui_parameter = {
-                        "SweepMode": ["Voltage in V", "Current in A", "Manual control"],
-                        "RouteOut": ["Rear"],
-                        "Channel": ["6"] + [str(x) for x in range(1, 31, 1)],  # 6 is the default channel
-                        "Compliance": 0.1,
-                        }
-                        
-        return gui_parameter
-                                 
-    def get_GUIparameter(self, parameter = {}):
-        self.sweepmode = parameter['SweepMode']
-        self.protection = parameter['Compliance']
-        self.channel = parameter['Channel']
-        self.port_str = parameter['Port']
-        self.device_name = parameter['Device']
-        
-    def initialize(self):
-    
-        self.change_address()        
-        
-        identification = self.get_identification()
-        # print("Identifier:", identification)
-                
-        serial_number = self.get_serial_number()
-        # print("Serial number:", serial_number)
-        
-        if self.sweepmode != "Manual control":
-            self.set_remote_mode("REM")  # remote mode, alternative: RMT LLO (local lockout)
-        else:
-            self.set_remote_mode("LOC")
+        self.sweepmode: str = "Voltage in V"
+        self.protection: Any = 0.1
+        self.channel: str = "6"
+        self.port_str: str = ""
+        self.device_name: str = ""
+        self.v: float = float("nan")
+        self.i: float = float("nan")
 
-    def deinitialize(self):
-        pass
-        #self.set_remote_mode("LOC")  # back to local mode
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": SWEEP_MODES,
+            "RouteOut": ["Rear"],
+            "Channel": ADDRESSES,
+            "Compliance": 0.1,
+        }
 
-    def configure(self):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store sweep mode, compliance and the bus address."""
+        self.sweepmode = str(parameters.get("SweepMode", "Voltage in V"))
+        self.protection = parameters.get("Compliance", 0.1)
+        self.channel = str(parameters.get("Channel", "6"))
+        self.port_str = str(parameters.get("Port", ""))
+        self.device_name = str(parameters.get("Device", ""))
 
+    def initialize(self) -> None:
+        """Check the address, read identification and serial number and set the remote mode."""
+        if self.channel not in ADDRESSES:
+            msg = f"Channel '{self.channel}' is not supported. Use an address from 1 to 30."
+            raise ValueError(msg)
+
+        self.get_identification()
+        self.get_serial_number()
+
+        # alternative to REM: LLO (local lockout)
+        self.set_remote_mode("LOC" if self.sweepmode == MANUAL_CONTROL else "REM")
+
+    def configure(self) -> None:
+        """Set the compliance as limit and the sweep value to 0; nothing is set in manual control."""
         if self.sweepmode.startswith("Voltage"):
             self.set_current(float(self.protection))
-            if self.sweepmode != "Manual control":
-                self.set_voltage(0.0)
-            
+            self.set_voltage(0.0)
+
         elif self.sweepmode.startswith("Current"):
             self.set_voltage(float(self.protection))
-            if self.sweepmode != "Manual control":
-                self.set_current(0.0)
+            self.set_current(0.0)
 
-    def poweron(self):
-        if self.sweepmode != "Manual control":
+    def poweron(self) -> None:
+        """Switch the output on, except in manual control."""
+        if self.sweepmode != MANUAL_CONTROL:
             self.set_output_on()
-        
-    def poweroff(self):
-        if self.sweepmode != "Manual control":
+
+    def poweroff(self) -> None:
+        """Switch the output off, except in manual control."""
+        if self.sweepmode != MANUAL_CONTROL:
             self.set_output_off()
-                 
-    def apply(self):
-    
+
+    def apply(self) -> None:
+        """Set the sweep value."""
         if self.sweepmode.startswith("Voltage"):
             self.set_voltage(float(self.value))
-            
+
         elif self.sweepmode.startswith("Current"):
             self.set_current(float(self.value))
 
-    def adapt(self):
-        if self.sweepmode != "Manual control":
-            # this is needed if the power supply is operated with an interlock. In case the interlock is removed again,
-            # the output would not be switched on again.
-            if self.get_output() == "OFF":
-                self.set_output_on()
+    def adapt(self) -> None:
+        """Switch the output on again if it is off, e.g. after an interlock was removed."""
+        if self.sweepmode != MANUAL_CONTROL and self.get_output() == "OFF":
+            self.set_output_on()
 
-    def measure(self):        
-
+    def measure(self) -> None:
+        """Read voltage and current; get_status would return both with one query."""
         self.v = self.get_measured_voltage()
         self.i = self.get_measured_current()
-        
-        # alternative (maybe faster)
-        # MV, PV, MC, PC =  self.get_status()
 
-    def call(self):
+    def call(self) -> list[float]:
+        """Return voltage and current."""
         return [self.v, self.i]
 
-    """ convenience functions """
-        
-    def change_address(self):
+    # --- Internal helpers ---
 
-        if (not self.device_name + self.port_str + "Address" in self.device_communication or
-                self.device_communication[self.device_name + self.port_str + "Address"] != self.channel):
+    def _change_address(self) -> None:
+        """Select the power supply by its address if another address was used last on this port."""
+        key = self.device_name + self.port_str + "Address"
+        if self.device_communication.get(key) != self.channel:
+            self.port.write(f"ADR {int(self.channel)}")
+            self.port.read()  # confirmation
+            self.device_communication[key] = self.channel
 
-            self.port.write("ADR %i" % int(self.channel))
-            ret = self.port.read()
-            # print("Address ok?", ret)
-        
-            self.device_communication[self.device_name + self.port_str + "Address"] = self.channel
-
-    """ wrapped communication commands """
-
-    def get_identification(self):
-    
-        self.change_address()  
-        self.port.write("*IDN?")
+    def _query(self, cmd: str) -> str:
+        """Select the address, send a query and return the answer."""
+        self._change_address()
+        self.port.write(cmd)
         return self.port.read()
-        
-    def get_serial_number(self):
-    
-        self.change_address()  
-        self.port.write("*SN?")
-        return self.port.read()
-    
-    def get_remote_mode(self):
-        
-        self.change_address()
-        self.port.write("RMT?")
-        return self.port.read()
-        
-    def set_remote_mode(self, mode):
 
-        # RMT 0 or RMT LOC, sets the power supply into Local mode.
-        # RMT 1 or RMT REM, sets the unit into remote mode.
-        # RMT 2 or RMT LLO, sets the unit into Local Lockout mode (latched remote mode).
-
-        self.change_address()  
-        self.port.write("RMT %s" % str(mode))
+    def _write_and_confirm(self, cmd: str) -> None:
+        """Select the address, send a command and read the confirmation."""
+        self._change_address()
+        self.port.write(cmd)
         self.port.read()
-      
-    def get_status(self):
-    
-        # MV<actual (measured) voltage> PC<programmed (set) current>
-        # PV<programmed (set) voltage> SR<status register, 2-digit hex>
-        # MC<actual (measured) current> FR<fault register, 2-digit hex>
-        
-        self.change_address()  
-        self.port.write("STT?")
-        answer = self.port.read()
-        
-        MV, PV, MC, PC, SR, FR = answer.split(",")
-        
-        return float(MV[3:-1]), float(PV[3:-1]), float(MC[3:-1]), float(PC[3:-1])
-        
-    def set_voltage(self, value):
-        
-        self.change_address()  
-        self.port.write("PV %1.4f" % float(value))
-        self.port.read()        
-        
-    def get_measured_voltage(self):
-        
-        self.change_address()  
-        self.port.write("MV?")
-        answer = self.port.read()
-        return float(answer)
 
-    def set_current(self, value):
-        
-        self.change_address()  
-        self.port.write("PC %1.4f" % float(value))
-        self.port.read()        
-        
-    def get_measured_current(self):
-        
-        self.change_address()  
-        self.port.write("MC?")
-        answer = self.port.read()
-        return float(answer)
-        
-    def set_output(self, value):
+    # --- Commands ---
 
-        # OUT 1 (or OUT ON)-Turn On.
-        # OUT 0 (or OUT OFF)-Turn Off
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification."""
+        return self._query("*IDN?")
 
-        self.change_address()  
-        self.port.write("OUT %s" % value)
-        self.port.read()
-        
-    def get_output(self):
-        """Queries the output state.
+    @command(returns=("serial_number",), reads="state")
+    def get_serial_number(self) -> str:
+        """Return the serial number."""
+        return self._query("*SN?")
 
-        Returns:
-            str -> output "OFF" or "ON"
+    @command(returns=("remote_mode",), reads="state")
+    def get_remote_mode(self) -> str:
+        """Return the remote mode: LOC, REM or LLO."""
+        return self._query("RMT?")
+
+    @command
+    def set_remote_mode(self, remote_mode: str) -> None:
+        """Set the remote mode: 'LOC' (0) local, 'REM' (1) remote, 'LLO' (2) local lockout (latched remote)."""
+        self._write_and_confirm(f"RMT {remote_mode}")
+
+    @command(
+        returns=("measured_voltage", "programmed_voltage", "measured_current", "programmed_current"),
+        reads="measurement",
+    )
+    def get_status(self) -> tuple[float, float, float, float]:
+        """Return measured and programmed voltage in V and measured and programmed current in A.
+
+        The answer also holds the status register (SR) and the fault register (FR), which are not returned.
         """
-        
-        self.change_address()  
-        self.port.write("OUT?")
-        answer = self.port.read()
-        return answer
+        answer = self._query("STT?")
+        # MV(<measured voltage>),PV(<programmed voltage>),MC(<measured current>),PC(<programmed current>),SR(..),FR(..)
+        measured_voltage, programmed_voltage, measured_current, programmed_current, _sr, _fr = answer.split(",")
+        return (
+            float(measured_voltage[3:-1]),
+            float(programmed_voltage[3:-1]),
+            float(measured_current[3:-1]),
+            float(programmed_current[3:-1]),
+        )
 
-    def set_output_on(self):
+    @command
+    def set_voltage(self, voltage: float) -> None:
+        """Set the voltage in V; when sourcing current, this is the voltage limit."""
+        self._write_and_confirm(f"PV {float(voltage):1.4f}")
 
-        self.change_address()  
-        self.set_output("ON")
-    
-    def set_output_off(self):
+    @command(returns=("voltage",), reads="measurement")
+    def get_measured_voltage(self) -> float:
+        """Return the measured voltage in V."""
+        return float(self._query("MV?"))
 
-        self.change_address()  
-        self.set_output("OFF")
+    @command
+    def set_current(self, current: float) -> None:
+        """Set the current in A; when sourcing voltage, this is the current limit."""
+        self._write_and_confirm(f"PC {float(current):1.4f}")
+
+    @command(returns=("current",), reads="measurement")
+    def get_measured_current(self) -> float:
+        """Return the measured current in A."""
+        return float(self._query("MC?"))
+
+    @command
+    def set_output(self, output: bool) -> None:
+        """Switch the output on or off."""
+        self._write_and_confirm(f"OUT {'ON' if output else 'OFF'}")
+
+    @command(returns=("output",), reads="state")
+    def get_output(self) -> str:
+        """Return the output state, 'ON' or 'OFF'."""
+        return self._query("OUT?")
+
+    @command(kind="run")
+    def set_output_on(self) -> None:
+        """Switch the output on."""
+        self._write_and_confirm("OUT ON")
+
+    @command(kind="run")
+    def set_output_off(self) -> None:
+        """Switch the output off."""
+        self._write_and_confirm("OUT OFF")
