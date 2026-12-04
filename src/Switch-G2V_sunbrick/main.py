@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -29,264 +29,277 @@
 # * Module: Switch
 # * Instrument: G2V sunbrick
 
+"""SweepMe! driver for the G2V Sunbrick LED sun simulator."""
+
 from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from g2vsunbrick import G2VSunbrick
+from pysweepme.commands import Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+Node = Annotated[int, Selector()]
+"""A node of the Sunbrick, 0 addresses all nodes."""
+Channel = Annotated[int, Selector()]
+"""An LED channel of a node."""
+Intensity = Annotated[float, Unit("%")]
+IntensityFactor = Annotated[float, Unit("%")]
+Celsius = Annotated[float, Unit("°C")]
+
+MAX_INTENSITY = 100.0
+"""The highest intensity and intensity factor in %."""
+
+SWEEP_MODES = ("Intensity", "Spectrum", "None")
+"""The sweep modes the driver offers."""
+
+
+def parse_index_list(text: str, name: str) -> list[int]:
+    """Return the indices of a comma separated list, or [0] (all) if the list contains 0."""
+    try:
+        indices = [int(index.strip()) for index in text.split(",")]
+    except ValueError as e:
+        msg = f"Invalid {name} format: {text}. Use comma separated list or '0' to select all {name}s."
+        raise ValueError(msg) from e
+    if 0 in indices:
+        return [0]
+    return indices
+
+
+def parse_stabilization_time(text: str) -> float:
+    """Return the stabilization time in s, or raise if it is not a number of at least 0."""
+    try:
+        stabilization_time = float(text)
+    except (ValueError, TypeError) as e:
+        msg = f"Stabilization time must be a number in s, not '{text}'."
+        raise ValueError(msg) from e
+    if stabilization_time < 0:
+        msg = f"Stabilization time must not be negative, not {text} s."
+        raise ValueError(msg)
+    return stabilization_time
+
+
+def parse_intensity(text: str) -> float:
+    """Return the intensity in %, or raise if it is not a number from 0 to 100."""
+    msg = f"Invalid value for intensity: {text}. Must be between 0 and 100%."
+    try:
+        intensity = float(text)
+    except (ValueError, TypeError) as e:
+        raise ValueError(msg) from e
+    if not 0.0 <= intensity <= MAX_INTENSITY:
+        raise ValueError(msg)
+    return intensity
 
 
 class Device(EmptyDevice):
-    """Driver for the G2V sunbrick.
-
-    Nodes are only supported in intensity mode. Channel only makes sense in intensity mode.
-    Use comma separated list for specific nodes: 1,2,3 or 0 for all.
-    Use comma separated list for specific channels: 1,2,3 or 0 for all.
-    Stabilization time: the wait time after setting a new spectrum or intensity to wait until the device is settled.
-    """
-
-    description = """
-    <h3>G2V Sunbrick Sun Simulator</h3>
-    <p>This driver controls the G2V Sunbrick, a programmable LED-based sun simulator.</p>
-    <h4>Parameters</h4>
-    <ul>
-    <li><b>Mode:</b> The driver currently can sweep Intensity, Spectrum, or None.</li>
-    <li><b>Nodes:</b> Specify which nodes to control.
-        <ul>
-            <li>Use a comma-separated list (e.g., <code>1,2,3</code>) to select specific nodes.</li>
-            <li>Use <code>0</code> to select all nodes.</li> 
-        </ul>
-    </li>
-    <li><b>Channels:</b> Specify which LED channels to control within the selected nodes.
-        <ul>
-            <li>Use a comma-separated list (e.g., <code>1,2,3</code>) to select specific channels.</li>
-            <li>Use <code>0</code> to select all channels.</li>
-        </ul>
-    </li>
-    <li><b>Stabilization Time:</b> Defines the wait time (in seconds) after setting a new spectrum or intensity before
-     the measurement continues, allowing the system to adapt. The recommended stabilization time can differ depending on
-      the device and should be tested.</li> </ul>
-    """
+    """Driver for the G2V Sunbrick LED sun simulator."""
 
     def __init__(self) -> None:
-        """Initialize the driver class and the instrument parameters."""
+        """Define the returned variables and the port."""
         super().__init__()
 
         self.shortname = "sunbrick"  # short name will be shown in the sequencer
 
-        # SweepMe! parameters
         self.variables = ["Temperature"]
         self.units = ["C"]
-        self.plottype = [True]  # True to plot data
-        self.savetype = [True]  # True to save data
+        self.plottype = [True]
+        self.savetype = [True]
 
-        # Communication Parameters
-        self.port_string: str = ""
         self.port_manager = True
         self.port_types = ["COM"]
 
         self.sunbrick: G2VSunbrick | None = None
 
-        # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
         self.sweepmode: str = "Intensity"
-        self.spectrum: str = ""
 
-        self.stabilization_time: str | float = 0.5
-        self.timestamp_of_last_change: float = 0.
-
-        self.node_string: str = "0"
+        # values converted from the GUI parameters in configure()
+        self.stabilization_time: float = 0.5
+        self.timestamp_of_last_change: float = 0.0
         self.nodes: list[int] = [0]  # default to all nodes
-        self.channels_string: str = "0"
         self.channels: list[int] = [0]  # default to all channels
-        self.intensity: str | float = 100
 
-    def update_gui_parameters(self, parameter: dict[str, Any]) -> dict[str, Any]:
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
-        # Currently (SweepMe! 1.5.7.5), dynamic GUI parameters do not check for changes in the SweepMode parameter
-        # TODO: For Intensity mode hide 'Intensity', and for Spectrum mode hide 'Spectrum', 'Nodes', 'Channels'.
-        del parameter
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
+        # Nodes and Channels are only used in Intensity mode, Intensity in % only in Spectrum and None mode.
         return {
-            "SweepMode": ["Intensity", "Spectrum", "None"],
+            "SweepMode": list(SWEEP_MODES),
             "Stabilization time in s": "0.5",
-            "Spectrum" : "my.spectrum",
-            "Nodes" : "0",
-            "Channels" : "0",
-            "Intensity in %" : "100",
+            "Spectrum": "my.spectrum",
+            "Nodes": "0",
+            "Channels": "0",
+            "Intensity in %": "100",
         }
 
-    def apply_gui_parameters(self, parameter: dict[str, Any]) -> None:
-        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.sweepmode = parameter["SweepMode"]
-
-        self.stabilization_time = parameter.get("Stabilization time in s", "0.5")
-        self.spectrum = parameter.get("Spectrum", "")
-        self.node_string = parameter.get("Nodes", "0")
-        self.channels_string = parameter.get("Channels", "0")
-        self.intensity = parameter.get("Intensity in %", "100")
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters set by the user."""
+        self.gui_parameters = parameters
+        self.sweepmode = parameters.get("SweepMode", "Intensity")
 
     def connect(self) -> None:
-        """Connect to the device. This function is called only once at the start of the measurement."""
+        """Create the Sunbrick object, which reads the ID, the node and channel counts and the firmware versions."""
+        # check_driver: ignore DC029 - the vendored g2vsunbrick library needs the pyserial object itself
         self.sunbrick = G2VSunbrick(self.port.port)
 
-    def disconnect(self) -> None:
-        """Disconnect from the device. This function is called only once at the end of the measurement."""
-
-    def initialize(self) -> None:
-        """Initialize the device. This function is called only once at the start of the measurement."""
-
-    def deinitialize(self) -> None:
-        """Deinitialize the device. This function is called only once at the end of the measurement."""
-
     def configure(self) -> None:
-        """Configure the device. This function is called every time the device is used in the sequencer."""
-        # check if the provided nodes and channels are supported
+        """Convert and check the GUI parameters, then set the spectrum or intensity that is not swept."""
+        if self.sweepmode not in SWEEP_MODES:
+            msg = f"SweepMode '{self.sweepmode}' is not supported. Choose one of {list(SWEEP_MODES)}."
+            raise ValueError(msg)
+
+        self.stabilization_time = parse_stabilization_time(self.gui_parameters.get("Stabilization time in s", "0.5"))
+
         if self.sweepmode != "Spectrum":
-            self.set_spectrum_and_update_timestamp_of_last_change(str(self.spectrum))
-            self.handle_nodes()
-            self.handle_channels()
+            self.nodes = parse_index_list(str(self.gui_parameters.get("Nodes", "0")), "node")
+            self.channels = parse_index_list(str(self.gui_parameters.get("Channels", "0")), "channel")
+
+        intensity = MAX_INTENSITY
+        if self.sweepmode != "Intensity":
+            intensity = parse_intensity(self.gui_parameters.get("Intensity in %", "100"))
+
+        if self.sweepmode != "Spectrum":
+            self.set_spectrum_and_update_timestamp_of_last_change(str(self.gui_parameters.get("Spectrum", "")))
+            if self.nodes != [0]:
+                self.check_available("node", self.nodes, self.connected_sunbrick().node_list)
+            if self.channels != [0]:
+                self.check_available("channel", self.channels, self.connected_sunbrick().channel_list)
 
         if self.sweepmode != "Intensity":
-            try:
-                intensity = float(self.intensity)
-            except ValueError as e:
-                msg = f"Invalid value for intensity: {self.intensity}. Must be between 0 and 100%."
-                raise ValueError(msg) from e
-            self.sunbrick.set_intensity_factor(intensity)
+            self.set_intensity_factor(intensity)
             self.update_timestamp_of_last_change()
 
-        if self.timestamp_of_last_change - time.time() < self.stabilization_time:
-            self.wait_for_device_to_stabilize()
-
-    def update_timestamp_of_last_change(self) -> None:
-        """Set the timestamp of last change to the current timestamp to handle stabilization times."""
-        self.timestamp_of_last_change = time.time()
-
-    def handle_nodes(self) -> None:
-        """Verify the chosen nodes."""
-        nodes = self.node_string
-        try:
-            self.nodes = [int(node.strip()) for node in nodes.split(",")]
-        except ValueError as e:
-            msg = f"Invalid node format: {nodes}. Use comma separated list or '0' to select all nodes."
-            raise ValueError(msg) from e
-
-        if 0 in self.nodes:
-            self.nodes = [0]  # If 0 is in the list, set all nodes
-        else:
-            available_nodes = self.sunbrick.node_list
-            for node in self.nodes:
-                if node not in available_nodes:
-                    msg = f"Unsupported node: {node}. Device supports only {available_nodes}"
-                    raise ValueError(msg)
-
-    def handle_channels(self) -> None:
-        """Verify the chosen channels."""
-        channels = self.channels_string
-        try:
-            self.channels = [int(channel.strip()) for channel in channels.split(",")]
-        except ValueError as e:
-            msg = f"Invalid channel format: {channels}. Use comma separated list or '0' to select all channels."
-            raise ValueError(msg) from e
-
-        if 0 in self.channels:
-            self.channels = [0]  # If 0 is in the list, set all channels
-        else:
-            available_channels = self.sunbrick.channel_list
-            for channel in self.channels:
-                if channel not in available_channels:
-                    msg = f"Unsupported channel: {channel}. Device supports only {available_channels}"
-                    raise ValueError(msg)
-
-    def unconfigure(self) -> None:
-        """Unconfigure the device. This function is called when the procedure leaves a branch of the sequencer."""
+        self.wait_for_device_to_stabilize()
 
     def poweroff(self) -> None:
-        """Set the channel value to 0."""
-        self.sunbrick.turn_off()
+        """Set all channels to 0."""
+        if self.sunbrick is not None:
+            self.turn_off()
 
     def apply(self) -> None:
-        """'apply' is used to set the new setvalue that is always available as 'self.value'."""
+        """Set the new sweep value: an intensity in % or the path of a spectrum file."""
         if self.sweepmode == "Intensity":
+            intensity = float(self.value)
             if self.channels == [0]:
-                self.sunbrick.set_intensity_factor(value=float(self.value))
+                self.set_intensity_factor(intensity)
             else:
                 for channel in self.channels:
-                    self.set_intensity(channel=channel, value=float(self.value))
+                    self.set_intensity(channel, intensity)
 
             self.update_timestamp_of_last_change()
 
         elif self.sweepmode == "Spectrum":
-            self.set_spectrum_and_update_timestamp_of_last_change(self.value)
+            self.set_spectrum_and_update_timestamp_of_last_change(str(self.value))
 
     def reach(self) -> None:
         """Wait for the device to apply the new parameters."""
         self.wait_for_device_to_stabilize()
 
+    def call(self) -> float:
+        """Return the average temperature."""
+        return self.get_temperature()
+
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the Sunbrick ID, read when the connection was made."""
+        return self.connected_sunbrick().brick_id
+
+    @command(returns=("temperature",))
+    def get_temperature(self) -> Celsius:
+        """Measure the average temperature of all nodes; NaN if the Sunbrick sends no valid answer."""
+        temperature = self.connected_sunbrick().get_avg_temperature()
+        if temperature is None:
+            return float("nan")
+        return float(temperature)
+
+    @command
+    def set_intensity_factor(self, intensity_factor: Annotated[IntensityFactor, Range(0.0, MAX_INTENSITY)]) -> None:
+        """Set the intensity factor of all nodes, which scales the whole spectrum."""
+        ret = self.connected_sunbrick().set_intensity_factor(value=intensity_factor)
+        if ret is None or ret is False:
+            debug(f"The Sunbrick did not confirm the intensity factor {intensity_factor}.")
+
+    @command
+    def set_channel_intensity(
+        self,
+        node: Node,
+        channel: Channel,
+        intensity: Annotated[Intensity, Range(0.0, MAX_INTENSITY)],
+    ) -> None:
+        """Set the intensity of one LED channel of one node, node 0 addresses all nodes."""
+        ret = self.connected_sunbrick().set_channel_value(channel, intensity, node)
+        if ret is None or ret is False:
+            msg = f"Failed to set the intensity of node {node} and channel {channel} to {intensity}."
+            raise RuntimeError(msg)
+
+    @command(composite=True)
+    def set_intensity(self, channel: Channel, intensity: Annotated[Intensity, Range(0.0, MAX_INTENSITY)]) -> None:
+        """Set the intensity of the LED channel on all nodes selected in the Nodes field (default: all nodes)."""
+        for node in self.nodes:
+            self.set_channel_intensity(node, channel, intensity)
+
+    @command
+    def set_spectrum(self, spectrum_file: str) -> None:
+        """Set the channel values listed in a spectrum json file ([{"Channel": 1, "Value": 50.0}, ...])."""
+        if not Path(spectrum_file).is_file():
+            msg = f"The spectrum file {spectrum_file} does not exist."
+            raise ValueError(msg)
+        self.connected_sunbrick().set_spectrum(spectrum_file)
+
+    @command
+    def turn_off(self) -> None:
+        """Set all channels of all nodes to 0."""
+        self.connected_sunbrick().turn_off()
+
+    # --- Helpers ---
+
+    def connected_sunbrick(self) -> G2VSunbrick:
+        """Return the Sunbrick object, or raise if the driver is not connected."""
+        if self.sunbrick is None:
+            msg = "The sunbrick is not connected."
+            raise RuntimeError(msg)
+        return self.sunbrick
+
+    # check_driver: ignore DC004 - a helper of the semantic functions that also keeps the time of the change
+    def set_spectrum_and_update_timestamp_of_last_change(self, spectrum_file: str) -> None:
+        """Set the spectrum of the Sunbrick and remember the time of the change.
+
+        Args:
+            spectrum_file: The path to the json file containing the spectrum.
+        """
+        self.set_spectrum(spectrum_file)
+        self.update_timestamp_of_last_change()
+
+    def update_timestamp_of_last_change(self) -> None:
+        """Set the timestamp of last change to the current timestamp to handle stabilization times."""
+        self.timestamp_of_last_change = time.time()
+
+    @staticmethod
+    def check_available(name: str, selection: list[int], available: range) -> None:
+        """Raise if a selected node or channel is not available."""
+        for index in selection:
+            if index not in available:
+                msg = f"Unsupported {name}: {index}. Device supports only {available}"
+                raise ValueError(msg)
+
     def wait_for_device_to_stabilize(self) -> None:
         """Wait until the stabilization time has passed after changing the last value (spectrum or intensity)."""
-        if not isinstance(self.stabilization_time, float):
-            self.stabilization_time = float(self.stabilization_time)
-
         if self.stabilization_time > 0:
             time_since_last_change = time.time() - self.timestamp_of_last_change
 
-            # Split the sleep time in 1s intervals to check every interval if the run has been aborted
+            # Split the sleep time in 1 s intervals to check every interval if the run has been aborted
             sleep_interval_length = 1
 
             while time_since_last_change < self.stabilization_time:
                 if self.is_run_stopped():
                     break
                 stabilization_time_left = self.stabilization_time - time_since_last_change
-                # In case the remaining time is <1s, do not wait for the complete 1s
+                # In case the remaining time is < 1 s, do not wait for the complete 1 s
                 sleep_time = min(stabilization_time_left, sleep_interval_length)
                 time.sleep(sleep_time)
 
                 time_since_last_change = time.time() - self.timestamp_of_last_change
-
-    def call(self) -> float:
-        """Return the average temperature."""
-        return self.sunbrick.get_avg_temperature()
-
-    # Wrapped Commands
-
-    def set_intensity(self, channel: int, value: float) -> None:
-        """Set the intensity of the specified channel for all nodes of self.node.
-
-        Args:
-            channel: The channel number (1-n).
-            value: The intensity value in percent (0-100).
-        """
-        if value < 0.0 or value > 100.0:
-            msg = f"The intensity value {value} is not valid. It must be between 0 and 100."
-            raise ValueError(msg)
-
-        if self.sunbrick is None:
-            msg = "The sunbrick is not connected."
-            raise RuntimeError(msg)
-
-        for node in self.nodes:
-            ret = self.sunbrick.set_channel_value(channel, value, node)
-
-            if ret is None or ret is False:
-                msg = f"Failed to set the intensity of node {node} and channel {channel} to {value}."
-                raise RuntimeError(msg)
-
-    def set_spectrum_and_update_timestamp_of_last_change(self, spectrum_file: str) -> None:
-        """Set the spectrum of the sunbrick.
-
-        Args:
-            spectrum_file: The path to the json file containing the spectrum.
-        """
-        if not Path(spectrum_file).is_file():
-            msg = f"The spectrum file {spectrum_file} does not exist."
-            raise ValueError(msg)
-
-        self.sunbrick.set_spectrum(spectrum_file)
-        self.update_timestamp_of_last_change()
-
-    def get_identification(self) -> str:
-        """Get the sunbrick ID."""
-        return self.sunbrick.brick_id

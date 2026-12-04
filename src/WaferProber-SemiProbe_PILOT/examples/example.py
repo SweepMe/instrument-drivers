@@ -1,41 +1,34 @@
-import pysweepme  # use "pip install pysweepme" in cmd to install pysweepme
-import os
+"""Use the SemiProbe PILOT driver from a Python script with pysweepme ("pip install pysweepme")."""
 
-## Create a driver instance using 'get_device' with three arguments:
-## 1. name of the driver
-## 2. folder of the driver
-## 3. Port identifier string as used in SweepMe!, e.g. "GPIB0::15::INSTR", "169.254.55.24"
+from pathlib import Path
 
-## The name of the driver where this example file is in. Next line retrieve it automatically. You can enter it manually as well.
-driver_name = os.path.dirname(os.path.dirname((os.path.abspath(__file__)))).split(os.sep)[-1]
+import pysweepme
 
-## The path of the driver where this example file is in. Next line retrieve it automatically. You can enter it manually as well.
-driver_path = os.path.dirname((os.path.dirname(os.path.dirname((os.path.abspath(__file__))))))  
+# Port string as used in SweepMe!: "localhost" or the IP address of the PILOT computer
+PORT_STRING = "127.0.0.1"
 
-port_string = "127.0.0.1"
-
-## Make an instance of the device
-SemiP = pysweepme.get_device(driver_name, driver_path, port_string)
+# The driver folder this example is in, and the folder containing it
+DRIVER_NAME = Path(__file__).resolve().parents[1].name
+DRIVERS_FOLDER = str(Path(__file__).resolve().parents[2])
 
 
+def main(port_string: str = PORT_STRING) -> None:
+    """Connect, read the stage position, move to a die and disconnect."""
+    pilot = pysweepme.get_driver(DRIVER_NAME, DRIVERS_FOLDER, port_string)
 
-## Now you can use functions (methods) availabe in the driver. SweepMe drivers usually have two groups of methods: first, the semantic methods,
-## which are called by SweepMe itself for each measurement point (if the method is defined in the driver.), second, convenience methods,
-## which are wrapping the instruments commands and are used in semantic functions. You can call either of them depending on your need.
-## A full list of semantic methods are available at SweepMe's wiki.
-## https://wiki.sweep-me.net/wiki/Sequencer_procedure
+    # connect() and disconnect() are semantic functions SweepMe! calls during a run; the other methods wrap single
+    # commands of the PILOT software (https://wiki.sweep-me.net/wiki/Sequencer_procedure).
+    pilot.connect()
 
-## In this example, connect() and disconnect() are semantic functions.
+    print(pilot.get_xy_position())
 
-SemiP.connect()
+    pilot.switch_motor(True)
+    pilot.move_die(5, 2)
+    print(pilot.get_last_answer())
+    pilot.switch_motor(False)
 
-answer = SemiP.get_xy_position()
-print(answer)
+    pilot.disconnect()
 
-SemiP.switch_motor("1")
 
-SemiP.move_die("5", "2")
-
-SemiP.switch_motor("0")
-
-SemiP.disconnect()
+if __name__ == "__main__":
+    main(port_string=PORT_STRING)

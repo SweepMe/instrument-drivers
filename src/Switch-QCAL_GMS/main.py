@@ -32,42 +32,21 @@
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 from pysweepme.EmptyDeviceClass import EmptyDevice
-from pysweepme import debug
+from pysweepme.ErrorMessage import debug
+
+MAXIMUM_CONCENTRATION = 100  # Vol%
+CONFIRMATION_RANGE = 1e-1
+FILE_ATTEMPTS = 5
 
 
 class Device(EmptyDevice):
     """Driver for the QCAL GMS."""
-    description = """
-    <h3>QCAL 3-Channel Gas Mixing System</h3>
-    <p>This driver provides a minimal interface to the QCAL GMS gas mixing software by
-    exchanging simple command and status tokens through files in
-    <code>C:\ProgramData\QCAL</code>. It allows setting two concentrations (CH2, CH3)
-    in Vol% and the total flow in NmL/min and reads back the instrument's reported
-    values.</p>
-
-    <h4>Setup</h4>
-    <ul>
-      <li>Ensure the QCAL GMS application is installed and running on the same machine as the driver.</li>
-      <li>In the QCAL GMS application, enable "Setpoints by file".</li>
-      <li>The driver reads from <code>zeit.txt</code> and writes commands to <code>extern.txt</code> in
-      <code>C:\ProgramData\QCAL</code>. The executing user must have read/write access to that folder.</li>
-      <li>No external Python library is required to communicate; the driver uses the file-based protocol the
-      QCAL software provides.</li>
-    </ul>
-
-    <h4>Parameters</h4>
-    <ul>
-      <li><strong>Concentration CH2</strong> - concentration of component CH2 in Vol% (0–100).</li>
-      <li><strong>Concentration CH3</strong> - concentration of component CH3 in Vol% (0–100).</li>
-      <li><strong>Total flow</strong> - total flow in NmL/min (non-negative).</li>
-    </ul>
-    """
 
     def __init__(self) -> None:
         """Initialize the driver class and the instrument parameters."""
@@ -83,15 +62,15 @@ class Device(EmptyDevice):
 
         # Communication Parameters
         self.base_path = r"C:\ProgramData\QCAL"
-        self.extern_file = os.path.join(self.base_path, "extern.txt")
-        self.zeit_file = os.path.join(self.base_path, "zeit.txt")
+        self.extern_file = Path(self.base_path) / "extern.txt"
+        self.zeit_file = Path(self.base_path) / "zeit.txt"
         self.timeout_s = 5.0  # the device should read the new setpoints every 1s, so 5s is sufficient
 
         # Measurement parameters
         self.sweep_mode: str = "None"
-        self.concentration_2: float = 0.
-        self.concentration_3: float = 0.
-        self.total_flow: float = 0.
+        self.concentration_2: float = 0.0
+        self.concentration_3: float = 0.0
+        self.total_flow: float = 0.0
 
     def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
         """Determine the new GUI parameters of the driver depending on the current parameters."""
@@ -134,9 +113,8 @@ class Device(EmptyDevice):
             self.total_flow = 0.0
 
     def initialize(self) -> None:
-        # delete zeit.txt and create new to avoid reading old data
-        with open(self.zeit_file, "w", encoding="ascii") as f:
-            f.write("")
+        """Empty zeit.txt to avoid reading old data."""
+        self.zeit_file.write_text("", encoding="ascii")
 
     def configure(self) -> None:
         """Configure the device. This function is called every time the device is used in the sequencer."""
@@ -193,11 +171,11 @@ class Device(EmptyDevice):
             msg = f"Invalid total flow value: {self.total_flow}. It must be non-negative."
             raise ValueError(msg)
 
-        if not (0 <= self.concentration_2 <= 100):
+        if not (0 <= self.concentration_2 <= MAXIMUM_CONCENTRATION):
             msg = f"Invalid concentration 2 value: {self.concentration_2}. It must be between 0 and 100 Vol%."
             raise ValueError(msg)
 
-        if not (0 <= self.concentration_3 <= 100):
+        if not (0 <= self.concentration_3 <= MAXIMUM_CONCENTRATION):
             msg = f"Invalid concentration 3 value: {self.concentration_3}. It must be between 0 and 100 Vol%."
             raise ValueError(msg)
 
@@ -215,12 +193,12 @@ class Device(EmptyDevice):
                 raise TimeoutError(msg)
 
             try:
-                with open(self.extern_file, "r", encoding="ascii", errors="ignore") as f:
+                with self.extern_file.open(encoding="ascii", errors="ignore") as f:
                     content = f.read().strip()
                     if not content:
                         return True  # extern.txt is empty
             except Exception as e:
-                msg = f"Error while reading {self.extern_file}. Ensure the file exists and is accessible. Error details: {e}"
+                msg = f"Error while reading {self.extern_file}. Ensure the file exists and is accessible. Error: {e}"
                 debug(msg)
 
             time.sleep(0.02)
@@ -231,19 +209,21 @@ class Device(EmptyDevice):
         # The device expects a single-line token like "c_<c2>d_<c3>v_<flow>e".
         command = f"c_{concentration_2}d_{concentration_3}v_{total_flow}e"
 
-        for _ in range(5):
+        for _ in range(FILE_ATTEMPTS):
             try:
-                with open(self.extern_file, "w", encoding="ascii") as f:
+                with self.extern_file.open("w", encoding="ascii") as f:
                     f.write(command)
                 break  # Successfully wrote to the file, exit the loop
             except Exception as e:
-                msg = f"Error while writing to {self.extern_file}. Ensure the file is accessible and not locked by another process. Error details: {e}"
+                msg = (
+                    f"Error while writing to {self.extern_file}. Ensure it is not locked by another process. Error: {e}"
+                )
                 debug(msg)
 
             time.sleep(0.05)
         else:
             msg = f"Failed to write setpoints to {self.extern_file} after multiple attempts."
-            raise Exception(msg)
+            raise OSError(msg)
 
     def wait_for_confirmation(self) -> None:
         """Wait until the device has confirmed to the new set points."""
@@ -260,10 +240,9 @@ class Device(EmptyDevice):
             last_lines = self.read_response(2)
             for last_line in reversed(last_lines):
                 # If the total flow was set to 0, the device should respond with '_STOP'
-                if self.total_flow == 0.0:
-                    if "_STOP" in last_line or "Operation stopped" in last_line:
-                        setpoints_confirmed = True
-                        break
+                if self.total_flow == 0.0 and ("_STOP" in last_line or "Operation stopped" in last_line):
+                    setpoints_confirmed = True
+                    break
 
                 if "stop" in last_line.lower():
                     msg = "The GMS reported stopped operation unexpectedly."
@@ -272,27 +251,26 @@ class Device(EmptyDevice):
                 # Confirmation of new setpoints starts with "NEW"
                 if "NEW" in last_line:
                     confirmed_c2, confirmed_c3, confirmed_flow = self.extract_setpoints_from_line(last_line)
-                    confirmation_range = 1e-1
                     if (
-                            abs(confirmed_c2 - float(self.concentration_2)) < confirmation_range and
-                            abs(confirmed_c3 - float(self.concentration_3)) < confirmation_range and
-                            abs(confirmed_flow - float(self.total_flow)) < confirmation_range
+                        abs(confirmed_c2 - float(self.concentration_2)) < CONFIRMATION_RANGE
+                        and abs(confirmed_c3 - float(self.concentration_3)) < CONFIRMATION_RANGE
+                        and abs(confirmed_flow - float(self.total_flow)) < CONFIRMATION_RANGE
                     ):
                         setpoints_confirmed = True
                         break
 
             time.sleep(0.02)
 
-    def read_response(self, number_of_lines=1) -> str | list[str]:
+    def read_response(self, number_of_lines: int = 1) -> str | list[str]:
         """Read the latest response line from zeit.txt."""
-        if not os.path.exists(self.zeit_file):
+        if not self.zeit_file.exists():
             return ""
         lines = []
 
         # Retry reading the file a few times in case it's temporarily locked by the GMS software
-        for _ in range(5):
+        for _ in range(FILE_ATTEMPTS):
             try:
-                with open(self.zeit_file, "r", encoding="ascii", errors="ignore") as f:
+                with self.zeit_file.open(encoding="ascii", errors="ignore") as f:
                     lines = f.readlines()
                     # ensure that the last line is complete (i.e. ends with a newline character), otherwise it might be
                     # currently written by the GMS software and not yet complete
@@ -301,14 +279,14 @@ class Device(EmptyDevice):
                     break
 
             except Exception as e:
-                msg = f"Error while reading {self.zeit_file}. Ensure the file is accessible and not locked by another process. Error details: {e}"
+                msg = f"Error while reading {self.zeit_file}. Ensure it is not locked by another process. Error: {e}"
                 debug(msg)
 
             time.sleep(0.05)
 
         else:
             msg = f"Failed to read from {self.zeit_file} after multiple attempts."
-            raise Exception(msg)
+            raise OSError(msg)
 
         if not lines:
             return ""
@@ -316,9 +294,8 @@ class Device(EmptyDevice):
         if number_of_lines > 1:
             # Return the last 'number_of_lines' lines without trailing newline/whitespace.
             return [line.rstrip("\n\r") for line in lines[-number_of_lines:]]
-        else:
-            # Return the last line without trailing newline/whitespace.
-            return lines[-1].rstrip("\n\r")
+        # Return the last line without trailing newline/whitespace.
+        return lines[-1].rstrip("\n\r")
 
     @staticmethod
     def extract_setpoints_from_line(line: str) -> tuple[float, float, float]:
@@ -329,6 +306,7 @@ class Device(EmptyDevice):
 
         If a value cannot be parsed the corresponding element will be -1.
         """
+
         def _extract(tag: str) -> float:
             # Match patterns like 'c_0,1', 'c_ 0.1' or 'c_ 0' (optional spaces after underscore,
             # comma or dot as decimal separator). Return -1.0 if not present or not parseable.
