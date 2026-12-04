@@ -1,0 +1,64 @@
+# driver: SMU-NI_VirtualBench
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = '+25V'
+# parameter: Compliance = 0.001
+# parameter: RouteOut = 'Front'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'VB8012-30A2D5B'
+# parameter: Device = 'SMU-NI_VirtualBench'
+parameters	O	variables=['Voltage', 'Current', 'Voltage, set', 'Current, set']
+parameters	O	units=['V', 'A', 'V', 'A']
+connect	C	PyVirtualBench('VB8012-30A2D5B')
+connect	C	PyVirtualBench().acquire_power_supply()
+initialize	M	box: Minimum compliance is 10e-3 A. Compliance has been changed to this value.
+initialize	C	acquire_power_supply().reset_instrument()
+initialize	C	acquire_power_supply().configure_voltage_output('ps/+25V', 0, 0.01)
+poweron	C	acquire_power_supply().enable_all_outputs(True)
+p1.apply	C	acquire_power_supply().configure_voltage_output('ps/+25V', 1.5, 0.01)
+p1.call	C	acquire_power_supply().query_voltage_output('ps/+25V')
+p1.call	C	acquire_power_supply().read_output('ps/+25V')
+p1.call	V	[1.49, 0.002, 1.5, 0.01]
+p2.apply	C	acquire_power_supply().configure_voltage_output('ps/+25V', 3, 0.01)
+p2.call	C	acquire_power_supply().query_voltage_output('ps/+25V')
+p2.call	C	acquire_power_supply().read_output('ps/+25V')
+p2.call	V	[1.49, 0.002, 1.5, 0.01]
+poweroff	C	acquire_power_supply().enable_all_outputs(False)
+deinitialize	C	acquire_power_supply().configure_voltage_output('ps/+25V', 0, 0.01)
+disconnect	C	acquire_power_supply().release()

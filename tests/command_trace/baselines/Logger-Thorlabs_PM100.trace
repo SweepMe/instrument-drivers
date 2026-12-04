@@ -1,0 +1,41 @@
+# driver: Logger-Thorlabs_PM100
+# parameter: Mode = 'Power in mW'
+# parameter: Correction wavelength in nm = '633'
+# parameter: Averages = 10
+# parameter: Line frequency in Hz = 50
+# parameter:  = None
+# parameter: Thermo sensor = None
+# parameter: Acceleration = True
+# parameter: Time constant in s = 1.1
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'USB0::0x1313::0x8078::P0000001::INSTR'
+# parameter: Device = 'Logger-Thorlabs_PM100'
+parameters	O	variables=['Power', 'Correction wavelength']
+parameters	O	units=['mW', 'nm']
+port	P	clear=False
+port	P	timeout=10
+initialize	W	*IDN?
+initialize	R	SweepMe!,Command Trace,0,1.0
+initialize	W	SYST:LFR 50
+initialize	W	SYST:SENS:IDN?
+initialize	R	S120C,12345,01-Jan-2024,1,18,289
+initialize	W	SENS:CORR:WAV? MIN
+initialize	R	400
+initialize	W	SENS:CORR:WAV? MAX
+initialize	R	1100
+configure	W	SENSE:POWER:UNIT W
+configure	W	CONF:POW
+configure	W	SENS:POW:RANG:AUTO 1
+configure	W	SENS:AVER:COUN 10
+configure	W	SENS:CORR:WAV 633.0
+configure	W	SENS:CORR:WAV?
+configure	R	633.0
+configure	W	INP:THER:ACC 1
+configure	W	INP:THER:TAU 1.1
+p1.measure	W	MEAS:POW?
+p1.measure	R	1.5E-3
+p1.call	V	[1.5, 633]
+deinitialize	C	port.control_ren(6)

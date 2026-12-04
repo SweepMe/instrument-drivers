@@ -1,0 +1,50 @@
+# driver: Temperature-Thorlabs_Series4000
+# parameter: SweepMode = 'Temperature'
+# parameter: TemperatureUnit = 'K'
+# parameter: ReachT = False
+# parameter: IdleTemperature = '295'
+# parameter: ZeroPowerAfterSweep = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Sensor = ''
+# parameter: HeaterRange = ''
+# parameter: Rate = ''
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: MeasureT = False
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: Port = 'USB0::0x1313::0x804A::M00000001::INSTR'
+# parameter: Device = 'Temperature-Thorlabs_Series4000'
+parameters	O	variables=['Temperature']
+parameters	O	units=['K']
+port	P	timeout=1
+connect	W	*IDN?
+connect	R	Thorlabs,ITC4001,M00000001,1.0
+configure	W	CONF:TEMP
+configure	W	UNIT:TEMP K
+configure	W	SOUR2:TEMP:LIM:HIGH?
+configure	R	320
+configure	W	SOUR2:TEMP:LIM:LOW?
+configure	R	280
+poweron	W	OUTPut2 ON
+p1.apply	W	SOUR2:TEMP 290.0
+p1.apply	W	*OPC?
+p1.apply	R	1
+p1.measure	W	INIT
+p1.read_result	W	FETC:TEMP?
+p1.read_result	R	295.5
+p1.call	V	[295.5]
+p2.apply	W	SOUR2:TEMP 300.0
+p2.apply	W	*OPC?
+p2.apply	R	1
+p2.measure	W	INIT
+p2.read_result	W	FETC:TEMP?
+p2.read_result	R	295.5
+p2.call	V	[295.5]
+poweroff	W	OUTPut2 OFF
+unconfigure	W	SOUR2:TEMP 295.0

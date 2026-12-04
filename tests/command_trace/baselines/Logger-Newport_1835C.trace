@@ -1,0 +1,38 @@
+# driver: Logger-Newport_1835C
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::4::INSTR'
+# parameter: Device = 'Logger-Newport_1835C'
+parameters	O	variables=['Intensity']
+parameters	O	units=['W']
+port	P	delay=0.01
+port	P	timeout=1
+initialize	W	ECHO?
+initialize	R	0
+initialize	W	*IDN?
+initialize	R	NewportCorp,1835-C,0,3.2
+initialize	W	DETMODEL?
+initialize	R	818-SL
+initialize	W	DETSN?\n
+initialize	R	1234
+initialize	W	ATTNSN?\n
+initialize	R	5678
+initialize	W	CALDATE?\n
+initialize	R	01/02/2020
+initialize	W	UNITS?\n
+initialize	R	W
+initialize	W	LAMBDA?\n
+initialize	R	633
+initialize	W	ATTN?
+initialize	R	0
+initialize	W	AUTO1
+initialize	W	DCCONT
+initialize	W	RUN
+p1.measure	W	R?
+p1.call	R	1.234E-06
+p1.call	V	[1.234e-06]
+p2.measure	W	R?
+p2.call	R	1.234E-06
+p2.call	V	[1.234e-06]

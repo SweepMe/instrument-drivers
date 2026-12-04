@@ -1,0 +1,22 @@
+# driver: Logger-PC_phyphox
+# parameter: Port = 'phone.example:8080'
+# parameter: Measurement = 'Acceleration'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Device = 'Logger-PC_phyphox'
+parameters	O	variables=['Time', 'Acceleration x', 'Acceleration y', 'Acceleration z', 'Acceleration abs.']
+parameters	O	units=['s', 'm/s^2', 'm/s^2', 'm/s^2', 'm/s^2']
+initialize	C	requests.get('http://phone.example:8080/control?cmd=start')
+initialize	R	{"result": true}
+initialize	C	requests.get('http://phone.example:8080/get?acc_time&accX&accY&accZ&acc')
+initialize	R	{"status": {"measuring": true, "timedRun": false, "countDown": 0}, "buffer": {"acc_time": {"buffer": [0.5, 1.25]}, "accX": {"buffer": [0.1, 0.2]}, "accY": {"buffer": [-9.8, -9.81]}, "acc": {"buffer": [9.81, 9.82]}}}
+p1.measure	C	requests.get('http://phone.example:8080/get?acc_time&accX&accY&accZ&acc')
+p1.measure	R	{"status": {"measuring": true, "timedRun": false, "countDown": 0}, "buffer": {"acc_time": {"buffer": [0.5, 1.25]}, "accX": {"buffer": [0.1, 0.2]}, "accY": {"buffer": [-9.8, -9.81]}, "acc": {"buffer": [9.81, 9.82]}}}
+p1.call	V	[1.25, 0.2, -9.81, nan, 9.82]
+p2.measure	C	requests.get('http://phone.example:8080/get?acc_time&accX&accY&accZ&acc')
+p2.measure	R	{"status": {"measuring": true, "timedRun": false, "countDown": 0}, "buffer": {"acc_time": {"buffer": [0.5, 1.25]}, "accX": {"buffer": [0.1, 0.2]}, "accY": {"buffer": [-9.8, -9.81]}, "acc": {"buffer": [9.81, 9.82]}}}
+p2.call	V	[1.25, 0.2, -9.81, nan, 9.82]
+deinitialize	C	requests.get('http://phone.example:8080/control?cmd=stop')
+deinitialize	R	{"result": true}
