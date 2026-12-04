@@ -1,0 +1,18 @@
+# driver: Logger-Keysight_532xx
+# parameter: Channel = '2'
+# parameter: Integration time in s = '0.1'
+# parameter: Voltage threshhold in V = '1.5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'GPIB0::3::INSTR'
+# parameter: Device = 'Logger-Keysight_532xx'
+parameters	O	variables=['Counts', 'Integration time']
+parameters	O	units=['#', 's']
+configure	W	:INPut:LEV2:ABS 1.5
+p1.measure	W	:MEASure:TOTalize:TIMed? 0.1,(@2)
+p1.call	R	+1.20000000000000E+002
+p1.call	V	[120, 0.1]
+p2.measure	W	:MEASure:TOTalize:TIMed? 0.1,(@2)
+p2.call	R	+1.20000000000000E+002
+p2.call	V	[120, 0.1]

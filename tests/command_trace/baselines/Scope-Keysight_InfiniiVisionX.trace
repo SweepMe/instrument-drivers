@@ -1,0 +1,88 @@
+# driver: Scope-Keysight_InfiniiVisionX
+# parameter: SweepMode = 'None'
+# parameter: TriggerSource = 'As is'
+# parameter: TriggerSlope = 'As is'
+# parameter: TriggerCoupling = 'As is'
+# parameter: TriggerLevel = 'As is'
+# parameter: TriggerTimeout = 10.0
+# parameter: TimeRange = 'As is'
+# parameter: Acquisition = 'As is'
+# parameter: SamplingRateType = 'Maximum points'
+# parameter: VoltageRange = 'Voltage range in V'
+# parameter: Channel1 = True
+# parameter: Channel1_Name = 'Ch1'
+# parameter: Channel1_Range = 'As is'
+# parameter: Channel1_Offset = 'As is'
+# parameter: Channel1_Coupling = 'As is'
+# parameter: Channel1_Impedance = 'As is'
+# parameter: Channel1_Probe = 'As is'
+# parameter: Channel2 = False
+# parameter: Channel3 = False
+# parameter: Channel4 = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: TriggerShowHide = False
+# parameter: Average = ''
+# parameter: ADCResolution = ''
+# parameter: TriggerHysteresis = '0.0'
+# parameter: TriggerDelay = '0.0'
+# parameter: TimeOffsetValue = '0.0'
+# parameter: SamplingRate = ''
+# parameter: TimeRangeValue = ''
+# parameter: Channel1_ACDC = ''
+# parameter: Channel2_Name = 'Ch2'
+# parameter: Channel2_Range = 'As is'
+# parameter: Channel2_Offset = ''
+# parameter: Channel2_Impedance = ''
+# parameter: Channel2_Probe = ''
+# parameter: Channel2_ACDC = ''
+# parameter: Channel2_Coupling = ''
+# parameter: Channel3_Name = 'Ch3'
+# parameter: Channel3_Range = 'As is'
+# parameter: Channel3_Offset = ''
+# parameter: Channel3_Impedance = ''
+# parameter: Channel3_Probe = ''
+# parameter: Channel3_ACDC = ''
+# parameter: Channel3_Coupling = ''
+# parameter: Channel4_Name = 'Ch4'
+# parameter: Channel4_Range = 'As is'
+# parameter: Channel4_Offset = ''
+# parameter: Channel4_Impedance = ''
+# parameter: Channel4_Probe = ''
+# parameter: Channel4_ACDC = ''
+# parameter: Channel4_Coupling = ''
+# parameter: Port = 'USB0::0x2A8D::0x1766::MY12345678::INSTR'
+# parameter: Device = 'Scope-Keysight_InfiniiVisionX'
+parameters	O	variables=['Time', 'CH1 Ch1']
+parameters	O	units=['s', 'V']
+port	P	timeout=10.0
+initialize	W	*CLS
+initialize	W	*IDN?
+initialize	R	KEYSIGHT TECHNOLOGIES,MSO-X 3024T,MY12345678,07.40.2021031200
+configure	W	:STOP
+configure	W	*CLS
+configure	W	:WAVeform:FORMat WORD
+configure	W	:WAVeform:BYTeorder LSBFirst
+configure	W	:WAVeform:UNSigned OFF
+configure	W	:WAVeform:POINts:MODE MAXimum
+configure	W	:CHANnel1:DISPlay ON
+configure	W	:CHANnel2:DISPlay OFF
+configure	W	:CHANnel3:DISPlay OFF
+configure	W	:CHANnel4:DISPlay OFF
+configure	W	:SYSTem:ERRor?
+configure	R	0,"No error"
+p1.measure	W	:SINGle
+p1.measure	W	:OPERegister:CONDition?
+p1.measure	R	+32
+p1.read_result	W	:WAVeform:POINts MAXimum
+p1.read_result	W	:WAVeform:SOURce CHANnel1
+p1.read_result	W	:WAVeform:PREamble?
+p1.read_result	R	+0,+0,+4,+1,+1.00000000E-06,-2.00000000E-06,+0,+1.00000000E-04,+1.0E-01,+0
+p1.read_result	W	:WAVeform:DATA?
+p1.read_result	RB	b'#1'
+p1.read_result	RB	b'8'
+p1.read_result	RB	b'd\\x00\\x9c\\xff\\n\\x00\\n\\n'
+p1.read_result	RB	b'\\n'
+p1.call	V	[array(shape=(4,), [-2e-06, -1e-06, 0, 1e-06]), array(shape=(4,), [0.11, 0.09, 0.101, 0.357])]

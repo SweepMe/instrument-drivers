@@ -1,0 +1,86 @@
+# driver: Switch-Arduino_MCP4728
+# parameter: Channel = 'all'
+# parameter: I2C Address = '0,1'
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Voltage reference = 'Internal 4.096 V'
+# parameter: External voltage in V = 5.0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-Arduino_MCP4728'
+parameters	O	variables=['Channel0', 'Channel1', 'Channel2', 'Channel3', 'Channel4', 'Channel5', 'Channel6', 'Channel7']
+parameters	O	units=['V', 'V', 'V', 'V', 'V', 'V', 'V', 'V']
+port	P	baudrate=115200
+port	P	timeout=5
+connect	R	Ready
+configure	W	VR=I
+configure	R	ACKI
+configure	W	GN=2
+configure	R	ACK2
+p1.apply	W	AD=0
+p1.apply	R	ACK0
+p1.apply	W	CH0=499
+p1.apply	R	ACK0=499
+p1.apply	W	CH1=999
+p1.apply	R	ACK1=999
+p1.apply	W	CH2=1499
+p1.apply	R	ACK2=1499
+p1.apply	W	CH3=1999
+p1.apply	R	ACK3=1999
+p1.apply	W	AD=1
+p1.apply	R	ACK1
+p1.apply	W	CH0=2499
+p1.apply	R	ACK0=2499
+p1.apply	W	CH1=2999
+p1.apply	R	ACK1=2999
+p1.apply	W	CH2=3499
+p1.apply	R	ACK2=3499
+p1.apply	W	CH3=3999
+p1.apply	R	ACK3=3999
+p1.call	V	[0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]
+p2.apply	W	AD=0
+p2.apply	R	ACK0
+p2.apply	W	CH0=0
+p2.apply	R	ACK0=0
+p2.apply	W	CH1=249
+p2.apply	R	ACK1=249
+p2.apply	W	CH2=0
+p2.apply	R	ACK2=0
+p2.apply	W	CH3=0
+p2.apply	R	ACK3=0
+p2.apply	W	AD=1
+p2.apply	R	ACK1
+p2.apply	W	CH0=999
+p2.apply	R	ACK0=999
+p2.apply	W	CH1=999
+p2.apply	R	ACK1=999
+p2.apply	W	CH2=999
+p2.apply	R	ACK2=999
+p2.apply	W	CH3=999
+p2.apply	R	ACK3=999
+p2.call	V	[0, 0.25, 0, 0, 1, 1, 1, 1]
+unconfigure	W	AD=0
+unconfigure	R	ACK0
+unconfigure	W	CH0=0
+unconfigure	R	ACK0=0
+unconfigure	W	CH1=0
+unconfigure	R	ACK1=0
+unconfigure	W	CH2=0
+unconfigure	R	ACK2=0
+unconfigure	W	CH3=0
+unconfigure	R	ACK3=0
+unconfigure	W	AD=1
+unconfigure	R	ACK1
+unconfigure	W	CH0=0
+unconfigure	R	ACK0=0
+unconfigure	W	CH1=0
+unconfigure	R	ACK1=0
+unconfigure	W	CH2=0
+unconfigure	R	ACK2=0
+unconfigure	W	CH3=0
+unconfigure	R	ACK3=0

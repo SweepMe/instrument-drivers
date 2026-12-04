@@ -1,0 +1,37 @@
+# driver: Logger-Keysight_3458A
+# parameter: RouteOut = 'Rear'
+# parameter: Mode = '4W-Resistance'
+# parameter: Resolution = '6 Digits'
+# parameter: Range = 'Auto'
+# parameter: NPLC = 'Fastest (0.0005)'
+# parameter: Auto-Zero = 'Off'
+# parameter: Display = 'Off'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::22::INSTR'
+# parameter: Device = 'Logger-Keysight_3458A'
+parameters	O	variables=['4W-Resistance']
+parameters	O	units=['Ohm']
+port	P	timeout=10
+initialize	W	END 2
+initialize	W	CSB
+initialize	W	OFORMAT ASCII
+initialize	W	TRIG HOLD
+configure	W	TERM 2
+configure	W	MFORMAT ASCII
+configure	W	OHMF AUTO
+configure	W	NDIG 6
+configure	W	NPLC 0.0005
+configure	W	AZERO 0
+configure	W	DISP 0
+configure	W	NRDGS 1
+configure	W	TARM AUTO
+p1.measure	W	TRIG SGL
+p1.measure	R	1.234567E+03
+p1.call	V	[1234.57]
+p2.measure	W	TRIG SGL
+p2.measure	R	1.234567E+03
+p2.call	V	[1234.57]
+unconfigure	W	DISP 1

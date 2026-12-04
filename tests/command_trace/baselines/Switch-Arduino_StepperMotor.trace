@@ -1,0 +1,67 @@
+# driver: Switch-Arduino_StepperMotor
+# parameter: Motor type = 'Full 4 wire'
+# parameter: SweepMode = 'Position'
+# parameter: Position unit = 'Steps'
+# parameter: Conversion factor = 1.0
+# parameter: Offset = 0.0
+# parameter: Timeout in s = 30.0
+# parameter: Speed = 800
+# parameter: Acceleration = 400
+# parameter: Homing = 'Home at the lower switch'
+# parameter: Upper limit switch = True
+# parameter: Lower limit switch = True
+# parameter: Reach position = True
+# parameter: Go home at end = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-Arduino_StepperMotor'
+parameters	O	variables=['Position']
+parameters	O	units=['Steps']
+port	P	baudrate=57600
+port	P	timeout=15
+connect	R	Arduino stepper motor initialized
+initialize	W	MT=4
+initialize	R	4
+initialize	W	SC=3
+initialize	R	3
+configure	W	S=800
+configure	R	800.00
+configure	W	A=400
+configure	R	400.00
+configure	W	HOME
+configure	R	HOME
+p1.apply	W	P?
+p1.apply	R	0
+p1.apply	W	TP?
+p1.apply	R	0
+p1.apply	W	TP=10
+p1.apply	R	10
+p1.reach	W	R?
+p1.reach	R	0
+p1.measure	W	P?
+p1.measure	R	10
+p1.call	V	[10]
+p2.apply	W	P?
+p2.apply	R	10
+p2.apply	W	TP?
+p2.apply	R	10
+p2.apply	W	TP=-5
+p2.apply	R	-5
+p2.reach	W	R?
+p2.reach	R	0
+p2.measure	W	P?
+p2.measure	R	-5
+p2.call	V	[-5]
+deinitialize	W	TP=0
+deinitialize	R	0
+deinitialize	W	R?
+deinitialize	R	0
+deinitialize	W	STOP
+deinitialize	R	STOP

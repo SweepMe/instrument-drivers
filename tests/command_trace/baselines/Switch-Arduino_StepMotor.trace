@@ -1,0 +1,31 @@
+# driver: Switch-Arduino_StepMotor
+# parameter: SweepMode = 'Angle in deg'
+# parameter: Speed in RPMs = '60'
+# parameter: Steps per round = '200'
+# parameter: Go to start afterwards = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-Arduino_StepMotor'
+parameters	O	variables=['Angle in deg']
+parameters	O	units=['Angle in de']
+port	P	timeout=10
+initialize	R	reached
+configure	W	Speed=60
+configure	R	reached
+configure	W	Type=200
+configure	R	reached
+p1.apply	W	Step=50
+p1.apply	R	reached
+p1.apply	R	reached
+p1.call	V	[90]
+p2.apply	W	Step=50
+p2.apply	R	reached
+p2.apply	R	reached
+p2.call	V	[180]
