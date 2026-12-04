@@ -1,0 +1,41 @@
+# driver: Switch-Zaber_Motion
+# parameter: SweepMode = 'Absolute position'
+# parameter: Channel = 1
+# parameter: Axis = 1
+# parameter: Unit = 'mm'
+# parameter: Reach position = True
+# parameter: Go home after run = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-Zaber_Motion'
+parameters	O	variables=['Position']
+parameters	O	units=['mm']
+connect	C	Library.enable_device_db_store('<PUBLIC>\\\\DataDevices\\\\Switch-Zaber_Motion')
+connect	C	Connection.open_serial_port('COM3')
+connect	C	open_serial_port().detect_devices()
+connect	C	open_serial_port().get_device(1)
+connect	G	get_device().axis_count -> 2
+connect	C	get_device().get_axis(1)
+initialize	C	get_axis().unpark()
+initialize	C	get_axis().warnings.get_flags()
+initialize	C	get_axis().home(wait_until_idle=False)
+configure	C	get_axis().is_busy()
+p1.apply	C	get_axis().move_absolute(12.5, unit=Units.LENGTH_MILLIMETRES, wait_until_idle=False)
+p1.reach	C	get_axis().is_busy()
+p1.call	C	get_axis().get_position(unit=Units.LENGTH_MILLIMETRES)
+p1.call	V	[12.5]
+p2.apply	C	get_axis().move_absolute(3.25, unit=Units.LENGTH_MILLIMETRES, wait_until_idle=False)
+p2.reach	C	get_axis().is_busy()
+p2.call	C	get_axis().get_position(unit=Units.LENGTH_MILLIMETRES)
+p2.call	V	[12.5]
+unconfigure	C	get_axis().is_busy()
+unconfigure	C	get_axis().stop(wait_until_idle=True)
+unconfigure	C	get_axis().park()
+deinitialize	C	get_axis().home(wait_until_idle=False)
+disconnect	C	open_serial_port().close()
