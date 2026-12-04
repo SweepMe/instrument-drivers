@@ -1,0 +1,52 @@
+# driver: Spectrometer-OceanOptics_USB4000
+# parameter: Trigger = 'Internal'
+# parameter: SweepMode = 'Integration time in s'
+# parameter: IntegrationTime = 0.1
+# parameter: Average = 2
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Calibration = ''
+# parameter: OptionsShow = True
+# parameter: Filter = 'Not supported'
+# parameter: Shutter = ''
+# parameter: TriggerShow = False
+# parameter: TriggerDelay = '0.0'
+# parameter: TriggerTimeout = '0.0'
+# parameter: IntegrationAutomaticShow = False
+# parameter: IntegrationTimeAutomatic = False
+# parameter: IntegrationTimeMax = '10.0'
+# parameter: SaturationMinimum = '50.0'
+# parameter: SaturationMaximum = '85.0'
+# parameter: ReferenceSpectrumShow = False
+# parameter: ReferenceStart = False
+# parameter: ReferenceFile = '.'
+# parameter: ReferenceCustom = ''
+# parameter: PostProcessingCIE1931 = False
+# parameter: PostProcessingPeakWavelength = True
+# parameter: PostProcessingTotalIntensity = True
+# parameter: Port = '<SeaBreezeDevice USB4000:USB4F05021>'
+# parameter: Device = 'Spectrometer-OceanOptics_USB4000'
+parameters	O	variables=['Wavelength', 'Intensity', 'Integration time']
+parameters	O	units=['nm', '', 's']
+connect	C	list_devices()
+connect	C	Spectrometer(<SeaBreezeDevice USB4000:USB4F05021>)
+connect	G	Spectrometer().model -> 'USB4000'
+connect	G	Spectrometer().integration_time_micros_limits -> (10, 65535000)
+connect	G	Spectrometer()._dp -> True
+connect	G	Spectrometer()._nc -> True
+configure	C	Spectrometer().integration_time_micros(100000)
+configure	C	Spectrometer().wavelengths()
+configure	G	Spectrometer().pixels -> 4
+configure	G	Spectrometer().pixels -> 4
+p1.apply	C	Spectrometer().integration_time_micros(10000)
+p1.call	C	Spectrometer().intensities(correct_dark_counts=True, correct_nonlinearity=True)
+p1.call	C	Spectrometer().intensities(correct_dark_counts=True, correct_nonlinearity=True)
+p1.call	V	[[400, 500, 600, 700], array(shape=(4,), [10, 20, 30, 40]), 0.01]
+p2.apply	C	Spectrometer().integration_time_micros(500000)
+p2.call	C	Spectrometer().intensities(correct_dark_counts=True, correct_nonlinearity=True)
+p2.call	C	Spectrometer().intensities(correct_dark_counts=True, correct_nonlinearity=True)
+p2.call	V	[[400, 500, 600, 700], array(shape=(4,), [10, 20, 30, 40]), 0.5]
+disconnect	C	Spectrometer().close()
