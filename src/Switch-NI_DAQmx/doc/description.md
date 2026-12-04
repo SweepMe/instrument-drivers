@@ -1,25 +1,34 @@
-# SweepMe! instrument driver: Switch-NI_DAQ
+# Switch (NI DAQmx)
 
-This driver integrates **National Instruments DAQ (NI-DAQmx)** analog output channels into the SweepMe! **Switch** module.  
-It allows you to set and sweep voltages on NI DAQ analog output (AO) channels.
+**Module**: Switch
 
----
+## Description
+
+Sets and sweeps the voltage of an analog output (AO) channel of a National Instruments DAQ device through the
+NI-DAQmx driver and the Python package [`nidaqmx`](https://nidaqmx-python.readthedocs.io/en/latest/).
 
 ## Requirements
-- The software 'NI-DAQmx' from National Instruments must be installed before using this driver. It is typically provided with your instrument.
 
-## Features
-- Control **analog output channels (AO)** of NI DAQ devices.
-- Voltage sweep support via **SweepEditor** or other variables selected in the field **Sweep Value**.
-- User-defined minimum and maximum voltage ranges.
-- Automatic detection of connected NI DAQ devices.
+- The NI-DAQmx software from National Instruments must be installed; it usually comes with the instrument.
 
-## Handling
-- Use "Find Ports" button to search for connected devices and select your device based on its serial number.
-- Insert the identifier of the analog channel in the field "Analog channel", e.g 'ao0'.
-- Set the desired voltage range in the fields "Min voltage" and "Max voltage". If the voltage does not match an available voltage range, the next higher one will be used.
+## Usage
 
----
+- Click "Find ports" and select the device by its product type and serial number.
+- SweepMode `Voltage in V`: each sweep value is written to the analog output channel.
 
-## Acknowledgements
-The driver uses the **Python package**: [`nidaqmx`](https://nidaqmx-python.readthedocs.io/en/latest/)  
+## Parameters
+
+- **AO Channel** — the analog output channel, e.g. `ao0`.
+- **Minimum voltage**, **Maximum voltage** — the expected voltage range in V; the device uses the next range that
+  contains it. The minimum must be below the maximum.
+
+At the end of the run the channel is set back to 0 V.
+
+## Returns
+
+- **Voltage** in V — the voltage that was set.
+
+## Commands
+
+In Instrument Control the driver offers `set_voltage`. It works once a run has configured the driver, which
+creates the output task of the channel. NI-DAQmx has no identification command.
