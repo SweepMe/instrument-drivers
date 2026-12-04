@@ -1,0 +1,33 @@
+# driver: Switch-Bentham_610
+# parameter: SweepMode = 'Output current in A'
+# parameter: Output current in A = '4'
+# parameter: Turn lamp off after run = True
+# parameter: Reset burn time = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'A1'
+# parameter: Device = 'Switch-Bentham_610'
+parameters	O	variables=['Current', 'Voltage', 'Power', 'Burn time']
+parameters	O	units=['A', 'V', 'W', 'h']
+connect	C	Device(serial_number='A1')
+configure	C	Device().write('SOUR:CURR 0.0')
+poweron	C	Device().write(':OUTP ON')
+p1.apply	C	Device().write('SOUR:CURR 6.3')
+p1.measure	C	Device().query('VOLT?')
+p1.measure	C	Device().query('CURR?')
+p1.measure	C	Device().query('POWER?')
+p1.measure	C	Device().query('FETC:BURN?')
+p1.call	V	[6.3, 12.5, 78.75, 123.4]
+p2.apply	C	Device().write('SOUR:CURR 10.4')
+p2.measure	C	Device().query('VOLT?')
+p2.measure	C	Device().query('CURR?')
+p2.measure	C	Device().query('POWER?')
+p2.measure	C	Device().query('FETC:BURN?')
+p2.call	V	[6.3, 12.5, 78.75, 123.4]
+poweroff	C	Device().write(':OUTP OFF')
