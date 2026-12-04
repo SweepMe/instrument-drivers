@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -26,57 +26,67 @@
 # SOFTWARE.
 
 # SweepMe! driver
-# *Module: Switch
-# *Instrument: Arduino MCP4728
+# * Module: Switch
+# * Instrument: Arduino MCP4728
 
 from __future__ import annotations
 
-from pysweepme import EmptyDevice
+from typing import Annotated, Any, Literal
+
+from pysweepme.commands import CommandError, Label, Range, Selector, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Pin = Annotated[int, Selector(), Range(0, 3)]
+I2cAddress = Annotated[int, Range(0, 7), Label("I2C address")]
+DacCode = Annotated[int, Range(0, 4095), Label("DAC code")]
+VoltageReference = Literal["Internal", "External"]
+Gain = Literal[1, 2]
+
+# Options of the GUI field "Channel"
+CHANNELS = ["0", "1", "2", "3", "all"]
+
+# SweepMode -> unit of the returned variables
+SWEEP_MODE_UNITS: dict[str, str] = {
+    "Voltage in V": "V",
+    "Output in %": "%",
+}
+
+# Voltage reference -> (gain, maximum output voltage in V), or None for the external reference whose voltage is entered
+VOLTAGE_REFERENCES: dict[str, tuple[int, float] | None] = {
+    "Internal 2.048 V": (1, 2.048),
+    "Internal 4.096 V": (2, 4.096),
+    "External": None,
+}
+
+# Voltage reference -> firmware spelling in the VR command
+VOLTAGE_REFERENCE_CODES: dict[str, str] = {
+    "Internal": "I",
+    "External": "E",
+}
+
+# Highest code of the 12-bit DAC, the maximum output voltage
+MAX_DAC_CODE = 4095
+
+# Highest I2C address 0x67 of an MCP4728 board, counted from 0x60
+MAX_ADDRESS = 7
+
+# Number of output pins of one MCP4728 board
+PINS_PER_BOARD = 4
 
 
 class Device(EmptyDevice):
-    """Base class to control MCP4728 boards through Arduino."""
-
-    description = """
-        <h3>Arduino MCP4728</h3>
-        <p>
-            This driver allows to set output voltages at MCP 4728 boards with 12-bit resolution. It can control up to 8
-            boards, each with 4 pins.
-        </p>
-        <h4>Setup</h4>
-        <p>
-            Load the Switch-Arduino_MCP.ino sketch onto your Arduino. Set <em>baudrate</em> to 115200 and
-            <em>terminator</em> to "\n". Install the Adafruit_MCP4728 library on your Arduino.
-        </p>
-        <h4>Parameters</h4>
-        <p>
-            Set <em>Channel </em>to the pin number you want to set, or <em>all </em>to set all four channels. The
-            voltage values must be passed as a colon-separated string: <em>1.0:2.5:0:4.2</em>
-        </p>
-        <p>
-        The I&sup2;C address is set as integer 0-7, corresponding to the boards standard addresses 0x60-0x67 (HEX). You
-        can check your devices' address by using an
-        <a href="https://playground.arduino.cc/Main/I2cScanner/">I&sup2;C Scanner</a>.
-        </p>
-        <p>
-            The maximum voltage is defined by the Voltage reference, which can either be internal (2.048 V or 4.096 V by
-            using 2x gain) or from an external source, e.g. the Arduino's 5 V or 3.3 V output. When using an external
-            reference, the voltage must be given.
-        </p>
-        <p>
-            To use multiple MCPs, their I&sup2;C addresses need to be changed individually, as described
-            <a href="https://github.com/jknipper/mcp4728_program_address">here</a>. Choose <em>Channel: all </em>and
-            set a comma-separated list for <em>I2C Address: 0, 1, 2</em>.
-        </p>
-    """
+    """Driver for MCP4728 DAC boards driven by an Arduino with the firmware Switch-Arduino_MCP4728.ino."""
 
     def __init__(self) -> None:
-        """Initialize the Device Class."""
-        EmptyDevice.__init__(self)
+        """Define the port and the attributes; the returned variables depend on the GUI."""
+        super().__init__()
 
         self.shortname = "Arduino MCP4728"
-        self.variables = []
-        self.units = []
+        # Variable of the default selection (Channel 0 in V); apply_gui_parameters sets the selected ones
+        self.variables = ["Channel0"]
+        self.units = ["V"]
+        self.plottype = [True]
+        self.savetype = [True]
 
         self.port_manager = True
         self.port_types = ["COM"]
@@ -85,256 +95,257 @@ class Device(EmptyDevice):
             "timeout": 5,
             "baudrate": 115200,
         }
-        self.port_str: str = ""
+
+        self.gui_parameters: dict[str, Any] = {}
+        self.port_string: str = ""
         self.driver_name: str = ""
         self.instance_key: str = ""
 
+        # Converted from the GUI values in configure()
         self.pin: int = 0
-        self.sweepmode: str = ""
-        self.reference_voltage: str = "Internal 4.096 V"
-        self.external_voltage: float = 5.0
-        self.value_list: list[float] = []
-        self.volt: float = 0
+        self.multi_pins: bool = False
+        self.addresses: list[int] = []
+        self.multi_mcp: bool = False
+        self.relative_output: bool = False
+        self.max_voltage: float = 0.0
 
-        self.multi_pins = False
-        self.multi_mcp = False
-        self.max_voltage = None
-        self.addresses = []
+        # Applied sweep values, returned by call()
+        self.applied_value: float = 0.0
+        self.applied_values: list[float] = []
 
-        self.unit = {
-            "Voltage in V": "V",
-            "Output in %": "%",
-        }
-
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Set standard GUI parameters for the SweepMe! software."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
         return {
-            "Channel": ["0", "1", "2", "3", "all"],
+            "Channel": list(CHANNELS),
             "I2C Address": "0",
-            "SweepMode": ["Voltage in V", "Output in %"],
-            "Voltage reference": ["Internal 2.048 V", "Internal 4.096 V", "External"],
+            "SweepMode": list(SWEEP_MODE_UNITS),
+            "Voltage reference": list(VOLTAGE_REFERENCES),
             "External voltage in V": 5.0,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Handle input from GUI."""
-        # Handle output pins
-        channel = parameter["Channel"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections and define one returned variable per selected pin."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", "")
+        self.driver_name = parameters.get("Device", "")
+
+        channel = str(parameters.get("Channel", "0"))
+        number_of_addresses = len(str(parameters.get("I2C Address", "0")).split(","))
+        unit = SWEEP_MODE_UNITS.get(str(parameters.get("SweepMode", "Voltage in V")), "")
+
         if channel == "all":
-            self.multi_pins = True
+            names = [f"Channel{pin}" for pin in range(PINS_PER_BOARD * number_of_addresses)]
         else:
-            self.pin = int(channel)
+            names = [f"Channel{channel}"]
 
-        # Handle I2C addresses
-        self.addresses = []
-        address_list = parameter["I2C Address"].split(",")
-        if len(address_list) == 1:
-            self.addresses.append(int(parameter["I2C Address"]))
-        else:
-            for addr in address_list:
-                self.addresses.append(int(addr))
-            self.multi_mcp = True
-
-        self.sweepmode = str(parameter["SweepMode"])
-
-        # Reference can either be internal (2.048 V or 4.096 V) or external (custom V)
-        self.reference_voltage = str(parameter["Voltage reference"])
-        if self.reference_voltage == "External":
-            self.external_voltage = float(parameter["External voltage in V"])
-
-        # Set variables and units
-        if channel == "all" and self.multi_mcp:
-            channel_num = len(self.addresses) * 4
-        elif channel == "all" and not self.multi_mcp:
-            channel_num = 4
-        else:
-            channel_num = 1
-
-        self.variables = []
-        self.units = []
-        for n in range(channel_num):
-            # If single channel, use the correct pin
-            pin = self.pin if channel_num == 1 else n
-            self.variables.append(f"Channel{pin}")
-            self.units.append(self.unit[self.sweepmode])
-
-        self.port_str = parameter["Port"]
-        self.driver_name = parameter["Device"]
-
-    """ here, semantic standard functions start that are called by SweepMe! during a measurement """
+        self.variables = names
+        self.units = [unit] * len(names)
+        self.plottype = [True] * len(names)
+        self.savetype = [True] * len(names)
 
     def connect(self) -> None:
-        """Initialize Arduino and register the device in the communication manager."""
-        # Set Name/Number of COM Port as key
-        self.instance_key = f"{self.driver_name}_{self.port_str}"
+        """Wait once per port for the start message of the Arduino and register the port."""
+        self.instance_key = f"{self.driver_name}_{self.port_string}"
 
         if self.instance_key not in self.device_communication:
-            # Wait for Arduino initialization
+            # Opening the port resets the Arduino, which sends "Ready" when its setup has finished
             self.port.read()
             self.device_communication[self.instance_key] = "Connected"
 
     def disconnect(self) -> None:
-        """Unregister the device from the communication manager."""
+        """Unregister the port."""
         if self.instance_key in self.device_communication:
             self.device_communication.pop(self.instance_key)
 
     def configure(self) -> None:
-        """Configure the MCP4728 reference voltages."""
-        # Initialize single MCP4728 with given I2C address - multi MCPs are set in apply
+        """Convert and check the GUI values, select a single board and set the voltage reference."""
+        self._convert_gui_parameters()
+
+        # A single board is selected once here, several boards in apply()
         if not self.multi_mcp:
             self.set_address(self.addresses[0])
 
-        # Set Reference Voltage and Gain
-        if self.reference_voltage == "Internal 2.048 V":
-            self.set_vref(use_internal_vref=True)
-            self.set_gain(1)
-            self.max_voltage = 2.048
-        elif self.reference_voltage == "Internal 4.096 V":
-            self.set_vref(use_internal_vref=True)
-            self.set_gain(2)
-            self.max_voltage = 4.096
-        elif self.reference_voltage == "External":
-            self.set_vref(use_internal_vref=False)
-            self.max_voltage = self.external_voltage
+        reference = str(self.gui_parameters.get("Voltage reference", "Internal 4.096 V"))
+        internal_reference = VOLTAGE_REFERENCES[reference]
+        if internal_reference is None:
+            self.set_voltage_reference("External")
+        else:
+            gain, self.max_voltage = internal_reference
+            self.set_voltage_reference("Internal")
+            self.set_gain(gain)
 
     def unconfigure(self) -> None:
-        """Set all outputs to 0 V after measurement finishes."""
+        """Set the used outputs to 0 V."""
         if self.multi_pins:
             for address in self.addresses:
                 self.set_address(address)
-                for pin in range(4):
-                    self.set_voltage(pin, 0)
+                for pin in range(PINS_PER_BOARD):
+                    self.set_dac_code(pin, 0)
         else:
-            self.set_voltage(self.pin, 0)
+            self.set_dac_code(self.pin, 0)
 
     def apply(self) -> None:
-        """Set the voltages to the pins."""
+        """Set the sweep value at the selected pin, or the colon-separated sweep values at all pins."""
         if self.multi_pins:
-            # Replace , with . to enable float conversion
-            dot_separated_values = self.value.replace(",", ".")
-            # Input values are separated by colons
-            sweep_values = dot_separated_values.split(":")
-            self.value_list = list(map(float, sweep_values))
+            values = self._parse_values(self.value)
+            codes = [self._voltage_to_12bit(value, relative_voltage=self.relative_output) for value in values]
+            self.applied_values = values
 
-            # Adjust number of channels depending on number of boards and pins
-            number_of_channels = 4 * len(self.addresses) if self.multi_mcp else 4
-
-            if len(self.value_list) != number_of_channels:
-                msg = f"Incorrect number of voltages received. Expected {number_of_channels} got {len(self.value_list)}"
-                raise Exception(msg)
-
-            for n, value in enumerate(self.value_list):
-                # Convert individual values to 12 Bit and set voltages
-                if self.sweepmode == "Output in %":
-                    volt_bit = self.voltage_to_12bit(value, relative_voltage=True)
-                else:
-                    volt_bit = self.voltage_to_12bit(value)
-
-                # Iterate through pins (0-3) and initialize MCP for each pin=0
-                pin = n % 4
+            for n, code in enumerate(codes):
+                pin = n % PINS_PER_BOARD
+                # Select the next board before its first pin
                 if pin == 0:
-                    mcp_num = int(n / 4)
-                    self.set_address(self.addresses[mcp_num])
-
-                self.set_voltage(pin, volt_bit)
+                    self.set_address(self.addresses[n // PINS_PER_BOARD])
+                self.set_dac_code(pin, code)
 
         else:
-            # set voltage for single pin
             try:
-                self.volt = float(self.value)
-            except ValueError as e:
-                msg = "Single Channel Mode activated. Expects float or int from self.value"
-                raise ImportError(msg) from e
+                self.applied_value = float(self.value)
+            except (TypeError, ValueError) as e:
+                msg = f"With a single channel, the sweep value must be one number, not '{self.value}'."
+                raise ValueError(msg) from e
 
-            if self.sweepmode == "Output in %":
-                volt_bit = self.voltage_to_12bit(self.volt, relative_voltage=True)
-            else:
-                volt_bit = self.voltage_to_12bit(self.volt)
-
-            self.set_voltage(self.pin, volt_bit)
+            code = self._voltage_to_12bit(self.applied_value, relative_voltage=self.relative_output)
+            self.set_dac_code(self.pin, code)
 
     def call(self) -> list[float]:
-        """Return the voltages set to the pins."""
-        return self.value_list if self.multi_pins else [self.volt]
+        """Return the applied sweep values."""
+        return self.applied_values if self.multi_pins else [self.applied_value]
 
-    """ here, convenience functions start """
+    # ------------------------------------------------------------------------------------------------------------------
+    # Communication commands
 
-    def voltage_to_12bit(self, voltage: float, relative_voltage: bool = False) -> int:
-        """Convert given voltage to integer between 0 and 4095 (max voltage)."""
-        voltage_bit = int(voltage / 100 * 4095) if relative_voltage else int(4095 / self.max_voltage * voltage)
+    @command
+    def set_address(self, address: I2cAddress) -> None:
+        """Select the MCP4728 board with the I2C address 0 to 7 (0x60 to 0x67) for the following commands."""
+        self.port.write(f"AD={address}")
 
-        max_bit = 4095
-        if not 0 <= voltage_bit < max_bit:
-            msg = f"Voltage {voltage} out of bound. Either larger than max voltage or negative."
+        answer = self.port.read()
+        if answer[:3] == "ACK" and answer[-1] == str(address):
+            return
+        if answer[3:] != str(address):
+            msg = f"The Arduino selected the I2C address '{answer[3:]}' instead of {address}. Answer: '{answer}'."
+            raise CommandError(msg)
+        if answer[:3] == "NAK":
+            msg = f"No MCP4728 board answers at the I2C address {address} (0x{0x60 + address:X})."
+            raise CommandError(msg)
+        msg = f"Failed to select the I2C address {address}. Answer of the Arduino: '{answer}'."
+        raise CommandError(msg)
+
+    @command
+    def set_dac_code(self, pin: Pin, dac_code: DacCode) -> None:
+        """Set the 12-bit DAC code of a pin of the selected board; 4095 is the maximum output voltage."""
+        self.port.write(f"CH{pin}={dac_code}")
+
+        answer = self.port.read()
+        if answer == f"ACK{pin}={dac_code}":
+            return
+        if answer[:3] == "NAK":
+            msg = f"The Arduino refused the DAC code {dac_code} at pin {pin}."
+            raise CommandError(msg)
+        msg = f"Failed to set the DAC code {dac_code} at pin {pin}. Answer of the Arduino: '{answer}'."
+        raise CommandError(msg)
+
+    @command
+    def set_voltage_reference(self, voltage_reference: VoltageReference) -> None:
+        """Use the internal 2.048 V reference or the supply voltage VDD of the boards as voltage reference."""
+        code = VOLTAGE_REFERENCE_CODES[voltage_reference]
+        self.port.write(f"VR={code}")
+
+        answer = self.port.read()
+        if answer != f"ACK{code}":
+            msg = f"Failed to set the voltage reference to {voltage_reference}. Answer of the Arduino: '{answer}'."
+            raise CommandError(msg)
+
+    @command
+    def set_gain(self, gain: Gain) -> None:
+        """Set the gain 1 or 2 of the internal voltage reference, for a full scale of 2.048 V or 4.096 V."""
+        self.port.write(f"GN={gain}")
+
+        answer = self.port.read()
+        if answer != f"ACK{gain}":
+            msg = f"Failed to set the gain to {gain}. Answer of the Arduino: '{answer}'."
+            raise CommandError(msg)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Helpers
+
+    def _convert_gui_parameters(self) -> None:
+        """Convert the GUI values into typed attributes and check them."""
+        channel = str(self.gui_parameters.get("Channel", "0"))
+        if channel not in CHANNELS:
+            msg = f"Channel must be one of {', '.join(CHANNELS)}, not '{channel}'."
+            raise ValueError(msg)
+        self.multi_pins = channel == "all"
+        if not self.multi_pins:
+            self.pin = int(channel)
+
+        self.addresses = self._parse_addresses(str(self.gui_parameters.get("I2C Address", "0")))
+        self.multi_mcp = len(self.addresses) > 1
+
+        sweep_mode = str(self.gui_parameters.get("SweepMode", "Voltage in V"))
+        if sweep_mode not in SWEEP_MODE_UNITS:
+            msg = f"SweepMode must be one of {', '.join(SWEEP_MODE_UNITS)}, not '{sweep_mode}'."
+            raise ValueError(msg)
+        self.relative_output = sweep_mode == "Output in %"
+
+        reference = str(self.gui_parameters.get("Voltage reference", "Internal 4.096 V"))
+        if reference not in VOLTAGE_REFERENCES:
+            msg = f"Voltage reference must be one of {', '.join(VOLTAGE_REFERENCES)}, not '{reference}'."
+            raise ValueError(msg)
+
+        if VOLTAGE_REFERENCES[reference] is None:
+            external_voltage = self.gui_parameters.get("External voltage in V", 5.0)
+            try:
+                self.max_voltage = float(external_voltage)
+            except (TypeError, ValueError) as e:
+                msg = f"External voltage in V must be a number, not '{external_voltage}'."
+                raise ValueError(msg) from e
+            if not self.relative_output and not self.max_voltage > 0:
+                msg = f"External voltage in V must be above 0 V, not {self.max_voltage} V."
+                raise ValueError(msg)
+
+    @staticmethod
+    def _parse_addresses(address_text: str) -> list[int]:
+        """Split the comma-separated I2C addresses and check each."""
+        try:
+            addresses = [int(address) for address in address_text.split(",")]
+        except ValueError as e:
+            msg = f"I2C Address must be an integer 0 to 7 or a comma-separated list of them, not '{address_text}'."
+            raise ValueError(msg) from e
+
+        for address in addresses:
+            if not 0 <= address <= MAX_ADDRESS:
+                msg = f"Each I2C Address must be an integer 0 to {MAX_ADDRESS}, not {address}."
+                raise ValueError(msg)
+        return addresses
+
+    def _parse_values(self, value: object) -> list[float]:
+        """Split the colon-separated sweep value into one number per pin of all boards."""
+        # A comma is taken as decimal separator
+        texts = str(value).replace(",", ".").split(":")
+        try:
+            values = [float(text) for text in texts]
+        except ValueError as e:
+            msg = f"The sweep value must be colon-separated numbers like 1.0:2.5:0:4.2, not '{value}'."
+            raise ValueError(msg) from e
+
+        number_of_channels = PINS_PER_BOARD * len(self.addresses) if self.multi_mcp else PINS_PER_BOARD
+        if len(values) != number_of_channels:
+            msg = f"The sweep value must hold {number_of_channels} colon-separated values, not {len(values)}."
+            raise ValueError(msg)
+        return values
+
+    def _voltage_to_12bit(self, voltage: float, relative_voltage: bool = False) -> int:
+        """Convert a voltage, or an output in % with relative_voltage, into a DAC code 0 to 4094."""
+        if relative_voltage:
+            voltage_bit = int(voltage / 100 * MAX_DAC_CODE)
+        else:
+            voltage_bit = int(MAX_DAC_CODE / self.max_voltage * voltage)
+
+        # The maximum code 4095 is refused too, see Known limitations in doc/description.md
+        if not 0 <= voltage_bit < MAX_DAC_CODE:
+            msg = f"The value {voltage} is out of range: it is negative or reaches the maximum output voltage."
             raise ValueError(msg)
 
         return voltage_bit
-
-    def set_voltage(self, pin: int, bit_value: int) -> None:
-        """Send command to set voltage (in bit) at given pin."""
-        command_string = f"CH{pin}={bit_value}"
-        self.port.write(command_string)
-
-        # Check Arduino response
-        ret = self.port.read()
-        if ret == f"ACK{pin}={bit_value}":
-            pass
-        elif ret[:3] == "NAK":
-            msg = f"Failed to set voltage at pin {pin}"
-            raise Exception(msg)
-        else:
-            msg = f"Failed to set voltage of {bit_value} at pin {pin}. Arduino response: {ret}"
-            raise Exception(msg)
-
-    def set_address(self, address: int) -> None:
-        """Initialize MCP at Arduino to receive further commands."""
-        max_address = 7
-        if not 0 <= address <= max_address:
-            msg = "I2C Address must be 0-7"
-            raise Exception(msg)
-
-        command_string = f"AD={address}"
-
-        # Check Arduino response
-        self.port.write(command_string)
-        ret = self.port.read()
-
-        if ret[:3] == "ACK" and ret[-1] == str(address):
-            pass
-        elif ret[3:] != str(address):
-            msg = f"Incorrect I2C connection to {ret[3:]} established. Expected: {address}."
-            raise Exception(msg)
-        elif ret[:3] == "NAK":
-            msg = f"Failed I2C connection to address {ret[3:]}"
-            raise Exception(msg)
-        else:
-            msg = f"Failed to set address to {address}. Arduino response: {ret}"
-            raise Exception(msg)
-
-    def set_vref(self, use_internal_vref: bool = True) -> None:
-        """Set reference voltage as internal or external."""
-        v_ref = "I" if use_internal_vref else "E"
-
-        command_string = f"VR={v_ref}"
-        self.port.write(command_string)
-
-        # Check Arduino response
-        ret = self.port.read()
-        if ret != f"ACK{v_ref}":
-            msg = f"Failed to set reference voltage (vref). Arduino response: {ret}"
-            raise Exception(msg)
-
-    def set_gain(self, gain: int) -> None:
-        """For internal reference voltage, choose 1x or 2x gain."""
-        if gain not in [1, 2]:
-            msg = "gain can only be 1 or 2"
-            raise ValueError(msg)
-
-        command_string = f"GN={gain}"
-        self.port.write(command_string)
-
-        # Check Arduino response
-        ret = self.port.read()
-        if ret != f"ACK{gain}":
-            msg = f"Failed to set gain (vref). Arduino response: {ret}"
-            raise Exception(msg)

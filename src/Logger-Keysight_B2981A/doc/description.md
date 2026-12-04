@@ -54,3 +54,20 @@ at fA-level currents.
  
 Users must therefore ensure proper input conditions before starting a
 measurement when zero correction is enabled.
+
+---
+
+## Measurement Output
+
+| Variable | Unit | Description |
+|---|---|---|
+| Current DC | A | measured current; NaN if the instrument returns no number |
+
+---
+
+## Notes
+
+- At the start of a run the instrument is reset (`*RST`) and the beeper is switched off; it is switched on again at
+  the end of the run.
+- For RS-232, the baud rate of the instrument must be set to 57600.
+- The port timeout is 30 s to allow long integration times.

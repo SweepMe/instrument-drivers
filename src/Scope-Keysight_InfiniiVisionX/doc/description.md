@@ -1,21 +1,21 @@
-# Scope Keysight InfiniiVision X
+# Scope (Keysight InfiniiVision X-Series)
+
+**Module**: Scope
+
+## Description
 
 This driver reads the analog channels of Keysight InfiniiVision X-Series oscilloscopes. For every measurement
 point, one single acquisition is started, the driver waits until it is complete, and the waveforms of all selected
 channels are read out as binary data.
 
----
-
-### Requirements:
+## Requirements
 
 - The oscilloscope must be connected via **USB**, **TCPIP** (LAN), or **GPIB** (optional GPIB module).
-- No further libraries are needed. Communication is handled by the SweepMe! port manager. The waveform data is read
-  as IEEE 488.2 binary block through the underlying pyvisa resource.
+- No further libraries are needed. Communication, including the binary waveform data (IEEE 488.2 block), is
+  handled by the SweepMe! port manager. SweepMe! 1.6.1.9 or newer is needed.
 - The driver was developed with an MSO-X 3024T running firmware `07.40.2021031200`.
 
----
-
-### Supported instruments:
+## Supported instruments
 
 - The InfiniiVision X-Series, which share one remote command set: 1000 X (`DSOX1000`, `EDUX1000`), 2000 X, 3000 X,
   3000T X, 4000 X, and 6000 X, as DSOX and MSOX models with 2 or 4 analog channels. Models sold under the Agilent
@@ -26,9 +26,7 @@ channels are read out as binary data.
 - The older InfiniiVision 5000, 6000, and 7000 Series without the X are not covered.
 - The digital channels of the MSO models are not read.
 
----
-
-### Usage:
+## Usage
 
 - Add one **Scope** module and select this driver. All channels of the oscilloscope are handled by one instance.
 - The GUI always offers 4 channels, because the model is only known after connecting. If a channel, a trigger source,
@@ -45,9 +43,7 @@ channels are read out as binary data.
 - If no trigger arrives within **Timeout**, the acquisition is stopped and the run ends with an error.
 - At the end of the run, the oscilloscope stays stopped and shows the last acquisition.
 
----
-
-### Parameters:
+## Parameters
 
 - **Sweep mode**: the setting that follows the sweep value.
   - `None`: no setting is changed per measurement point.
@@ -88,27 +84,21 @@ channels are read out as binary data.
 
   Probe and impedance are set before range and offset, because the allowed ranges depend on them.
 
----
-
-### Measurement Output:
+## Outputs
 
 - **Time**: time axis in s, array. `0` is the trigger event.
 - **CH<n> <Name>**: voltage in V of every enabled channel, array, in the order of the channel numbers.
 
 All values are arrays that SweepMe! writes to a separate file per measurement point.
 
----
-
-### Note on peak detect:
+## Peak detect
 
 In `Peak detect` mode, the oscilloscope transfers a minimum and a maximum value for every time interval, so the
 waveform contains twice as many values as the preamble reports points. Both values of a pair get the time of their
 interval, so the time axis contains every time twice. Plotted as a line, this gives the same envelope as on the
 oscilloscope screen.
 
----
-
-### Known limitations:
+## Limitations
 
 - **Only the edge trigger is supported.** Other trigger types and their settings have to be selected at the front
   panel and used with **Trigger source** `As is`.
@@ -123,3 +113,17 @@ oscilloscope screen.
   digitizer.
 - **Digital channels, math functions, segmented memory, and serial decoding are not read.**
 - **The oscilloscope stays stopped after the run.** Press **Run/Stop** to continue the live display.
+
+## Commands
+
+In Instrument Control the driver offers `get_identification`, `clear_status`, `get_errors`, `single`,
+`stop_acquisition`, `force_trigger`, `is_acquisition_running`, `set_waveform_format`, `set_waveform_byte_order`,
+`set_waveform_unsigned`, `set_waveform_points_mode`, `set_waveform_points`, `set_waveform_source`,
+`get_waveform_preamble`, `get_waveform_data`, `set_acquisition_type`, `set_average_count`, `set_time_range`,
+`set_time_scale`, `set_time_position`, `set_trigger_mode_edge`, `set_trigger_source`, `set_trigger_slope`,
+`set_trigger_coupling`, `set_trigger_level`, `set_channel_display`, `set_channel_range`, `set_channel_scale`,
+`set_channel_offset`, `set_channel_coupling`, `set_channel_impedance` and `set_channel_probe`.
+
+`get_waveform_data` returns the raw 16-bit values of the source selected with `set_waveform_source`, in the format the
+driver sets at the start of a branch (`WORD`, `LSBFirst`, signed). Scale them with `get_waveform_preamble`:
+voltage = (value - y_reference) * y_increment + y_origin.
