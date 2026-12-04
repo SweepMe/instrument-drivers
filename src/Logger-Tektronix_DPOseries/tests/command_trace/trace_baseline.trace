@@ -1,0 +1,77 @@
+# driver: Logger-Tektronix_DPOseries
+# parameter: Count = '20'
+# parameter: Weighting = '5'
+# parameter:   = None
+# parameter: Slot 1 channel = '1'
+# parameter: Slot 1 measure type = 'Frequency'
+# parameter: Slot 1 statistics = 'Average'
+# parameter:    = None
+# parameter: Slot 2 channel = 'None'
+# parameter: Slot 2 measure type = 'None'
+# parameter: Slot 2 statistics = 'None'
+# parameter:     = None
+# parameter: Slot 3 channel = '2'
+# parameter: Slot 3 measure type = 'Maximum'
+# parameter: Slot 3 statistics = 'Minimum'
+# parameter:      = None
+# parameter: Slot 4 channel = 'None'
+# parameter: Slot 4 measure type = 'None'
+# parameter: Slot 4 statistics = 'None'
+# parameter:       = None
+# parameter: Slot 5 channel = 'None'
+# parameter: Slot 5 measure type = 'None'
+# parameter: Slot 5 statistics = 'None'
+# parameter:        = None
+# parameter: Slot 6 channel = 'None'
+# parameter: Slot 6 measure type = 'None'
+# parameter: Slot 6 statistics = 'None'
+# parameter:         = None
+# parameter: Slot 7 channel = 'None'
+# parameter: Slot 7 measure type = 'None'
+# parameter: Slot 7 statistics = 'None'
+# parameter:          = None
+# parameter: Slot 8 channel = '2'
+# parameter: Slot 8 measure type = 'RMS'
+# parameter: Slot 8 statistics = 'Current'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'TCPIP0::192.168.0.10::inst0::INSTR'
+# parameter: Device = 'Logger-Tektronix_DPOseries'
+parameters	O	variables=['Ch1 - Frequency', 'Ch2 - Maximum', 'Ch2 - RMS']
+parameters	O	units=['Hz', 'V', 'V']
+port	P	delay=1.0
+port	P	timeout=5.0
+configure	W	MEASUrement:STATIstics:MODE ON
+configure	W	MEASUrement:STATIstics:WEIghting 5
+configure	W	MEASUrement:MEAS1:STATE ON
+configure	W	MEASUrement:MEAS1:TYPe FREQuency
+configure	W	MEASUrement:MEAS1:SOUrce1 CH1
+configure	W	MEASUrement:MEAS1:SOUrce2 CH1
+configure	W	MEASUrement:MEAS2:STATE OFF
+configure	W	MEASUrement:MEAS3:STATE ON
+configure	W	MEASUrement:MEAS3:TYPe MAXimum
+configure	W	MEASUrement:MEAS3:SOUrce1 CH2
+configure	W	MEASUrement:MEAS3:SOUrce2 CH2
+configure	W	MEASUrement:MEAS4:STATE OFF
+configure	W	MEASUrement:MEAS5:STATE OFF
+configure	W	MEASUrement:MEAS6:STATE OFF
+configure	W	MEASUrement:MEAS7:STATE OFF
+configure	W	MEASUrement:MEAS8:STATE ON
+configure	W	MEASUrement:MEAS8:TYPe RMS
+configure	W	MEASUrement:MEAS8:SOUrce1 CH2
+configure	W	MEASUrement:MEAS8:SOUrce2 CH2
+configure	W	MEASUrement:STATIstics:WEIghting 20
+p1.measure	W	MEASUrement:STATIstics RESET
+p1.measure	W	MEASU:MEAS1:COUN?
+p1.measure	R	50
+p1.measure	W	MEASU:MEAS3:COUN?
+p1.measure	R	50
+p1.request_result	W	MEASUrement:MEAS1:MEAN?
+p1.request_result	R	1.5
+p1.request_result	W	MEASUrement:MEAS3:MINImum?
+p1.request_result	R	0.5
+p1.request_result	W	MEASUrement:MEAS8:VALue?
+p1.request_result	R	1.25
+p1.call	V	[1.5, 0.5, 1.25]
