@@ -1,0 +1,26 @@
+# driver: Logger-Fluke_8842A
+# parameter: Mode = 'AC current'
+# parameter: Rate = 'Slow'
+# parameter: Range = '20 mV, 20 Ohm'
+# parameter: Trigger = 'External with settling delay'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::5::INSTR'
+# parameter: Device = 'Logger-Fluke_8842A'
+parameters	O	variables=['AC current', 'overrange']
+parameters	O	units=['A', 'bool']
+port	P	timeout=5
+initialize	W	*
+initialize	W	X0
+initialize	W	Y1
+initialize	W	N17 P1
+configure	W	F6
+configure	W	R8
+configure	W	S0
+configure	W	T1
+p1.read_result	C	port.read_stb()
+p1.read_result	C	port.read_stb()
+p1.read_result	R	+1.23456E-3,AAC
+p1.call	V	[0.00123456, 0]
