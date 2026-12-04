@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
-# 
+#
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -32,243 +32,254 @@
 # * Module: Robot
 # * Instrument: CNC Grbl
 
+"""SweepMe! driver for CNC machines with the G-code parser and motion controller Grbl."""
+
+from __future__ import annotations
 
 import time
-import serial
+from typing import Annotated, Any, ClassVar
 
+from pysweepme.commands import Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Millimeters = Annotated[float, Unit("mm")]
+MillimetersPerMinute = Annotated[float, Unit("mm/min")]
+
+HOME_FEED_RATE = 2000
+"""Feed rate in mm/min of the moves to the home position at the end of a run, and of the first move of a run."""
+
+WRITE_PAUSE_S = 0.1
+"""Pause after each written line, as Grbl needs it."""
+
+POLL_INTERVAL_S = 0.2
+"""Interval of the state queries while waiting for the end of a move."""
+
+ANSWER_END_LINES = 2
+"""Grbl answers the line and the empty line between CR and LF, each with 'ok' or 'error:...'."""
+
+
+def to_bool(value: Any) -> bool:  # noqa: ANN401 - GUI values come as bool or str
+    """Return a GUI check box value as bool; the strings 'False' and '0' are False."""
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "")
+    return bool(value)
 
 
 class Device(EmptyDevice):
+    """Driver for CNC machines with the G-code parser and motion controller Grbl."""
 
-    description = """
-        <p>This SweepMe! driver can be used to control x, y, z and feed rate of a CNC machine which is using 
-        the open-source platform Grbl as G-code parser and motion controller. Grbl is a common G-code parser
-         for affordable CNC machines and can be flashed to various microcontroller boards like Arduino and 
-         Raspberry Pi Pico. The driver is tested on FoxAlien Master Pro CNC machine, but might even work 
-         with CNC machines that do not use Grbl.</p>
-        <p><strong>Usage:</strong></p>
-        <ul>
-        <li>Insert numbers into the Axes fields x, y, z and feed. For more complex procedures, use the 
-        parameter syntax {...} to handover values from other modules like ReadValues.</li>
-        </ul>
-        <p><strong>Coordinates:</strong></p>
-        <ul>
-        <li>Home position: x = 0.0 mm, y = 0.0 mm, z = 0.0 mm;</li>
-        </ul>
-        <p><strong>Parameters:</strong></p>
-        <ul>
-        <li>'Go home at start' is always checked as the machine has to be homed in the beginning of the 
-        run.</li>
-        <li>'Go home at end' move the robot at the end of a run to the fixed home position.</li>
-        <li>The driver has a normal and jump operation modes. When jump mode is activated, the z sweep value
-         is irrelevant and the robot will always go the (x, y) position in the safe height plate and then go
-          down to the touch height. However, when jump mode is deactivated, (x, y, z) values can be passed 
-          to the driver.</li>
-        </ul>
-        <p><strong>Warning:</strong></p>
-        <ul>
-        <li>The user must make sure that the coordinates are reachable for the machine. In some cases, the limit 
-        switches just stop the movement, and passing the next coordinates can crash the machine.</li>
-        </ul>
-        """
-                    
-    axes = {
-        "x": {
-            "Value": 0.0
-        },
-        "y": {
-            "Value": 0.0
-        },
-        "z": {
-            "Value": 0.0
-        },
-        "feed rate": {
-            "Value": 2000
-        },
+    axes: ClassVar[dict[str, dict[str, float]]] = {
+        "x": {"Value": 0.0},
+        "y": {"Value": 0.0},
+        "z": {"Value": 0.0},
+        "feed rate": {"Value": 2000},
     }
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Initialize the device class and the instrument parameters."""
+        super().__init__()
+
         self.shortname = "Grbl"
+
+        self.port_manager = True
         self.port_types = ["COM"]
+        self.port_properties = {
+            "baudrate": 115200,
+            "timeout": 30,
+            "EOL": "\r\n",
+        }
 
-        self.reach_position_timeout = 60.0
-    
-    def set_GUIparameter(self):
+        self.variables = ["x", "y", "z"]
+        self.units = ["mm", "mm", "mm"]
+        self.plottype = [True, True, True]
+        self.savetype = [True, True, True]
 
-        gui_parameter = {
-                        "Unit": ["mm"],
-                        "Reach position": True,
-                        
-                        "Jump": None,
-                        "Jump mode": False,
-                        "Movement height": -10.0,
-                        "Offsets": None,
-                        "x offset": 0.0,
-                        "y offset": 0.0,
-                        "z offset": 0.0,
+        # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.reach_position: bool = True
+        self.go_home_end: bool = True
+        self.jump_mode: bool = False
+        self.movement_height: float = -10.0
+        self.offsets: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
-                        "GoHomeEnd": True,
-                        }
-        
-        return gui_parameter
+        # Last position and feed rate that were sent
+        self.last_position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self.feed_rate: float = HOME_FEED_RATE
 
-    def get_GUIparameter(self, parameter):
-    
-        self.port_string = parameter["Port"]
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
+        return {
+            "Unit": ["mm"],
+            "Reach position": True,
+            "Jump": None,
+            "Jump mode": False,
+            "Movement height": -10.0,
+            "Offsets": None,
+            "x offset": 0.0,
+            "y offset": 0.0,
+            "z offset": 0.0,
+            "GoHomeEnd": True,
+        }
 
-        self.length_unit = parameter["Unit"]
-        self.reach_position = parameter["Reach position"]
-        
-        self.go_home_end = parameter["GoHomeEnd"]
-        
-        self.jump_mode = parameter["Jump mode"]
-        self.movement_height = parameter["Movement height"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+        self.gui_parameters = parameters
+        length_unit = parameters.get("Unit", "mm")
+        self.variables = ["x", "y", "z"]
+        self.units = [length_unit] * 3
+        self.plottype = [True] * 3
+        self.savetype = [True] * 3
 
-        self.x_offset = parameter["x offset"]
-        self.y_offset = parameter["y offset"]
-        self.z_offset = parameter["z offset"]
-        
-        self.variables = ["x", "y", "z"] 
-        self.units = [self.length_unit] * 3
-        self.plottype = [True] * len(self.variables)
-        self.savetype = [True] * len(self.variables)
-
-    """ here, semantic standard functions start that are called by SweepMe! during a measurement """
-       
-    def connect(self):   
-        self.pyserial_port = serial.Serial(self.port_string, 115200, timeout=30)
-
-    def disconnect(self):    
-        self.pyserial_port.close()
-        
-    def initialize(self):
-        # print(self.get_robot_paramters())
-        # self.reset_robot()
+    def initialize(self) -> None:
+        """Clear the alarm state and home the machine; Grbl needs homing at the start."""
         self.clear_alarms()
         self.homing()
-        
-    def deinitialize(self):
+
+    def deinitialize(self) -> None:
+        """Move to the home position if selected; in jump mode, lift to the movement height first."""
         if self.go_home_end:
             if self.jump_mode:
-                self.move_xyz(2000, self._last_xyzf[0], self._last_xyzf[1], self.movement_height)
-                self.reach_position()
-            self.move_xyz(2000, 0, 0, 0)
-
-    def configure(self):
-        self._last_xyzf = [0, 0, 0, 0]
-
-    def unconfigure(self):
-        pass
-
-    def apply(self):
-    
-        # print(self.sweepvalues)
-        # feed_rate = int(self.sweepvalues["feed rate"])
-
-        if "x" in self.sweepvalues and self.sweepvalues["x"] != "nan":
-            x = float(self.sweepvalues["x"]) + self.x_offset
-        else: 
-            x = self._last_xyzf[0]
-            
-        if "y" in self.sweepvalues and self.sweepvalues["y"] != "nan":
-            y = float(self.sweepvalues["y"]) + self.y_offset
-        else: 
-            y = self._last_xyzf[1]
-
-        if "z" in self.sweepvalues and self.sweepvalues["z"] != "nan":
-            z = float(self.sweepvalues["z"]) + self.z_offset
-        else: 
-            z = self._last_xyzf[2]
-
-        if "feed" in self.sweepvalues and self.sweepvalues["feed rate"] != "nan":
-            feed_rate = int(self.sweepvalues["feed rate"])
-        else: 
-            feed_rate = self._last_xyzf[3]
-            
-        # Jump mode
-        if self._last_xyzf[0:2] != (x, y, z, feed_rate):
-            if self.jump_mode:
-                self.move_xyz(self._last_xyzf[3], self._last_xyzf[0], self._last_xyzf[1], self.movement_height)
+                x, y, _ = self.last_position
+                self.move_xyz(HOME_FEED_RATE, x, y, self.movement_height)
                 self.wait_reach_position()
-                self.move_xyz(feed_rate, x, y, self.movement_height)
+            self.move_xyz(HOME_FEED_RATE, 0, 0, 0)
+
+    def configure(self) -> None:
+        """Convert and check the GUI parameters."""
+        parameters = self.gui_parameters
+        self.reach_position = to_bool(parameters.get("Reach position", True))
+        self.go_home_end = to_bool(parameters.get("GoHomeEnd", True))
+        self.jump_mode = to_bool(parameters.get("Jump mode", False))
+        self.movement_height = self.convert_length("Movement height", -10.0)
+        self.offsets = (
+            self.convert_length("x offset", 0.0),
+            self.convert_length("y offset", 0.0),
+            self.convert_length("z offset", 0.0),
+        )
+        self.last_position = (0.0, 0.0, 0.0)
+        self.feed_rate = HOME_FEED_RATE
+
+    def apply(self) -> None:
+        """Move to the swept position; an axis without sweep value keeps its last position."""
+        last_x, last_y, last_z = self.last_position
+        x = self.swept_value("x", last_x - self.offsets[0]) + self.offsets[0]
+        y = self.swept_value("y", last_y - self.offsets[1]) + self.offsets[1]
+        z = self.swept_value("z", last_z - self.offsets[2]) + self.offsets[2]
+        feed_rate = self.swept_value("feed rate", self.feed_rate)
+
+        if self.jump_mode:
+            # Lift at the last position, move above the new one, and go down
+            self.move_xyz(self.feed_rate, last_x, last_y, self.movement_height)
+            self.wait_reach_position()
+            self.move_xyz(feed_rate, x, y, self.movement_height)
+            self.wait_reach_position()
+            self.move_xyz(feed_rate, x, y, z)
+            self.wait_reach_position()
+        else:
+            self.move_xyz(feed_rate, x, y, z)
+            if self.reach_position:
                 self.wait_reach_position()
-                self.move_xyz(feed_rate, x, y, z)
-                self.wait_reach_position()
-            else: 
-                self.move_xyz(feed_rate, x, y, z)
-                if self.reach_position:
-                    self.reach_position()
-            self._last_xyzf = (x, y, z)
-            
-    def call(self):
-        x, y, z = self.get_position()
+
+        self.last_position = (x, y, z)
+        self.feed_rate = feed_rate
+
+    def call(self) -> list[float]:
+        """Return the machine position."""
+        return list(self.get_position())
+
+    # --- Helpers ---
+
+    def convert_length(self, key: str, default: float) -> float:
+        """Return the GUI value of key as a float, or raise a ValueError naming the value."""
+        value = self.gui_parameters.get(key, default)
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            msg = f"{key} must be a number in mm, not '{value}'."
+            raise ValueError(msg) from None
+
+    def swept_value(self, axis: str, default: float) -> float:
+        """Return the sweep value of an axis, or default if the axis has none ('nan' or missing)."""
+        value = self.sweepvalues.get(axis)
+        if value is None or str(value) in ("nan", ""):
+            return default
+        return float(value)
+
+    # check_driver: ignore DC004 - a helper that frames one line; the commands wrap the G-code
+    def send_line(self, line: str) -> None:
+        """Write one line and wait, as Grbl needs it."""
+        self.port.write(line)
+        time.sleep(WRITE_PAUSE_S)
+
+    # check_driver: ignore DC004 - a helper that reads one answer; the commands parse it
+    def read_answer(self) -> str:
+        """Read the lines of an answer up to the second 'ok' or 'error:...', or until a read times out."""
+        lines = []
+        end_count = 0
+        while end_count < ANSWER_END_LINES:
+            line = self.port.read().strip()
+            if not line:  # timeout
+                break
+            lines.append(line)
+            if line == "ok" or line.startswith("error"):
+                end_count += 1
+        return "\n".join(line.strip() for line in lines if line.strip())
+
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+
+    @command(returns=("parameters",), reads="state")
+    def get_robot_parameters(self) -> str:
+        """Return the Grbl settings ($$)."""
+        self.send_line("$$")
+        return self.read_answer()
+
+    @command
+    def clear_alarms(self) -> None:
+        """Clear the alarm lock ($X)."""
+        self.send_line("$X")
+        self.read_answer()
+
+    @command
+    def load_data_eeprom(self) -> None:
+        """Restore all EEPROM data of Grbl to the defaults ($RST=*)."""
+        self.send_line("$RST=*")
+        self.read_answer()
+
+    @command
+    def reset_robot(self) -> None:
+        """Restore the Grbl settings to the defaults ($RST=$)."""
+        self.send_line("$RST=$")
+        self.read_answer()
+
+    @command
+    def move_xyz(self, feed_rate: MillimetersPerMinute, x: Millimeters, y: Millimeters, z: Millimeters) -> None:
+        """Move linearly to the absolute position x, y, z with the feed rate (G1 G90)."""
+        self.send_line(f"G1 G90 F{int(float(feed_rate))} X{float(x):f} Y{float(y):f} Z{float(z):f}")
+        self.read_answer()
+
+    @command
+    def homing(self) -> None:
+        """Run the homing cycle ($H)."""
+        self.send_line("$H")
+        self.read_answer()
+
+    @command(composite=True)
+    def wait_reach_position(self) -> None:
+        """Wait until the machine state is no longer 'Run', or the run is stopped."""
+        time.sleep(POLL_INTERVAL_S)
+        while self.get_state() == "Run" and not self.is_run_stopped():
+            time.sleep(POLL_INTERVAL_S)
+
+    @command(returns=("x", "y", "z"), reads="state")
+    def get_position(self) -> tuple[float, float, float]:
+        """Return the machine position (MPos) from the status report."""
+        self.send_line("$?")
+        fields = self.read_answer().split("|")
+        x, y, z = (float(coordinate) for coordinate in fields[1][5:].split(",")[:3])
         return x, y, z
 
-    """ here, convenience functions start """
-
-    def write(self, msg):
-        # print("\nmsg:", (msg+"\r\n").encode())
-        self.pyserial_port.write((msg+"\r\n").encode())
-        time.sleep(.1)
-
-    def read(self):
-        answer = self.pyserial_port.read_until(b"ok\r\nok").strip().decode()
-        # another way to read the answer, sometimes fails
-        # answer = ""
-        # while self.pyserial_port.inWaiting():
-        #     answer += self.pyserial_port.readline().decode().strip() + "\n"
-        #     time.sleep(.1)
-        # print(answer)
-        
-        return answer
-
-    def get_robot_paramters(self):
-        self.write("$$")
-        answer = self.read()
-        return answer
-
-    def clear_alarms(self):
-        self.write("$X")
-        answer = self.read()
-        return answer
-
-    def load_data_eeprom(self):
-        self.write("$RST=*")
-        answer = self.read()
-        return answer
-
-    def reset_robot(self):
-        self.write("$RST=$")
-        answer = self.read()
-        return answer
-        
-    def move_xyz(self, f, x, y, z):
-        self.write("G1 G90 F%d X%f Y%f Z%f" % (float(f), float(x), float(y), float(z)))
-        answer = self.read()
-        return answer
-
-    def homing(self):
-        self.write("$H")
-        self.read()
-        # sets the position to zero, pretty confusing command
-        # self.write("G10 P0 L20 X0 Y0 Z0")
-        # answer = self.read()
-        
-    def wait_reach_position(self):
-        time.sleep(0.2)
-        while self.get_state() == "Run":
-            time.sleep(0.2)
-                
-    def get_position(self):
-        self.write("$?")
-        answer = self.read().split("|")
-        return tuple(map(float, answer[1][5:].split(",")))
-
-    def get_state(self):
-        self.write("$?")
-        answer = self.read().split("|")
-        return answer[0][1:]
+    @command(returns=("machine_state",), reads="state")
+    def get_state(self) -> str:
+        """Return the machine state of the status report, e.g. 'Idle' or 'Run'."""
+        self.send_line("$?")
+        return self.read_answer().split("|")[0][1:]
