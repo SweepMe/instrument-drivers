@@ -1,0 +1,53 @@
+# driver: Switch-NF_CA5351
+# parameter: SweepMode = 'None'
+# parameter: Display: = None
+# parameter: Backlight = False
+# parameter: Input: = None
+# parameter: Terminals = 'rear'
+# parameter: Zero check = True
+# parameter: Amplification = None
+# parameter: I/V Gain = '1E010'
+# parameter: Current suppression: = None
+# parameter: Use current suppression = True
+# parameter: Auto settings = False
+# parameter: Current in A = 1e-09
+# parameter: Range = 'auto'
+# parameter: Filter: = None
+# parameter: Use filter = True
+# parameter: Rise time = 'auto'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::3::INSTR'
+# parameter: Device = 'Switch-NF_CA5351'
+parameters	O	variables=['Current suppression', 'Range', 'Filter rise time']
+parameters	O	units=['A', 'A', 's']
+port	P	GPIB_EOLread='\\n'
+port	P	GPIB_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+initialize	W	*RST
+configure	W	:DISPLAY:BRIGHTNESS 0
+configure	W	:ROUTE:TERMINALS rear
+configure	W	:INPUT:STATE ON
+configure	W	*CLS
+configure	W	:INPUT:BIAS:CURRENT:RANGE:AUTO ON
+configure	W	:INPUT:BIAS:CURRENT 1e-09
+configure	W	*ESR?
+configure	R	0
+configure	W	:INPUT:BIAS:CURRENT:STATE ON
+configure	W	:INPUT:GAIN 8
+configure	W	:INPUT:FILTER:TIME:AUTO ON
+configure	W	:INPUT:FILTER:STATE ON
+p1.call	W	:INPUT:BIAS:CURRENT?
+p1.call	R	+1.234E-07
+p1.call	W	:INPUT:BIAS:CURRENT:RANGE?
+p1.call	R	3
+p1.call	W	:INPUT:FILTER:TIME?
+p1.call	R	5
+p1.call	V	[1.234e-07, 8e-07, 0.0001]

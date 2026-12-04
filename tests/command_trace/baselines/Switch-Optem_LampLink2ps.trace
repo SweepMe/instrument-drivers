@@ -1,0 +1,24 @@
+# driver: Switch-Optem_LampLink2ps
+# parameter: SweepMode = 'None'
+# parameter: Mode = 'Brightness'
+# parameter: Brightness in % = '55.5'
+# parameter: Preset = 1
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-Optem_LampLink2ps'
+parameters	O	variables=['Brightness']
+parameters	O	units=['%']
+port	P	EOL='\\r\\n'
+port	P	timeout=1
+configure	W	MB A55
+configure	R	OK
+p1.call	V	[None]
+unconfigure	W	MB A0
+unconfigure	R	OK

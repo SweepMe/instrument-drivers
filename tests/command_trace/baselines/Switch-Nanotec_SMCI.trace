@@ -1,0 +1,84 @@
+# driver: Switch-Nanotec_SMCI
+# parameter: SweepMode = 'Absolute position in steps'
+# parameter: Channel = 3
+# parameter: Minimum frequency in Hz = 300
+# parameter: Maximum frequency in Hz = 1200
+# parameter: Go home after run = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM6'
+# parameter: Device = 'Switch-Nanotec_SMCI'
+parameters	O	variables=['Position']
+parameters	O	units=['steps']
+port	P	EOL='\\r'
+port	P	baudrate=115200
+port	P	timeout=10.0
+connect	W	#3v
+connect	R	3v SMCI-1.0
+connect	W	#3$
+connect	R	3$161
+connect	W	#3Z|
+connect	R	3Z|config
+connect	W	#3E
+connect	R	3E0
+connect	W	#3Z0E
+connect	R	3Z0E
+connect	W	#3Zp
+connect	R	3Zp2
+connect	W	#3Zd
+connect	R	3Zd0
+connect	W	#3Zs
+connect	R	3Zs0
+initialize	W	#3J0
+initialize	R	3J0
+initialize	W	#3:is_referenced
+initialize	R	3:is_referenced1
+initialize	W	#3o1200
+initialize	R	3o1200
+initialize	W	#3u300
+initialize	R	3u300
+initialize	W	#3p4
+initialize	R	3p4
+initialize	W	#3A
+initialize	R	3A
+initialize	W	#3$
+initialize	R	3$161
+initialize	W	#3p2
+initialize	R	3p2
+configure	W	#3o1200
+configure	R	3o1200
+configure	W	#3u300
+configure	R	3u300
+p1.apply	W	#3s100
+p1.apply	R	3s100
+p1.apply	W	#3A
+p1.apply	R	3A
+p1.reach	W	#3$
+p1.reach	R	3$161
+p1.call	W	#3C
+p1.call	R	3C150
+p1.call	V	[150]
+p2.apply	W	#3s200
+p2.apply	R	3s200
+p2.apply	W	#3A
+p2.apply	R	3A
+p2.reach	W	#3$
+p2.reach	R	3$161
+p2.call	W	#3C
+p2.call	R	3C150
+p2.call	V	[150]
+deinitialize	W	#3s0
+deinitialize	R	3s0
+deinitialize	W	#3A
+deinitialize	R	3A
+deinitialize	W	#3$
+deinitialize	R	3$161
+deinitialize	W	#3p2
+deinitialize	R	3p2
+deinitialize	W	#3S1
+deinitialize	R	3S1

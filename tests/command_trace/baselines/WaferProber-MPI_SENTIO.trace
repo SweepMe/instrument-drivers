@@ -1,0 +1,43 @@
+# driver: WaferProber-MPI_SENTIO
+# parameter: Light at contact = 'On'
+# parameter: Light at separation = 'Off'
+# parameter:  = None
+# parameter: End position = 'Home'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValueDie = 'Die table'
+# parameter: SweepValueSubsite = 'Subsite table'
+# parameter: SweepValueWafer = 'Wafer table'
+# parameter: ProbePlanDie = None
+# parameter: ProbePlanSubsite = None
+# parameter: ProbePlanWafer = None
+# parameter: ProbePlanFile = ''
+# parameter: WaferMapShow = False
+# parameter: WaferMapNotch = 'Down'
+# parameter: WaferMapDiameter = 'Unknown'
+# parameter: WaferMapPitchX = 0.0
+# parameter: WaferMapPitchY = 0.0
+# parameter: WaferMapFlipX = False
+# parameter: WaferMapFlipY = False
+# parameter: WaferMapDieConvention = 'SEMI M20 (col,row, origin center)'
+# parameter: Port = 'TCPIP0::sentio.example::35555::SOCKET'
+# parameter: Device = 'WaferProber-MPI_SENTIO'
+parameters	O	variables=['Die index', 'Die x', 'Die y', 'Subsite index']
+parameters	O	units=['', '', '', '']
+port	P	GPIB_EOLread='\\n'
+port	P	GPIB_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	timeout=20.0
+configure	W	move_chuck_separation
+configure	R	0,0,1000.0
+configure	W	setup:remote:light_off_at_contact 0
+configure	R	0,0,OK
+configure	W	setup:remote:light_on_at_separation 0
+configure	R	0,0,OK
+p1.call	V	[-1, 0, 0, nan]
+unconfigure	W	move_chuck_separation
+unconfigure	R	0,0,1000.0
+unconfigure	W	move_chuck_home
+unconfigure	R	0,0,0.0,0.0

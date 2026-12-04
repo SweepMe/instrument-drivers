@@ -1,0 +1,39 @@
+# driver: WaferProber-Cascade_Nucleus
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValueDie = 'Die table'
+# parameter: SweepValueSubsite = 'Subsite table'
+# parameter: SweepValueWafer = 'Wafer table'
+# parameter: ProbePlanDie = None
+# parameter: ProbePlanSubsite = None
+# parameter: ProbePlanWafer = None
+# parameter: ProbePlanFile = ''
+# parameter: WaferMapShow = False
+# parameter: WaferMapNotch = 'Down'
+# parameter: WaferMapDiameter = 'Unknown'
+# parameter: WaferMapPitchX = 0.0
+# parameter: WaferMapPitchY = 0.0
+# parameter: WaferMapFlipX = False
+# parameter: WaferMapFlipY = False
+# parameter: WaferMapDieConvention = 'SEMI M20 (col,row, origin center)'
+# parameter: Port = 'GPIB0::28::INSTR'
+# parameter: Device = 'WaferProber-Cascade_Nucleus'
+parameters	O	variables=['Die', 'Die x', 'Die y', 'Subsite', 'x', 'y', 'z']
+parameters	O	units=['', '', '', '', 'mm', 'mm', 'mm']
+port	P	timeout=10
+connect	W	$:set:mode summit
+connect	W	$:set:resp ON
+initialize	W	*idn?
+initialize	R	Cascade Microtech,Nucleus,0,3.2
+configure	W	:move:cont? 2
+configure	R	TRUE
+configure	W	:mov:sep 2
+configure	R	COMPLETE
+configure	W	:move:cont? 2
+configure	R	FALSE
+configure	W	:prob:load? 2
+configure	R	wafer.spp
+p1.call	V	[0, 0, 0, 0, nan, nan, nan]
+unconfigure	W	:move:cont? 2
+unconfigure	R	FALSE

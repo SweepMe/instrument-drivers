@@ -1,0 +1,38 @@
+# driver: WaferProber-SemiProbe_PILOT
+# parameter: Contact wafer = True
+# parameter:  = None
+# parameter: Find feature = None
+# parameter: Retries = '1'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValueDie = 'Die table'
+# parameter: SweepValueSubsite = 'Subsite table'
+# parameter: SweepValueWafer = 'Wafer table'
+# parameter: ProbePlanDie = None
+# parameter: ProbePlanSubsite = None
+# parameter: ProbePlanWafer = None
+# parameter: ProbePlanFile = ''
+# parameter: WaferMapShow = False
+# parameter: WaferMapNotch = 'Down'
+# parameter: WaferMapDiameter = 'Unknown'
+# parameter: WaferMapPitchX = 0.0
+# parameter: WaferMapPitchY = 0.0
+# parameter: WaferMapFlipX = False
+# parameter: WaferMapFlipY = False
+# parameter: WaferMapDieConvention = 'SEMI M20 (col,row, origin center)'
+# parameter: Port = 'localhost'
+# parameter: Device = 'WaferProber-SemiProbe_PILOT'
+parameters	O	variables=['Die index', 'Die x', 'Die y', 'Feature found']
+parameters	O	units=['', '', '', '']
+connect	P	socket.settimeout(1)
+connect	P	socket().connect(('127.0.0.1', 5050))
+configure	WB	b'70 MotorState= 1\\n'
+configure	RB	b'70 Executed! \\r\\n'
+configure	WB	b'16\\n'
+configure	RB	b'16 Executed! \\r\\n'
+p1.call	E	ValueError: invalid literal for int() with base 10: ''
+unconfigure	WB	b'16\\n'
+unconfigure	RB	b'16 Executed! \\r\\n'
+disconnect	WB	b'1\\n'
+disconnect	C	socket.close()

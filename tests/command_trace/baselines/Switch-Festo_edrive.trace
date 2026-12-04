@@ -1,0 +1,40 @@
+# driver: Switch-Festo_edrive
+# parameter: SweepMode = 'Absolute position in µm'
+# parameter: Velocity = '5000'
+# parameter: Reach position = True
+# parameter: Go home after run = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = '192.168.0.1'
+# parameter: Device = 'Switch-Festo_edrive'
+parameters	O	variables=['Position', 'Set position']
+parameters	O	units=['µm', 'µm']
+connect	C	ComModbus('192.168.0.1')
+connect	C	MotionHandler(ComModbus())
+connect	C	MotionHandler().acknowledge_faults()
+initialize	C	MotionHandler().enable_powerstage()
+initialize	C	MotionHandler().referenced()
+initialize	C	MotionHandler().referencing_task()
+initialize	C	MotionHandler().configure_continuous_update(True)
+p1.apply	C	MotionHandler().position_task(1500, 5000, absolute=True, nonblocking=True)
+p1.reach	C	MotionHandler().target_position_reached()
+p1.reach	C	MotionHandler().wait_for_target_position()
+p1.call	C	MotionHandler().position_info_string()
+p1.call	C	MotionHandler().current_position()
+p1.call	V	[1500, 1500]
+p2.apply	C	MotionHandler().position_task(250, 5000, absolute=True, nonblocking=True)
+p2.reach	C	MotionHandler().target_position_reached()
+p2.reach	C	MotionHandler().wait_for_target_position()
+p2.call	C	MotionHandler().position_info_string()
+p2.call	C	MotionHandler().current_position()
+p2.call	V	[1500, 1500]
+unconfigure	C	MotionHandler().stop_motion_task()
+deinitialize	C	MotionHandler().position_task(0, 5000, absolute=True, nonblocking=False)
+deinitialize	C	MotionHandler().shutdown()
+disconnect	C	ComModbus().shutdown()

@@ -1,0 +1,39 @@
+# driver: Switch-BiophysicalTools_P2CS
+# parameter: SweepMode = 'Pressure in mbar'
+# parameter: Channel = '2'
+# parameter: Pressure limit low in mbar = '-500'
+# parameter: Pressure limit high in mbar = '500'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM4'
+# parameter: Device = 'Switch-BiophysicalTools_P2CS'
+parameters	O	variables=['Pressure', 'Pressure, set']
+parameters	O	units=['mbar', 'mbar']
+port	P	EOL='\\r\\n'
+port	P	baudrate=115200
+configure	W	set:pressure:limit:lo -500.0
+configure	R	OK
+configure	W	set:pressure:limit:hi 500.0
+configure	R	OK
+p1.apply	W	outp:pres x;10.00;x;x
+p1.apply	R	OK
+p1.measure	W	measure:pres
+p1.measure	R	+0.002;-0.002;+0.002;-0.006; +298.78
+p1.call	V	[-0.002, 10]
+p2.apply	W	outp:pres x;-25.50;x;x
+p2.apply	R	OK
+p2.measure	W	measure:pres
+p2.measure	R	+0.002;-0.002;+0.002;-0.006; +298.78
+p2.call	V	[-0.002, -25.5]
+p3.apply	W	outp:pres x;100.00;x;x
+p3.apply	R	OK
+p3.measure	W	measure:pres
+p3.measure	R	+0.002;-0.002;+0.002;-0.006; +298.78
+p3.call	V	[-0.002, 100]
+deinitialize	W	output:pressure:reset
+deinitialize	R	OK
