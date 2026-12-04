@@ -1,0 +1,68 @@
+# driver: SMU-KORAD_KD3005P
+# parameter: SweepMode = 'Current in A'
+# parameter: RouteOut = 'Front'
+# parameter: Compliance = '5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Speed = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM4'
+# parameter: Device = 'SMU-KORAD_KD3005P'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	EOL=''
+port	P	Exception=False
+port	P	delay=0.05
+port	P	timeout=0.2
+initialize	W	*IDN?
+initialize	R	KORAD KD3005P V2.0
+configure	W	VSET1:5.00
+poweron	W	OUT1
+p1.apply	W	ISET1:0.10
+p1.measure	W	IOUT1?
+p1.measure	R	1.000
+p1.measure	W	VOUT1?
+p1.measure	R	1.000
+p1.call	V	[1, 1]
+p2.apply	W	ISET1:0.25
+p2.measure	W	IOUT1?
+p2.measure	R	1.000
+p2.measure	W	VOUT1?
+p2.measure	R	1.000
+p2.call	V	[1, 1]
+poweroff	W	OUT0
