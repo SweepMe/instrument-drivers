@@ -1,0 +1,43 @@
+# driver: Logger-Kern_Balance
+# parameter: Weight unit = 'g'
+# parameter:  = None
+# parameter: Read stabilized = True
+# parameter: Initial tare = True
+# parameter: Initial zero = True
+# parameter:   = None
+# parameter: Flow calculation = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Time unit = 'min'
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Kern_Balance'
+parameters	O	variables=['Weight', 'Stable', 'Overload', 'Flow']
+parameters	O	units=['g', '', '', 'g/min']
+port	P	EOL='\\r\\n'
+port	P	SOCKET_EOLread='\\r\\n'
+port	P	SOCKET_EOLwrite='\\r\\n'
+port	P	timeout=0.1
+connect	W	I5
+connect	R	I5 A "KERN-1.0"
+initialize	W	I5
+initialize	R	I5 A "KERN-1.0"
+initialize	W	U g
+initialize	R	U A
+configure	W	T
+configure	R	T S      0.00 g
+configure	W	Z
+configure	R	Z A
+configure	W	SI
+configure	R	S S     12.50 g
+p1.adapt	W	SI
+p1.adapt	R	S S     12.50 g
+p1.measure	W	SI
+p1.read_result	R	S S     12.50 g
+p1.call	V	[12.5, True, None, 0]
+p2.adapt	W	SI
+p2.adapt	R	S S     12.50 g
+p2.measure	W	SI
+p2.read_result	R	S S     12.50 g
+p2.call	V	[12.5, True, None, 0]

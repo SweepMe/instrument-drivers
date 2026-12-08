@@ -1,0 +1,38 @@
+# driver: Robot-CNC_Grbl
+# parameter: Unit = 'mm'
+# parameter: Reach position = False
+# parameter: Jump = None
+# parameter: Jump mode = False
+# parameter: Movement height = -10.0
+# parameter: Offsets = None
+# parameter: x offset = 0.0
+# parameter: y offset = 0.0
+# parameter: z offset = 0.0
+# parameter: GoHomeEnd = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: GoHomeStart = False
+# parameter: Axes = None
+# parameter: Port = 'COM8'
+# parameter: Device = 'Robot-CNC_Grbl'
+parameters	O	variables=['x', 'y', 'z']
+parameters	O	units=['mm', 'mm', 'mm']
+port	P	EOL='\\r\\n'
+port	P	baudrate=115200
+port	P	timeout=30
+initialize	W	$X
+initialize	R	ok
+initialize	R	ok
+initialize	W	$H
+initialize	R	ok
+initialize	R	ok
+p1.call	W	$?
+p1.call	R	<Idle|MPos:1.000,2.000,3.000|FS:0,0>
+p1.call	R	ok
+p1.call	R	ok
+p1.call	V	[1, 2, 3]
+deinitialize	W	G1 G90 F2000 X0.000000 Y0.000000 Z0.000000
+deinitialize	R	ok
+deinitialize	R	ok

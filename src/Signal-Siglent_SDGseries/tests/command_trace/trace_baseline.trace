@@ -1,0 +1,61 @@
+# driver: Signal-Siglent_SDGseries
+# parameter: Channel = 'CH2'
+# parameter: SweepMode = 'Duty cycle in %'
+# parameter: PeriodFrequency = 'Period in s'
+# parameter: PeriodFrequencyValue = '0.001'
+# parameter: AmplitudeHiLevel = 'High level in V'
+# parameter: AmplitudeHiLevelValue = '2'
+# parameter: OffsetLoLevel = 'Offset in V'
+# parameter: OffsetLoLevelValue = '0.5'
+# parameter: DelayPhase = 'Delay in s'
+# parameter: DelayPhaseValue = '0.0001'
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = '30'
+# parameter: Waveform = 'Square'
+# parameter: Impedance = '50 Ohm'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Trigger = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'USB0::0xF4EC::0x1102::SDG2XCA1234567::INSTR'
+# parameter: Device = 'Signal-Siglent_SDGseries'
+parameters	O	variables=['Duty cycle']
+parameters	O	units=['%']
+configure	W	C2:OUTP LOAD,50
+configure	W	C2:BSWV FREQ,1000.0
+configure	W	C2:BSWV PHSE,36.0
+configure	W	C2:BSWV AMP,3.0
+configure	W	C2:BSWV OFST,0.5
+configure	W	C2:BSWV WVTP,SQUARE
+configure	W	C2:BSWV DUTY,30.0
+poweron	W	C2:OUTP ON
+p1.apply	W	C2:BSWV FREQ,1000.0
+p1.apply	W	C2:BSWV PHSE,36.0
+p1.apply	W	C2:BSWV AMP,3.0
+p1.apply	W	C2:BSWV OFST,0.5
+p1.apply	W	C2:BSWV WVTP,SQUARE
+p1.apply	W	C2:BSWV DUTY,20.0
+p1.call	V	[20]
+p2.apply	W	C2:BSWV FREQ,1000.0
+p2.apply	W	C2:BSWV PHSE,36.0
+p2.apply	W	C2:BSWV AMP,3.0
+p2.apply	W	C2:BSWV OFST,0.5
+p2.apply	W	C2:BSWV WVTP,SQUARE
+p2.apply	W	C2:BSWV DUTY,40.0
+p2.call	V	[40]
+poweroff	W	C2:OUTP OFF

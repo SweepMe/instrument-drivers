@@ -36,3 +36,17 @@ This Logger driver reads analog input values from a Waveshare AI module via Modb
   - `V = raw_value / 1000`
 - Current conversion (when `Current in A` is selected):
   - `I = V / 5 * 20`
+
+---
+
+### Errors
+
+- An invalid **Modbus address** (not 1 to 247), **Channel** list or **Mode** stops the run with a message.
+- A Modbus exception answer of the module stops the run with its exception code.
+- An answer with a wrong CRC16 is used, and a debug message is written.
+
+---
+
+### Commands
+
+In Instrument Control the driver offers `get_voltage(channel)`, the voltage of a channel in V.

@@ -1,0 +1,29 @@
+# driver: Logger-Voltcraft_K204
+# parameter: Channel1 = True
+# parameter: Channel1 variable = 'Temperature1'
+# parameter: Channel2 = True
+# parameter: Channel2 variable = 'Temperature2'
+# parameter: Channel3 = False
+# parameter: Channel3 variable = 'Temperature3'
+# parameter: Channel4 = True
+# parameter: Channel4 variable = 'Sample'
+# parameter: Unit = 'K'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Voltcraft_K204'
+parameters	O	variables=['Temperature1', 'Temperature2', 'Sample']
+parameters	O	units=['K', 'K', 'K']
+port	P	EOL=''
+port	P	timeout=1
+initialize	W	K
+initialize	RB	b'K204'
+initialize	W	N
+p1.measure	W	A
+p1.measure	RB	b'\\x02\\x80\\x80\\x00\\x00\\x00\\x00\\x00\\xef\\xff\\xcc\\x04\\xd2\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x03'
+p1.call	V	[297, 267.9, 273.1]
+p2.measure	W	A
+p2.measure	RB	b'\\x02\\x80\\x80\\x00\\x00\\x00\\x00\\x00\\xef\\xff\\xcc\\x04\\xd2\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x03'
+p2.call	V	[297, 267.9, 273.1]
