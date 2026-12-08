@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -30,208 +30,301 @@
 # * Module: Logger
 # * Instrument: Solartron 70x1
 
+from __future__ import annotations
 
 import time
+from typing import Any
 
+from pysweepme.commands import command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# GUI mode -> command; the True Ohms mode measures low resistances with compensation of thermal voltages.
+# The reference voltage modes "0vdc" and "10vdc" are for maintenance only and therefore not offered.
+MODES = {
+    "Voltage DC": "MODE VDc",
+    "Voltage AC": "MODE VAc",
+    "Current DC": "MODE IDc",
+    "Current AC": "MODE IAc",
+    "Resistance": "MODE Kohm",
+    "True Ohm Resistance": "MODE Trueohm",
+}
+MODE_UNITS = {
+    "Voltage DC": "V",
+    "Voltage AC": "V",
+    "Current DC": "A",
+    "Current AC": "A",
+    "Resistance": "Ohm",
+    "True Ohm Resistance": "Ohm",
+}
+# "Fixed" keeps the range that is selected when the run starts
+RANGES = {
+    "Auto": "RANge Auto",
+    "Fixed": "RANge Fixed",
+    "0.1": "RANge 0.1",
+    "1": "RANge 1",
+    "10": "RANge 10",
+    "100": "RANge 100",
+    "1000": "RANge 1000",
+    "10000": "RANge 10000",
+}
+# 8 digits are only available on the Solartron 7081, 7 digits only on the 7071 and 7061
+RESOLUTIONS = {
+    "8 Digits (7081)": "DIGits 8",
+    "7 Digits (7071/7061)": "DIGits 7",
+    "6 Digits": "DIGits 6",
+    "5 Digits": "DIGits 5",
+    "4 Digits": "DIGits 4",
+}
+# 0.1 s yields 5 digits and is the fastest setting without burst mode, 0.2 s is the fastest for 6 digits (10 PLC at
+# 50 Hz), 2.0 s the fastest for 7 digits (100 PLC at 50 Hz), 20 s resembles 1000 PLC at 50 Hz
+INTEGRATION_TIMES = {
+    "Default (set by # of Digits)": "ITime Normal",
+    "Fast (0.1s)": "ITime User=0000.1",
+    "Normal (0.2s)": "ITime User=0000.2",
+    "Slow (2.0s)": "ITime User=0002.0",
+    "Very Slow (20.0s)": "ITime User=0020.0",
+}
+TRIGGER_EDGES = ["Pos", "Neg"]
+INITIALIZATION_TIME_S = 3.0
+
+
+def lookup(options: dict[str, str], key: str, name: str) -> str:
+    """Return the command of an option, or raise naming the supported options."""
+    if key not in options:
+        msg = f"{name} '{key}' is not supported. Use one of {list(options)}."
+        raise ValueError(msg)
+    return options[key]
+
+
+def on_off(state: bool) -> str:
+    """Return 'ON' or 'OFF'."""
+    return "ON" if state else "OFF"
 
 
 class Device(EmptyDevice):
-    description = """<p><strong>Driver for Solartron 70x1 series digital multimeters.</strong></p>
-                     <p>Channel scanner function currently not implemented. Also "Output Fast" is not implemented as
-                     its restrictions make a use in today's applications rather unlikely.</p>
-                     <p>Selected combination of "Mode" and "Range" not checked for validity as this is model dependent.
-                     </p>
-                    """
+    """Driver for the Solartron 7061, 7071 and 7081 digital multimeters."""
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the port and the default variable."""
+        super().__init__()
 
         self.shortname = "SI70x1"
 
         self.port_manager = True
         self.port_types = ["GPIB"]
-
         self.port_properties = {
             "timeout": 22,  # needed for 1000 NPLC; adjust if 1000 NPLC are not needed
             "delay": 0.05,
         }
 
-        # this dictionary connects modes to commands. The modes will be displayed to the user in the field 'Mode'
-        # The True Ohms Mode is a resistance measurement specifically for low resistances involving thermally induced voltages
-        # The Reference Voltage Modes are for maintenance only and can be activated via uncommenting if required
-        self.modes = {
-            "Voltage DC": "MODE VDc",
-            "Voltage AC": "MODE VAc",
-            "Current DC": "MODE IDc",
-            "Current AC": "MODE IAc",
-            "Resistance": "MODE Kohm",
-            "True Ohm Resistance": "MODE Trueohm",
-            # "0 V DC-Reference": "0vdc",
-            # "10 V DC-Reference": "10vdc",
-        }
+        self.variables = ["Voltage DC"]
+        self.units = ["V"]
+        self.plottype = [True]
+        self.savetype = [True]
 
-        # this dictionary sets the unit of each mode
-        self.mode_units = {
-            "Voltage DC": "V",
-            "Voltage AC": "V",
-            "Current DC": "A",
-            "Current AC": "A",
-            "Resistance": "Ohm",
-            "True Ohm Resistance": "Ohm",
-            # "0 V DC-Reference": "V",
-            # "10 V DC-Reference": "V",
-        }
-        # measuring range as dictionary
-        # range "fixed" will fix the currently selected range when the initialisation is run
-        self.ranges = {
-            "Auto": "RANge Auto",
-            "Fixed": "RANge Fixed",
-            "0.1": "RANge 0.1",
-            "1": "RANge 1",
-            "10": "RANge 10",
-            "100": "RANge 100",
-            "1000": "RANge 1000",
-            "10000": "RANge 10000",
-        }
+        # kept for compatibility with scripts that use the dictionaries of the driver
+        self.modes = MODES
+        self.mode_units = MODE_UNITS
+        self.ranges = RANGES
+        self.resolutions = RESOLUTIONS
+        self.nplc_types = INTEGRATION_TIMES
 
-        # number of displayed digits as dictionary
-        # 8 digits are only available on the Solartron 7081, 7 digits only on the 7071 and 7061
-        self.resolutions = {
-            "8 Digits (7081)": "DIGits 8",
-            "7 Digits (7071/7061)": "DIGits 7",
-            "6 Digits": "DIGits 6",
-            "5 Digits": "DIGits 5",
-            "4 Digits": "DIGits 4",
-        }
+        self.mode: str = "Voltage DC"
+        self.resolution: str = "8 Digits (7081)"
+        self.range: str = "Auto"
+        self.nplc: str = "Default (set by # of Digits)"
+        self.drift: str = "ON"
+        self.filter: str = "OFF"
+        self.nullcomp: str = "OFF"
+        self.initonstart: str = "OFF"
+        self.exttrig: str = "OFF"
+        self.exttrigedge: str = "Pos"
+        self.exttrigdebo: str = "OFF"
+        self.port_string: str = ""
+        self.data: float = float("nan")
 
-        # 0.1s will yield 5 digits and is the fastest setting overall if not using burst mode
-        # 0.2s is the fastest for 6 digits and resembles classic 10 PLC@50Hz
-        # 2.0s is the fastest for 7 digits and resembles classic 100 PLC@50Hz
-        # 20s resembles 1000 PLC@50Hz
-        self.nplc_types = {
-            "Default (set by # of Digits)": "ITime Normal",
-            "Fast (0.1s)": "ITime User=0000.1",
-            "Normal (0.2s)": "ITime User=0000.2",
-            "Slow (2.0s)": "ITime User=0002.0",
-            "Very Slow (20.0s)": "ITime User=0020.0",
-        }
-
-    def set_GUIparameter(self):
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
         return {
-            "Mode": list(self.modes.keys()),
-            "Resolution": list(self.resolutions.keys()),
-            "Range": list(self.ranges.keys()),
-            "NPLC": list(self.nplc_types.keys()),
+            "Mode": list(MODES),
+            "Resolution": list(RESOLUTIONS),
+            "Range": list(RANGES),
+            "NPLC": list(INTEGRATION_TIMES),
             "Filter": ["OFF", "ON"],
             "Drift Correction": ["ON", "OFF"],
             "Use stored NULL comp.": ["OFF", "ON"],
             "Initialize on Start": ["OFF", "ON"],
             "External Trigger": ["OFF", "ON"],
-            "Ext. Trig. Edge": ["Pos", "Neg"],
+            "Ext. Trig. Edge": TRIGGER_EDGES,
             # debouncing mechanical trigger relays
             "Ext. Trig. Debounce": ["OFF", "ON"],
         }
 
-    def get_GUIparameter(self, parameter: dict):
-        self.mode = parameter["Mode"]
-        self.resolution = parameter["Resolution"]
-        self.range = parameter["Range"]
-        self.nplc = parameter["NPLC"]
-        self.drift = parameter["Drift Correction"]
-        self.filter = parameter["Filter"]
-        self.nullcomp = parameter["Use stored NULL comp."]
-        self.initonstart = parameter["Initialize on Start"]
-        self.exttrig = parameter["External Trigger"]
-        self.exttrigedge = parameter["Ext. Trig. Edge"]
-        self.exttrigdebo = parameter["Ext. Trig. Debounce"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set the variable of the selected mode."""
+        self.mode = str(parameters.get("Mode", "Voltage DC"))
+        self.resolution = str(parameters.get("Resolution", "8 Digits (7081)"))
+        self.range = str(parameters.get("Range", "Auto"))
+        self.nplc = str(parameters.get("NPLC", "Default (set by # of Digits)"))
+        self.drift = str(parameters.get("Drift Correction", "ON"))
+        self.filter = str(parameters.get("Filter", "OFF"))
+        self.nullcomp = str(parameters.get("Use stored NULL comp.", "OFF"))
+        self.initonstart = str(parameters.get("Initialize on Start", "OFF"))
+        self.exttrig = str(parameters.get("External Trigger", "OFF"))
+        self.exttrigedge = str(parameters.get("Ext. Trig. Edge", "Pos"))
+        self.exttrigdebo = str(parameters.get("Ext. Trig. Debounce", "OFF"))
+        self.port_string = str(parameters.get("Port", ""))
 
-        self.port_string = parameter["Port"]
-
-        # here, the variables and units are defined, based on the selection of the user
-        # we have as many variables as channels are selected
-        self.variables = [self.mode]  # we add the channel name to each variable, e.g "Voltage DC"
-
-        self.units = [self.mode_units[self.mode]]
-
-        # True to plot data
+        self.variables = [self.mode]
+        self.units = [MODE_UNITS.get(self.mode, "")]
         self.plottype = [True]
-
-        # True to save data
         self.savetype = [True]
 
-    def initialize(self):
-        # Initializing the device; same as cold start
+    def initialize(self) -> None:
+        """Initialize the multimeter if selected and switch on the GPIB output with EOI as delimiter."""
         if self.initonstart == "ON":
-            self.port.write("INItialise")
-            # Initialization takes some time
-            time.sleep(3)
+            self.initialise_device()
 
-        ## Device Clear Command; similar to the initialize command but with some values being kept; refer to manual for details (Appendix A) and use if needed instead of INIT
-        # self.port.write("DCl")
+        # "DCl" (device clear, keeps some values) or "History Clear" (clears the result buffer) could be used instead
+        self.set_gpib_output(True)
+        self.set_gpib_delimiter_eoi()
 
-        ## Clears only the measurement results buffer; can also be used if needed instead of initializing the device.
-        # self.port.write("History Clear")
+    def configure(self) -> None:
+        """Set output format, mode, resolution, range, integration time, filter, drift, null and trigger."""
+        # scientific notation without unit and channel descriptors, so the answer is a number
+        self.set_engineering_format()
+        self.set_literals(False)
 
-        # make sure GPIB communication is activated
-        self.port.write("GPib Output ON")
+        self.set_measurement_mode(self.mode)
+        self.set_resolution(self.resolution)
+        self.set_range(self.range)
+        self.set_integration_time(self.nplc)
+        self.set_filter(self.filter == "ON")
+        # the drift correction runs every 15 min, the first time when the command is sent
+        self.set_drift_correction(self.drift == "ON")
+        # the null offset must have been stored in the instrument manually before
+        self.set_null_compensation(self.nullcomp == "ON")
+        # scanning channels is not supported yet
+        self.set_scan(False)
 
-        # set EOI as command delimiter for SCPI compatibility
+        if self.exttrig == "OFF":
+            # disable the internal auto trigger ("Track") and take a single sample per trigger
+            self.set_track(False)
+            self.set_samples_per_trigger(1)
+
+    def unconfigure(self) -> None:
+        """Enable the auto trigger again, so that the display shows updated values."""
+        self.set_track(True)
+
+    def measure(self) -> None:
+        """Trigger a measurement or arm the external trigger, then read the value."""
+        if self.exttrig == "OFF":
+            self.trigger()
+        else:
+            self.arm_external_trigger(self.exttrigedge, self.exttrigdebo == "ON")
+
+        # with the external trigger, the read waits for the result until the timeout
+        self.data = self.read_value()
+
+    def call(self) -> list[float]:
+        """Return the measured value."""
+        return [self.data]
+
+    # --- Commands ---
+
+    @command(kind="run")
+    def initialise_device(self) -> None:
+        """Initialize the multimeter like a cold start and wait until it is finished."""
+        self.port.write("INItialise")
+        time.sleep(INITIALIZATION_TIME_S)
+
+    @command
+    def set_gpib_output(self, gpib_output: bool) -> None:
+        """Switch the GPIB output on or off."""
+        self.port.write(f"GPib Output {on_off(gpib_output)}")
+
+    @command(kind="run")
+    def set_gpib_delimiter_eoi(self) -> None:
+        """Use EOI as delimiter, for SCPI compatibility."""
         self.port.write("GPib Delimit Eoi")
 
-    def configure(self):
-        # Data Output Format; using both commands will allow SweepMe to process the result as a float variable directly
-        # sets output to scientific notation
+    @command(kind="run")
+    def set_engineering_format(self) -> None:
+        """Return values in scientific notation."""
         self.port.write("FOrmat Engineering")
-        # forces a numeric-output only without unit and channel descriptors
-        self.port.write("LIterals OFF")
 
-        # Mode
-        self.port.write("%s" % self.modes[self.mode])
+    @command
+    def set_literals(self, literals: bool) -> None:
+        """Add (True) or omit (False) unit and channel descriptors in the output."""
+        self.port.write(f"LIterals {on_off(literals)}")
 
-        # Resolution
-        self.port.write("%s" % self.resolutions[self.resolution])
+    @command
+    def set_measurement_mode(self, measurement_mode: str) -> None:
+        """Set the measurement mode, e.g. 'Voltage DC' or 'True Ohm Resistance'."""
+        self.port.write(lookup(MODES, measurement_mode, "Mode"))
 
-        # Range
-        self.port.write("%s" % self.ranges[self.range])
+    @command
+    def set_resolution(self, resolution: str) -> None:
+        """Set the number of digits, e.g. '6 Digits'."""
+        self.port.write(lookup(RESOLUTIONS, resolution, "Resolution"))
 
-        # NPLC Integration
-        self.port.write("%s" % self.nplc_types[self.nplc])
+    @command
+    def set_range(self, measurement_range: str) -> None:
+        """Set the range: 'Auto', 'Fixed' (keep the current range) or a full scale value, e.g. '10'.
 
-        # Filter
-        self.port.write("FIlter %s" % self.filter)
+        The combination of mode and range is not checked, as it depends on the model.
+        """
+        self.port.write(lookup(RANGES, measurement_range, "Range"))
 
-        # Drift Correction (every 15min, first time instantly here when command is sent)
-        self.port.write("DRift %s" % self.drift)
+    @command
+    def set_integration_time(self, integration_time: str) -> None:
+        """Set the integration time, e.g. 'Normal (0.2s)'."""
+        self.port.write(lookup(INTEGRATION_TIMES, integration_time, "NPLC"))
 
-        # NULL offset compensation; value must have been stored in the instrument manually before use
-        self.port.write("NUll %s" % self.nullcomp)
+    @command
+    def set_filter(self, filter_on: bool) -> None:
+        """Switch the filter on or off."""
+        self.port.write(f"FIlter {on_off(filter_on)}")
 
-        # deactivate scanning channels as this is currently not supported
-        self.port.write("SCan OFF")
+    @command
+    def set_drift_correction(self, drift_correction: bool) -> None:
+        """Switch the drift correction on or off."""
+        self.port.write(f"DRift {on_off(drift_correction)}")
 
-        # Trigger usage
-        # set internal trigger usage
-        if self.exttrig == "OFF":
-            # disable internal Auto-Trigger / "Track" in Solartron terms
-            self.port.write("TRAck OFF")
-            # perform a single measurement uppon trigger
-            self.port.write("ONTRigger Sample=1")
+    @command
+    def set_null_compensation(self, null_compensation: bool) -> None:
+        """Use the null offset stored in the instrument, or not."""
+        self.port.write(f"NUll {on_off(null_compensation)}")
 
-    def unconfigure(self):
-        # enable the auto-triggering again for updated values on the display of the instrument
-        self.port.write("TRAck ON")
+    @command
+    def set_scan(self, scan: bool) -> None:
+        """Switch the channel scanning on or off."""
+        self.port.write(f"SCan {on_off(scan)}")
 
-    def measure(self):
-        if self.exttrig == "OFF":
-            # perform internal trigger for a measurement
-            self.port.write("TRIgger")
-        else:
-            # arm external trigger with chosen slope and debounce setting
-            self.port.write("EXTtrig Edge %s Debounce %s" % (self.exttrigedge, self.exttrigdebo))
+    @command
+    def set_track(self, track: bool) -> None:
+        """Switch the internal auto trigger ("Track") on or off."""
+        self.port.write(f"TRAck {on_off(track)}")
 
-        # retrieves current measurement data from the instrument; in case EXT TRIG is used, it will wait for the result until timeout
-        self.data = self.port.read()
+    @command
+    def set_samples_per_trigger(self, samples: int) -> None:
+        """Set the number of samples taken per trigger."""
+        self.port.write(f"ONTRigger Sample={int(samples)}")
 
-    def call(self):
-        return [float(self.data)]
+    @command(kind="run")
+    def trigger(self) -> None:
+        """Trigger a measurement."""
+        self.port.write("TRIgger")
+
+    @command(kind="run")
+    def arm_external_trigger(self, edge: str = "Pos", debounce: bool = False) -> None:
+        """Arm the external trigger on the positive ('Pos') or negative ('Neg') edge, with debouncing for relays."""
+        if edge not in TRIGGER_EDGES:
+            msg = f"Ext. Trig. Edge '{edge}' is not supported. Use one of {TRIGGER_EDGES}."
+            raise ValueError(msg)
+        self.port.write(f"EXTtrig Edge {edge} Debounce {on_off(debounce)}")
+
+    @command(returns=("value",), reads="last")
+    def read_value(self) -> float:
+        """Read the measured value."""
+        return float(self.port.read())
