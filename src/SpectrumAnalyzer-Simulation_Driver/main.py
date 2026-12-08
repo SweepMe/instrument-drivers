@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -29,9 +29,11 @@
 # * Module: SpectrumAnalyzer
 # * Instrument: Simulated Driver
 
+"""SweepMe! driver of a simulated spectrum analyzer."""
+
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from pysweepme.commands import Range, Unit, command
@@ -64,6 +66,7 @@ class Device(EmptyDevice):
         }
 
         # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
         self.port_string: str = "Simulated Spectrum"
         self.frequency_center: float = 5000
         self.frequency_span: float = 5000
@@ -94,8 +97,8 @@ class Device(EmptyDevice):
         """Find available ports."""
         return ["Port 1: Simulated Spectrum", "Port 2: No Noise"]
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Set the GUI parameters."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
             "Frequency label 1": ["Center frequency in Hz:", "Min frequency in Hz:"],
             "Frequency value 1": 5000,
@@ -110,24 +113,37 @@ class Device(EmptyDevice):
             "Video averaging": False,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Handle GUI inputs."""
-        self.port_string = parameter.get("Port", self.port_string)
-        self._handle_frequency_input(parameter)
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts and checks them."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", self.port_string)
 
-        self.reference_level = float(parameter["Reference level in dBm"])
-        self.resolution_bandwidth = self.bandwidth_resolution_values[parameter["Resolution bandwidth"]]
-        self.video_bandwidth = self.bandwidth_resolution_values[parameter["Video bandwidth"]]
-        self.trace_mode = parameter["Trace mode"]
-        self.trace_integration = float(parameter["Trace mode integration"])
-        self.video_averaging = parameter["Video averaging"]
+    def configure(self) -> None:
+        """Convert and check the GUI parameters; it runs at every start of the branch and after a reconfigure."""
+        parameters = self.gui_parameters
+        self._handle_frequency_input(parameters)
 
-    def _handle_frequency_input(self, parameter: dict) -> None:
+        self.reference_level = float(parameters.get("Reference level in dBm", -75))
+        for key in ("Resolution bandwidth", "Video bandwidth"):
+            label = parameters.get(key, "Auto")
+            if label not in self.bandwidth_resolution_values:
+                msg = f"{key} '{label}' is not supported. Choose one of {list(self.bandwidth_resolution_values)}."
+                raise ValueError(msg)
+        self.resolution_bandwidth = self.bandwidth_resolution_values[parameters.get("Resolution bandwidth", "Auto")]
+        self.video_bandwidth = self.bandwidth_resolution_values[parameters.get("Video bandwidth", "Auto")]
+        self.trace_mode = parameters.get("Trace mode", "Current")
+        if self.trace_mode not in self.trace_modes:
+            msg = f"Trace mode '{self.trace_mode}' is not supported. Choose one of {self.trace_modes}."
+            raise ValueError(msg)
+        self.trace_integration = float(parameters.get("Trace mode integration", 1))
+        self.video_averaging = bool(parameters.get("Video averaging", False))
+
+    def _handle_frequency_input(self, parameters: dict[str, Any]) -> None:
         """Calculate the frequency center, span, min, and max from the input values."""
-        input_1_type = parameter["Frequency label 1"]
-        input_1_value = float(parameter["Frequency value 1"])
-        input_2_type = parameter["Frequency label 2"]
-        input_2_value = float(parameter["Frequency value 2"])
+        input_1_type = parameters.get("Frequency label 1", "Center frequency in Hz:")
+        input_1_value = float(parameters.get("Frequency value 1", 5000))
+        input_2_type = parameters.get("Frequency label 2", "Frequency span in Hz:")
+        input_2_value = float(parameters.get("Frequency value 2", 1000))
 
         if input_1_type == "Center frequency in Hz:":
             self.frequency_center = input_1_value
@@ -186,17 +202,17 @@ class Device(EmptyDevice):
             rng = np.random.default_rng()
             power_mw = power_mw * rng.exponential(1.0, len(frequency))
 
-        for position, peak_dbm in zip(position_of_peaks, power_of_peaks_dbm):
+        for position, peak_dbm in zip(position_of_peaks, power_of_peaks_dbm, strict=True):
             peak_frequency = self.frequency_center + (position - 0.5) * self.frequency_span
             power_mw += 10 ** (peak_dbm / 10) * np.exp(-((frequency - peak_frequency) ** 2) / (2 * peak_width**2))
 
         return 10 * np.log10(power_mw)
 
-    """Communication commands, used e.g. by the SweepMe! Instrument Control.
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    #
+    # The commands do not need 'initialize' or 'configure'. Set the frequency range before acquiring a trace.
 
-    The commands do not need 'initialize' or 'configure'. Set the frequency range before acquiring a trace.
-    """
-
+    # check_driver: ignore DC012 - checks the order of the two frequencies, which a Range cannot express
     @command
     def set_frequency_range(
         self,

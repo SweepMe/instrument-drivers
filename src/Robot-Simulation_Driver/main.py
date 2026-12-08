@@ -29,9 +29,11 @@
 # * Module: Robot
 # * Instrument: Simulated Robot
 
+"""SweepMe! driver of a simulated robot with three Cartesian axes."""
+
 from __future__ import annotations
 
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pysweepme.commands import Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
@@ -51,7 +53,7 @@ class Device(EmptyDevice):
 
     def __init__(self) -> None:
         """Initialize the device class and default parameters."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.shortname = "Simulation"
         self.port_manager = False
@@ -62,6 +64,7 @@ class Device(EmptyDevice):
         self.savetype = [True, True, True]
 
         self.position: dict[str, float] = {"x": 0.0, "y": 0.0, "z": 0.0}
+        self.sweepvalues: dict[str, Any] = {}  # set by the Robot module before every apply()
 
         self.go_home_start: bool = True
         self.go_home_end: bool = False
@@ -70,17 +73,17 @@ class Device(EmptyDevice):
         """Return a single simulated port."""
         return ["Simulated Port"]
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
         """Return defaults for the Robot module checkboxes."""
         return {
             "GoHomeStart": True,
             "GoHomeEnd": False,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Read the user's GUI selections."""
-        self.go_home_start = bool(parameter.get("GoHomeStart", True))
-        self.go_home_end = bool(parameter.get("GoHomeEnd", False))
+        self.go_home_start = bool(parameters.get("GoHomeStart", True))
+        self.go_home_end = bool(parameters.get("GoHomeEnd", False))
 
     def initialize(self) -> None:
         """Optionally move to the home position before the run."""
@@ -110,17 +113,16 @@ class Device(EmptyDevice):
         """Return the simulated current position of each axis."""
         return [self.position["x"], self.position["y"], self.position["z"]]
 
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    #
+    # The simulated robot has three Cartesian axes in mm. Moving is instantaneous, there are no travel limits. The
+    # commands do not need 'initialize' or 'configure'.
+
     @command
     def go_home(self) -> None:
         """Move all axes to the origin. Called by the 'Go home' button."""
         for axis in self.position:
             self.position[axis] = 0.0
-
-    """Communication commands, used e.g. by the SweepMe! Instrument Control.
-
-    The simulated robot has three Cartesian axes in mm. Moving is instantaneous, there are no travel limits. The
-    commands do not need 'initialize' or 'configure'.
-    """
 
     @command
     def move_axis(self, axis: Axis, position: Millimetres) -> None:

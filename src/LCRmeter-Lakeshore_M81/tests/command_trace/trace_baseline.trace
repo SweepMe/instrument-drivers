@@ -1,0 +1,80 @@
+# driver: LCRmeter-Lakeshore_M81
+# parameter: Channel = 'S1 + M1'
+# parameter: SweepMode = 'Frequency in Hz'
+# parameter: StepMode = 'None'
+# parameter: ValueTypeRMS = 'Voltage RMS in V'
+# parameter: ValueTypeBias = 'Voltage bias in V'
+# parameter: ValueRMS = 0.02
+# parameter: ValueBias = 0.0
+# parameter: Frequency = 1000.0
+# parameter: Integration = 'Fast (0.1 NPLC)'
+# parameter: Range = 'Auto'
+# parameter: Trigger = 'Internal Sync'
+# parameter: Average = 1
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: StepValue = ''
+# parameter: SweepEditor = None
+# parameter: OperatingMode = ''
+# parameter: TriggerDelay = ''
+# parameter: ALC = ''
+# parameter: ExternalBias = False
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = ''
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsType = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ModulusZ = True
+# parameter: PhaseDeg = True
+# parameter: PhaseRad = False
+# parameter: AngularFrequency = False
+# parameter: Cp = True
+# parameter: Rp = False
+# parameter: Gp = False
+# parameter: Lp = False
+# parameter: Cs = False
+# parameter: Rs = False
+# parameter: Gs = False
+# parameter: Ls = False
+# parameter: Port = 'GPIB0::31::INSTR'
+# parameter: Device = 'LCRmeter-Lakeshore_M81'
+parameters	O	variables=['R', 'X', 'Frequency', 'Voltage bias']
+parameters	O	units=['Ohm', 'Ohm', 'Hz', 'V']
+port	P	SOCKET_EOLread='\\n'
+port	P	SOCKET_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	baudrate=921600
+port	P	timeout=15
+initialize	W	SOURce1:MODel?
+initialize	R	VS-10
+initialize	W	SENSe1:MODel?
+initialize	R	CM-10
+initialize	W	SOURce1:PRESet
+initialize	W	SENSe1:PRESet
+configure	W	SOURce1:FUNCtion:SHAPe SINusoid
+configure	W	SOURce1:VOLTage:LEVel:AMPLitude:RMS 0.02
+configure	W	SOURce1:VOLTage:LEVel:OFFSet 0.0
+configure	W	SENSe1:MODE LIA
+configure	W	SENSe1:LIA:RSOurce S1
+configure	W	SENSe1:LIA:DPHase:AUTO
+configure	W	SENSe1:NPLCycles 0.1
+configure	W	SENSe1:CURRent:RANGe:AUTO 1
+configure	W	SENSe1:LIA:REFerence:CYCLes 1
+poweron	W	SOURce1:STATe 1
+p1.apply	W	SOURce1:FREQuency:FIXed 1000.0
+p1.adapt	W	SENSe1:LIA:STIMe?
+p1.adapt	R	0.01
+p1.read_result	W	FETCh:MULTiple? MX,1,MY,1
+p1.read_result	R	1.0e-6,-2.0e-7
+p1.read_result	W	FETCh:SENSe1:LIA:FREQuency?
+p1.read_result	R	1000.5
+p1.call	V	[19230.8, 3846.15, 1000.5, 0]
+poweroff	W	SOURce1:STATe 0

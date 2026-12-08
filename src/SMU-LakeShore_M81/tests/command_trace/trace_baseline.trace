@@ -1,0 +1,78 @@
+# driver: SMU-LakeShore_M81
+# parameter: Channel = 'S1 + M1'
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Compliance = 0.1
+# parameter: Speed = 'Fast (0.1 NPLC)'
+# parameter: RangeVoltage = 'Auto'
+# parameter: Range = 'Auto'
+# parameter: High voltage output limit in V = 10.0
+# parameter: Low voltage output limit in V = -10.0
+# parameter: Turn off LEDs = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RouteOut = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: Average = ''
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'GPIB0::31::INSTR'
+# parameter: Device = 'SMU-LakeShore_M81'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	SOCKET_EOLread='\\n'
+port	P	SOCKET_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	baudrate=921600
+port	P	timeout=15
+initialize	W	SOURce1:MODel?
+initialize	R	VS-10
+initialize	W	SENSe1:MODel?
+initialize	R	CM-10
+initialize	W	SOURce1:PRESet
+initialize	W	SENSe1:PRESet
+configure	W	SOURce1:VOLTage:RANGe:AUTO 1
+configure	W	SOURce1:VOLTage:LEVel:AMPLitude:PEAK 0.0
+configure	W	SOURce1:DMODe 0
+configure	W	SOURce1:VOLTage:LIMit:LOW -10.0
+configure	W	SOURce1:VOLTage:LIMit:HIGH 10.0
+configure	W	SOURce1:CURRent:PROTection 0.1
+configure	W	SENSe1:CURRent:RANGe:AUTO 1
+configure	W	SENSe1:NPLCycles 0.1
+poweron	W	SOURce1:STATe 1
+p1.apply	W	SOURce1:VOLTage:LEVel:AMPLitude:PEAK 1.0
+p1.read_result	W	READ:SENS1:DC?
+p1.read_result	R	1.5e-6
+p1.read_result	W	SOURce1:VOLTage:LEVel:AMPLitude:PEAK?
+p1.read_result	R	1.0
+p1.call	V	[1, 1.5e-06]
+poweroff	W	SOURce1:STATe 0

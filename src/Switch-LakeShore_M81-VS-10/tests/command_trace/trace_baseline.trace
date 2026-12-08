@@ -1,0 +1,57 @@
+# driver: Switch-LakeShore_M81-VS-10
+# parameter: Channel = 'S2'
+# parameter: SweepMode = 'Amplitude in V'
+# parameter: Amplitude in V = 0.0
+# parameter: Shape = 'Sine'
+# parameter: Range mode = 'Auto'
+# parameter:   = None
+# parameter: Optional advanced settings = None
+# parameter: Current protection in mA = 100.0
+# parameter: High output limit in V = 10.0
+# parameter: Low output limit in V = -10.0
+# parameter: Sync = False
+# parameter: Turn off LED = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::31::INSTR'
+# parameter: Device = 'Switch-LakeShore_M81-VS-10'
+# parameter: Offset in V = 0.0
+# parameter: Frequency in Hz = 11.0
+parameters	O	variables=['Voltage RMS', 'Voltage Peak', 'Frequency', 'Offset']
+parameters	O	units=['V', 'V', 'Hz', 'V']
+port	P	SOCKET_EOLread='\\n'
+port	P	SOCKET_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	baudrate=921600
+port	P	timeout=15
+initialize	W	SOURce2:MODel?
+initialize	R	VS-10
+initialize	W	SOURce2:PRESet
+configure	W	SOURce2:VOLTage:RANGe:AUTO 1
+configure	W	SOURce2:FUNCtion:SHAPe SINusoid
+configure	W	SOURce2:SYNChronize:STATe 0
+configure	W	SOURce2:VOLTage:LIMit:LOW -10.0
+configure	W	SOURce2:VOLTage:LIMit:HIGH 10.0
+configure	W	SOURce2:CURRent:PROTection 0.1
+configure	W	SOURce2:DMODe 0
+configure	W	SOURce2:VOLTage:LEVel:AMPLitude:PEAK 0.0
+configure	W	SOURce2:VOLTage:LEVel:OFFSet 0.0
+configure	W	SOURce2:FREQuency:FIXed 11.0
+poweron	W	SOURce2:STATe 1
+p1.apply	W	SOURce2:VOLTage:LEVel:AMPLitude:PEAK 1.0
+p1.measure	W	SOURce2:VOLTage:LEVel:AMPLitude:PEAK?
+p1.read_result	R	1.0
+p1.read_result	W	SOURce2:VOLTage:LEVel:OFFSet?
+p1.read_result	R	0.0
+p1.read_result	W	SOURce2:FREQuency?
+p1.read_result	R	1000.0
+p1.read_result	W	SOURce2:VOLTage:LEVel:AMPLitude:RMS?
+p1.read_result	R	0.7071
+p1.call	V	[0.7071, 1, 1000, 0]
+poweroff	W	SOURce2:STATe 0

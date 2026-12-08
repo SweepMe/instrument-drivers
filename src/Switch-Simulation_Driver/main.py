@@ -29,9 +29,11 @@
 # * Module: Switch
 # * Instrument: Simulation Driver
 
+"""SweepMe! driver of a simulated switch that passes on a voltage."""
+
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from pysweepme.commands import Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
@@ -40,7 +42,8 @@ Volts = Annotated[float, Unit("V")]
 
 
 class Device(EmptyDevice):
-    """Device class to simulate a switch to turn on a Voltage source."""
+    """Device class to simulate a switch to turn on a voltage source."""
+
     def __init__(self) -> None:
         """Initialize the device class and the instrument parameters."""
         super().__init__()
@@ -57,29 +60,28 @@ class Device(EmptyDevice):
         self.sweepmode: str = "None"
         self.voltage: float = 0.0
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
             "SweepMode": ["Voltage in V", "None"],
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.sweepmode = parameter["SweepMode"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+        self.sweepmode = parameters.get("SweepMode", "Voltage in V")
 
     def apply(self) -> None:
         """'apply' is used to set the new setvalue that is always available as 'self.value'."""
         if self.sweepmode == "Voltage in V":
-            self.voltage = self.value
+            self.voltage = float(self.value)
 
     def call(self) -> float:
         """Return the measurement results. Must return as many values as defined in self.variables."""
         return self.voltage
 
-    """Communication commands, used e.g. by the SweepMe! Instrument Control.
-
-    The commands do not need 'initialize' or 'configure'.
-    """
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    #
+    # The commands do not need 'initialize' or 'configure'.
 
     @command
     def set_voltage(self, voltage: Volts) -> None:

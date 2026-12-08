@@ -1,0 +1,64 @@
+# driver: Temperature-Eurotherm_24xx
+# parameter: SweepMode = 'Temperature'
+# parameter: Channel = '1'
+# parameter: TemperatureUnit = '°C'
+# parameter: ZeroPowerAfterSweep = True
+# parameter: Rate = '2'
+# parameter: OutputMax = '80'
+# parameter: IdleTemperature = '20'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Sensor = ''
+# parameter: HeaterRange = ''
+# parameter: OutputMin = ''
+# parameter: MeasureT = False
+# parameter: ReachT = True
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: Port = 'COM3:1'
+# parameter: Device = 'Temperature-Eurotherm_24xx'
+parameters	O	variables=['Temperature', 'Output']
+parameters	O	units=['°C', '%']
+connect	P	serial.Serial(baudrate=19200, port='COM3', timeout=0.05, write_timeout=2.0)
+connect	P	serial.timeout=1
+connect	P	serial.baudrate=9600
+connect	P	serial.parity='N'
+connect	P	serial.bytesize=8
+connect	P	serial.stopbits=1
+connect	WB	b'\\x01\\x031\\x06\\x00\\x01j\\xf7'
+connect	RB	b'\\x01\\x03\\x02\\x00\\x00\\xb8D'
+connect	WB	b'\\x01\\x03\\x02\\r\\x00\\x01\\x14q'
+connect	RB	b'\\x01\\x03\\x02\\x00\\x01y\\x84'
+connect	WB	b'\\x01\\x03\\x00\\x1e\\x00\\x01\\xe4\\x0c'
+connect	RB	b'\\x01\\x03\\x02\\x03\\xe8\\xb8\\xfa'
+connect	WB	b'\\x01\\x03\\x00\\x1f\\x00\\x01\\xb5\\xcc'
+connect	RB	b'\\x01\\x03\\x02\\x00\\x00\\xb8D'
+initialize	WB	b'\\x01\\x03 \\x02\\x00\\x01.\\n'
+initialize	RB	b'\\x01\\x03\\x02\\x00\\x01y\\x84'
+configure	WB	b'\\x01\\x03\\x01\\x11\\x00\\x01\\xd5\\xf3'
+configure	RB	b'\\x01\\x03\\x02\\x00\\x00\\xb8D'
+configure	WB	b'\\x01\\x10\\x00#\\x00\\x01\\x02\\x00\\x14\\xa1\\x0c'
+configure	RB	b'\\x01\\x10\\x00#\\x00\\x01\\xf0\\x03'
+configure	WB	b'\\x01\\x10\\x00\\x1e\\x00\\x01\\x02\\x03 \\xa4\\xc6'
+configure	RB	b'\\x01\\x10\\x00\\x1e\\x00\\x01a\\xcf'
+p1.apply	WB	b'\\x01\\x10\\x00\\x02\\x00\\x01\\x02\\x01,\\xa7\\xff'
+p1.apply	RB	b'\\x01\\x10\\x00\\x02\\x00\\x01\\xa0\\t'
+p1.call	WB	b'\\x01\\x03\\x00\\x01\\x00\\x01\\xd5\\xca'
+p1.call	RB	b'\\x01\\x03\\x02\\x00\\xfa8\\x07'
+p1.call	WB	b'\\x01\\x03\\x00\\x03\\x00\\x01t\\n'
+p1.call	RB	b'\\x01\\x03\\x02\\x00d\\xb9\\xaf'
+p1.call	V	[25, 10]
+unconfigure	WB	b'\\x01\\x03\\x01\\x11\\x00\\x01\\xd5\\xf3'
+unconfigure	RB	b'\\x01\\x03\\x02\\x00\\x00\\xb8D'
+unconfigure	WB	b'\\x01\\x10\\x01\\x11\\x00\\x01\\x02\\x00\\x01t\\x11'
+unconfigure	RB	b'\\x01\\x10\\x01\\x11\\x00\\x01P0'
+unconfigure	WB	b'\\x01\\x10\\x00\\x1f\\x00\\x01\\x02\\x00\\x00\\xa4?'
+unconfigure	RB	b'\\x01\\x10\\x00\\x1f\\x00\\x010\\x0f'
+unconfigure	WB	b'\\x01\\x10\\x00\\x03\\x00\\x01\\x02\\x00\\x00\\xa6c'
+unconfigure	RB	b'\\x01\\x10\\x00\\x03\\x00\\x01\\xf1\\xc9'
+unconfigure	WB	b'\\x01\\x10\\x00\\x02\\x00\\x01\\x02\\x00\\xc8\\xa6$'
+unconfigure	RB	b'\\x01\\x10\\x00\\x02\\x00\\x01\\xa0\\t'
+disconnect	C	serial.close()

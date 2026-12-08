@@ -32,7 +32,7 @@
 from __future__ import annotations
 
 from random import random
-from typing import Annotated
+from typing import Annotated, Any
 
 import numpy as np
 from pysweepme.commands import Range, Unit, command
@@ -45,13 +45,15 @@ HertzList = list[Hertz]
 VoltsList = list[Volts]
 DegreesList = list[Degrees]
 
+SWEEP_MODES = ("None", "Frequency in Hz", "Amplitude in V")
+
 
 class Device(EmptyDevice):
     """Simulated Lock-in amplifier driver."""
 
     def __init__(self) -> None:
         """Initialize the device class and default parameters."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.shortname = "Simulation"
         self.port_manager = False
@@ -61,6 +63,7 @@ class Device(EmptyDevice):
         self.plottype = [True, True, True, True, True]
         self.savetype = [True, True, True, True, True]
 
+        self.gui_parameters: dict[str, Any] = {}
         self.sweep_mode: str = "None"
         self.noise_level: float = 0.01  # set to 0 for deterministic output
 
@@ -73,17 +76,27 @@ class Device(EmptyDevice):
         self.bandwidth: float = 200.0
         self.peak_magnitude: float = 0.1  # fraction of excitation amplitude at resonance
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Return the GUI parameters."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
         return {
-            "SweepMode": ["None", "Frequency in Hz", "Amplitude in V"],
+            "SweepMode": list(SWEEP_MODES),
             "Noise level": 0.01,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Store the values picked in the GUI."""
-        self.sweep_mode = parameter["SweepMode"]
-        self.noise_level = float(parameter["Noise level"])
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the values picked in the GUI; configure() converts and validates them."""
+        self.gui_parameters = parameters
+        self.sweep_mode = parameters.get("SweepMode", "None")
+
+    def configure(self) -> None:
+        """Convert and validate the GUI parameters."""
+        if self.sweep_mode not in SWEEP_MODES:
+            msg = f"Sweep mode '{self.sweep_mode}' is not supported. Use one of {list(SWEEP_MODES)}."
+            raise ValueError(msg)
+        self.noise_level = float(self.gui_parameters.get("Noise level", 0.01))
+        if self.noise_level < 0:
+            msg = f"Noise level must be 0 or more, not {self.noise_level}."
+            raise ValueError(msg)
 
     def apply(self) -> None:
         """Apply the sweep value to frequency or amplitude."""
@@ -100,22 +113,11 @@ class Device(EmptyDevice):
         y = magnitude * np.sin(phase_rad)
         return [magnitude, phase, self.frequency, float(x), float(y)]
 
-    def _simulate(self, frequency: float) -> tuple[float, float]:
-        """Lorentzian magnitude with phase rolling from +180° below resonance to -180° above."""
-        detuning = (frequency - self.f_resonance) / self.bandwidth
-        magnitude = self.peak_magnitude * self.amplitude / (1.0 + detuning ** 2)
-        phase = -float(np.rad2deg(np.arctan(detuning))) * 2.0
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    # The simulated lock-in amplifier measures a device with a resonance at 1 kHz. The commands do not need
+    # 'initialize' or 'configure'.
 
-        magnitude += self.noise_level * (random() - 0.5)
-        phase += self.noise_level * 100.0 * (random() - 0.5)
-        return magnitude, phase
-
-    """Communication commands, used e.g. by the SweepMe! Instrument Control.
-
-    The simulated lock-in amplifier measures a device with a resonance at 1 kHz. The commands do not need
-    'initialize' or 'configure'.
-    """
-
+    # check_driver: ignore DC012 - Range is inclusive, but 0 Hz must be refused as well
     @command
     def set_frequency(self, frequency: Annotated[Hertz, Range(0.0, None)]) -> None:
         """Set the reference frequency in Hz. It must be greater than 0 Hz."""
@@ -162,6 +164,7 @@ class Device(EmptyDevice):
         phase_rad = np.deg2rad(phase)
         return float(magnitude * np.cos(phase_rad)), float(magnitude * np.sin(phase_rad))
 
+    # check_driver: ignore DC012 - Range is inclusive, but 0 Hz must be refused as well
     @command(returns=("frequency", "magnitude", "phase"))
     def measure_frequency_sweep(
         self,
@@ -184,3 +187,15 @@ class Device(EmptyDevice):
             [float(magnitude) for magnitude, _ in results],
             [float(phase) for _, phase in results],
         )
+
+    # --- Helpers: the simulated device under test ---
+
+    def _simulate(self, frequency: float) -> tuple[float, float]:
+        """Lorentzian magnitude with phase rolling from +180° below resonance to -180° above."""
+        detuning = (frequency - self.f_resonance) / self.bandwidth
+        magnitude = self.peak_magnitude * self.amplitude / (1.0 + detuning**2)
+        phase = -float(np.rad2deg(np.arctan(detuning))) * 2.0
+
+        magnitude += self.noise_level * (random() - 0.5)  # noqa: S311 - simulated noise
+        phase += self.noise_level * 100.0 * (random() - 0.5)  # noqa: S311 - simulated noise
+        return magnitude, phase

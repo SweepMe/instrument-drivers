@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2022 SweepMe! GmbH
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,82 +25,121 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Contribution: We like to thank GRIP Molecular Technologies, Inc/John Myers-Bangsund, Ph.D. for providing the initial version of this driver.
+# Contribution: We like to thank GRIP Molecular Technologies, Inc/John Myers-Bangsund, Ph.D. for providing the
+# initial version of this driver.
 
-# SweepMe! device class
-# Type: Logger
-# Device: Keithley 2700
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Keithley 2700
 
+from __future__ import annotations
 
 import time
+from typing import Annotated, Any
 
-from EmptyDeviceClass import EmptyDevice
+from pysweepme.commands import Selector, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# a channel or a channel list of the scanner cards, e.g. "101" or "101,102" or "101:105"
+ChannelList = Annotated[str, Selector()]
+
 
 class Device(EmptyDevice):
+    """Driver for the scanner cards of the Keithley 2700 (and 2701): the sweep value is the channel to close."""
 
-    description = """
-                  no help defined yet
-                  """
+    def __init__(self) -> None:
+        """Define the port and the returned variable."""
+        super().__init__()
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
         self.shortname = "Keithley2700"
         self.port_manager = True
         self.port_types = ["COM", "GPIB", "TCPIP"]  # Keithley 2701 has Ethernet connection
         self.port_properties = {
-                                    "timeout": 10,
-                                    "EOL": "\r",
-                                    "baudrate": 9600, # factory default
-                                }
-                                
+            "timeout": 10,
+            "EOL": "\r",
+            "baudrate": 9600,  # factory default
+        }
+
         self.variables = ["Channels"]
         self.units = ["#"]
+        self.plottype = [True]
+        self.savetype = [True]
 
-    def set_GUIparameter(self):
-        GUIparameter = {
-                        "SweepMode" : ["Channels"],
-                        "Switch settling time in ms" : 20,
-                        }
-        return GUIparameter
+        self.gui_parameters: dict[str, Any] = {}
+        self.sweepmode: str = "Channels"
+        self.switch_settling_time_s: float = 0.02
 
-    def get_GUIparameter(self, parameter = {}):
-        self.switch_settling_time_s = float(parameter["Switch settling time in ms"])/1000
-        self.sweepmode = parameter["SweepMode"]
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": ["Channels"],
+            "Switch settling time in ms": 20,
+        }
 
-    def initialize(self):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; configure() converts them."""
+        self.gui_parameters = parameters
+        self.sweepmode = parameters.get("SweepMode", "Channels")
 
-        # once at the beginning of the measurement
-        self.port.write("*RST")
+    def initialize(self) -> None:
+        """Reset the instrument, switch the beeper off and open all channels."""
+        self.reset()
+        self.clear_status()
+        self.set_beep(False)
+        self.open_all_channels()
 
-        self.port.write("*CLS") # reset all values
+    def deinitialize(self) -> None:
+        """Switch the beeper on again."""
+        self.set_beep(True)
 
-        self.port.write("SYST:BEEP:STAT OFF")     # control-Beep off
-        # Open all channels
-        self.port.write("route:open:all")
+    def configure(self) -> None:
+        """Convert the switch settling time."""
+        settling_time_ms = float(self.gui_parameters.get("Switch settling time in ms", 20))
+        if settling_time_ms < 0:
+            msg = f"Switch settling time in ms must be 0 or more, not {settling_time_ms}."
+            raise ValueError(msg)
+        self.switch_settling_time_s = settling_time_ms / 1000
 
-    def configure(self):
-        pass
+    def apply(self) -> None:
+        """Close the channel given as sweep value."""
+        self.close_channels(str(self.value))
 
-    def deinitialize(self):
-
-        self.port.write("SYST:BEEP:STAT ON")     # control-Beep on
-
-        
-    def measure(self):
-        pass
-        
-    def apply(self):
-        self.port.write("route:close (@" + str(self.value) + ")")
-        
-    def reach(self):
+    def reach(self) -> None:
+        """Wait the switch settling time."""
         time.sleep(self.switch_settling_time_s)
-        
-    def call(self):
+
+    def call(self) -> int:
+        """Return the closed channel."""
         return int(self.value)
 
+    # --- Communication commands ---
 
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
 
-    """
-    """
+    @command
+    def reset(self) -> None:
+        """Reset the instrument (*RST)."""
+        self.port.write("*RST")
+
+    @command
+    def clear_status(self) -> None:
+        """Clear the status registers and the error queue (*CLS)."""
+        self.port.write("*CLS")
+
+    @command
+    def set_beep(self, beep: bool) -> None:
+        """Switch the beeper on or off."""
+        self.port.write("SYST:BEEP:STAT ON" if beep else "SYST:BEEP:STAT OFF")
+
+    @command
+    def open_all_channels(self) -> None:
+        """Open all channels of the scanner cards."""
+        self.port.write("route:open:all")
+
+    @command
+    def close_channels(self, channel_list: ChannelList) -> None:
+        """Close the given channel or channel list, e.g. '101' or '101,105'."""
+        self.port.write("route:close (@" + str(channel_list) + ")")
