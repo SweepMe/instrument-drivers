@@ -63,6 +63,9 @@ convention = "google"
 # Tests use assert, may test private internals, and are no package
 "src/*/tests/*" = ["S101", "SLF001", "INP001"]
 "tests/*" = ["S101", "SLF001", "INP001"]
+# The command trace fakes mimic the signatures of pyserial, sockets, pyvisa and vendor libraries: unused arguments,
+# dunder methods without docstrings and long argument lists are expected there.
+"tests/command_trace/*" = ["ARG001", "ARG002", "ARG005", "D105", "D107", "PLR0913"]
 
 [tool.black]
 line-length = 120

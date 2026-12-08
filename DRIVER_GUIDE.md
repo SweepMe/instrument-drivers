@@ -106,7 +106,7 @@ with one command set uses an `x` wildcard (`SMU-Keithley_26xx`) and gates model-
 | `config.ini` | SweepMe! metadata only: `[config] architecture = "3.14-64"` restricts the Python versions the driver runs on (section 12). No file means all. |
 | `libraries/requirements.txt` + `libraries/libs_<pyver>_<bits>/` | Third-party packages not shipped with SweepMe!, built per Python version (section 12). Avoid in new drivers. |
 | `<DriverFolder>.ini` | Template of a machine-specific configuration file (DLL paths, ...) the user copies to `CustomFiles` (section 8.4). |
-| `examples/`, `tests/` | Optional pysweepme usage examples and tests. |
+| `examples/`, `tests/` | Optional pysweepme usage examples and tests. `tests/command_trace/` holds the driver's command trace case and baseline (section 13.1). Both folders are uploaded with the driver; SweepMe! does not load them. |
 | `info.ini`, `run.ini` | Written by the upload server and by SweepMe!; gitignored. Never create, edit or commit them. `info.ini` carries a hash of the `.py` files, so a modified installed version is refused ("has been modified and will not be loaded" in the debug log): edit a custom version instead. |
 | `<DriverFolder>.ino` | Arduino drivers ship their sketch under the folder's name; the version manager offers to open it in the Arduino IDE. |
 
@@ -1127,7 +1127,8 @@ Traps worth checking in every new driver:
 - English everywhere: code, comments, docstrings, documentation, commit messages. No running commentary comments.
 - No personal data in code, comments or commit messages: this repository is public. Never copy names, e-mail
   addresses or organisations from bug reports.
-- No `tests/` that mock `self.port` for new drivers: verify with ruff, black, mypy, the importability CI and the real
+- No hand-written `tests/` that mock `self.port`: a driver's test against a fake instrument is its command trace
+  case (section 13.1). Verify with ruff, black, mypy, the importability CI, the command trace test and the real
   instrument. Name hardware risks in the hand-over, never "not tested with hardware" in docs or code.
 
 ### 10.3 Naming and structure
@@ -1341,13 +1342,103 @@ architecture = "3.14-64"
 - **Lint CI:** every pull request also runs `tools/check_driver.py` and `ruff check` on the changed drivers and shows
   their findings as annotations in the pull request. They do not fail it yet; fix what they report on the drivers
   you touch.
-- **Refactoring without hardware:** load the old driver from `git HEAD` and the new one, run both through the full
-  lifecycle against a fake port that feeds the replies, and diff the sent command sequences and the returned values.
-  This is a one-off comparison in a scratch script, not a `tests/` suite to commit (section 10.2).
+- **Refactoring without hardware:** `tests/command_trace/compare_versions.py` runs the old driver (default
+  `origin/main`) and the new one against the same fake instrument and lists every difference in what they send, per
+  lifecycle step (section 13.1).
 - **Streaming hardware:** judge sustainability only over windows longer than the buffer-fill time; the device's
   overflow error is the arbiter. Compute keep-up as `sum(counts) / (nominal_rate * n_channels * elapsed)`, not as
   the per-channel minimum, because round-robin reads unbalance the channels; a growing returned block size reveals
   a slow backlog. Report a setting that cannot be sustained as its time to overflow.
+
+### 13.1 Command trace tests
+
+`tests/command_trace` in this repository runs a driver through the SweepMe! lifecycle against a fake instrument and
+records every command it sends, without the instrument and without SweepMe!. `test_command_trace.py` fails when a
+driver sends something different from its recorded baseline. How the harness works, what the comparison ignores and
+its limits: `tests/command_trace/README.md`.
+
+A driver's case and baseline live in its own folder, so they are changed and reviewed together with the driver. Unit
+or integration tests of the driver can sit beside them in `tests/unit` or `tests/integration`:
+
+```
+src/SMU-Keithley_2400/
+    main.py
+    tests/
+        command_trace/
+            trace_case.py          # CASE = Case(...): port, parameters, sweep values, answers of the fake instrument
+            trace_baseline.trace   # what the driver sends, recorded by record_baselines.py
+```
+
+`trace_case.py` is not a pytest file (its name does not start with `test_`); `test_command_trace.py` finds every
+`src/*/tests/command_trace/trace_case.py`. The `trace_` prefix also keeps the file apart from the harness module
+`case` that it imports. The `tests` folder is uploaded with the driver like the rest of its folder; SweepMe! does not
+load it.
+
+**Writing a case.** A case defines `CASE`; the harness puts its own folder on the import path, so `from case import
+Case` works. Annotated, the example `src/SMU-Keithley_2400/tests/command_trace/trace_case.py`:
+
+```python
+CASE = Case(
+    port="GPIB0::24::INSTR",                                     # a resource of a port type the driver offers
+    parameters={"SweepMode": "Voltage in V", "Compliance": 0.001},  # GUI parameters on top of the defaults
+    values=[0.5, 1.0],                                           # sweep values: one point each, with apply()
+    idn="KEITHLEY INSTRUMENTS INC.,MODEL 2400,1234567,C30   Mar 17 2006 09:29:29/A02  /K/J",
+    answers=[                                                    # (regular expression, answer), tried first
+        (r"^SYST:MEP:STAT\?$", "1"),
+        (r"^READ\?$", "+5.000000E-01,+1.000000E-04,+9.910000E+37,+1.000000E+00,+2.150800E+04"),
+    ],
+)
+```
+
+To add a case, copy this file into the driver's `tests/command_trace` folder, adapt it, run
+`record_baselines.py <driver>` and read the baseline it writes: it should show the commands you expect and no `E`
+events from missing answers.
+
+How the fake instrument answers:
+
+- The `answers` come first. Each regular expression is searched in the last command sent (case is ignored). The
+  answer is a `str`, `bytes`, or a function of the command that returns one of them. `responder.ieee_block(values)`
+  builds a binary IEEE 488.2 block.
+- Then the stateful SCPI store: after `VOLT 1.5`, the query `VOLT?` answers `1.5`.
+- Then the generic answers: `*IDN?`, `*OPC?` gives `1`, `*ESR?`/`*STB?` give `0`, `SYST:ERR?` gives `0,"No error"`.
+- Anything else gets `default` (`"1"`). Use for example `default="OK"` for an instrument that acknowledges every
+  command, or bytes for a binary protocol.
+
+A good case lets both the old and the new version run to `disconnect` without errors that come from missing
+answers. Add answers until the trace shows no `E` events, except errors the driver really raises. Further fields:
+
+| Field | Use |
+|---|---|
+| `store=False` | switch off the SCPI store, e.g. when queries must get the case's answers only |
+| `terminator` | appended to text answers on a connection the driver opens itself (`serial.Serial`, sockets), e.g. `"\n"` for a driver that reads until a line break; pysweepme ports strip it, so it is not used there |
+| `answer_queue=True` | the instrument keeps the answers of several queries and returns them in order (write five queries, then read five answers); by default a new command drops an unread answer, as SCPI instruments do |
+| `status_byte` | the answer to a serial poll (`port.port.read_stb()`); default 1, 'command complete' on many instruments |
+| `libraries` | a function returning fake modules for `sys.modules`, for vendor libraries (see `tests/command_trace/library_fakes.py`) |
+| `prepare` | a function called with the driver folder before loading, e.g. to create a file the driver expects |
+| `not_covered` | a reason why the driver is not traced; the test skips it |
+
+**Baselines.** A baseline is the trace of the current driver as text, one event per line (step, kind, text,
+tab-separated), with the GUI parameters in the header. It is `trace_baseline.trace` beside the case. Record it with
+`record_baselines.py` when a case is new, or when a change to what the driver sends is intended, and commit it with
+the driver change, so the difference shows up in the review of the driver. `record_baselines.py` does not write a
+trace that contains an error (`E`), because the baseline would then pin the error. Add the missing answers to the
+case, or use `--allow-errors` when the error is what the driver really does.
+
+**Running.** Use a virtual environment with Python 3.14 and the requirements of the repository plus pytest
+(`<venv>\Scripts\python -m pip install -r requirements.txt pytest`). From an IDE, run the files without arguments:
+their constants at the top select what they do. From a shell, in `tests/command_trace`:
+
+```
+<venv>\Scripts\python -m pytest test_command_trace.py                 # the regression gate
+<venv>\Scripts\python compare_versions.py SMU-Keithley_2400            # old (origin/main) vs working tree
+<venv>\Scripts\python compare_versions.py --new my-branch              # all cases of a branch, against main
+<venv>\Scripts\python record_baselines.py SMU-Keithley_2400            # write the baseline
+```
+
+`compare_versions.py` writes its report to `.cache/compare_report.md` and both traces of each driver to
+`.cache/traces/`; driver versions from git are unpacked into `.cache` (gitignored), so a run never writes into the
+checkout. To test a branch as committed without checking it out, set `COMMAND_TRACE_REVISION` to it before running
+`test_command_trace.py`.
 
 ---
 

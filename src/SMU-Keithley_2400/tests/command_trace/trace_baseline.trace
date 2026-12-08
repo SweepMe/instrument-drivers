@@ -1,0 +1,96 @@
+# driver: SMU-Keithley_2400
+# parameter: SweepMode = 'Voltage in V'
+# parameter: RouteOut = 'Front'
+# parameter: Speed = 'Fast'
+# parameter: Range = 'Auto'
+# parameter: Compliance = 0.001
+# parameter: Average = 1
+# parameter: 4wire = False
+# parameter: ListSweepCheck = True
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = 0.5
+# parameter: ListSweepEnd = 1.0
+# parameter: ListSweepStepPointsType = 'Step width:'
+# parameter: ListSweepStepPointsValue = 0.1
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepDual = False
+# parameter: ListSweepHoldtime = 0.1
+# parameter: ListSweepDelaytime = 0.1
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RangeVoltage = ''
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: Port = 'GPIB0::24::INSTR'
+# parameter: Device = 'SMU-Keithley_2400'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	EOL='\\r'
+port	P	timeout=10
+initialize	W	*IDN?
+initialize	R	KEITHLEY INSTRUMENTS INC.,MODEL 2400,1234567,C30   Mar 17 2006 09:29:29/A02  /K/J
+initialize	W	SYST:MEP:STAT?
+initialize	R	1
+initialize	W	*RST
+initialize	W	*CLS
+initialize	W	SYST:BEEP:STAT OFF
+configure	W	:TRIG:COUN 1
+configure	W	:SOUR:CLE:AUTO OFF
+configure	W	ROUT:TERM FRON
+configure	W	:SOUR:FUNC VOLT
+configure	W	:SOUR:VOLT:MODE FIX
+configure	W	:SENS:FUNC "CURR"
+configure	W	:SENS:CURR:PROT 0.001
+configure	W	:SENS:CURR:RANG:AUTO ON
+configure	W	:SENS:CURR:DC:NPLC 0.1
+configure	W	:SENS:VOLT:DC:NPLC 0.1
+configure	W	SYST:RSEN OFF
+configure	W	:SENS:AVER:TCON REP
+configure	W	:SENS:AVER OFF
+configure	W	:SENS:AVER:COUN 1
+configure	W	:SOUR:DEL:AUTO ON
+configure	W	:TRIG:DEL DEF
+configure	W	*OPC?
+configure	R	1
+poweron	W	OUTP ON
+p1.apply	W	:SOUR:VOLT:LEV 0.5
+p1.reach	W	*OPC?
+p1.reach	R	1
+p1.measure	W	READ?
+p1.call	R	+5.000000E-01,+1.000000E-04,+9.910000E+37,+1.000000E+00,+2.150800E+04
+p1.call	V	[0.5, 0.0001]
+p2.apply	W	:SOUR:VOLT:LEV 1.0
+p2.reach	W	*OPC?
+p2.reach	R	1
+p2.measure	W	READ?
+p2.call	R	+5.000000E-01,+1.000000E-04,+9.910000E+37,+1.000000E+00,+2.150800E+04
+p2.call	V	[0.5, 0.0001]
+poweroff	W	OUTP OFF
+deinitialize	W	SYST:RSEN OFF
+deinitialize	W	ROUT:TERM FRON
+deinitialize	W	:SENS:CURR:DC:NPLC 1.0
+deinitialize	W	:SENS:VOLT:DC:NPLC 1.0
+deinitialize	W	:SENS:AVER OFF
+deinitialize	W	:SENS:AVER:COUN 1
+deinitialize	W	SYST:BEEP:STAT OFF
+deinitialize	C	port.control_ren(6)
