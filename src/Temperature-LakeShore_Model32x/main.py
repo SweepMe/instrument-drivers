@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2025-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,29 +25,56 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# SweepMe! device class
-# * Type: Temperature
+# SweepMe! driver
+# * Module: Temperature
 # * Instrument: Lake Shore Model 32x
 
+"""SweepMe! Temperature driver for the Lake Shore Model 32x temperature controllers."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pysweepme.commands import Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Percent = Annotated[float, Unit("%")]
+TemperatureUnit = Literal["K", "C"]
+
+SWEEP_MODES: list[str] = ["None", "Temperature"]
+
+# GUI temperature unit -> argument of CUNI
+TEMPERATURE_UNITS: dict[str, str] = {"K": "K", "°C": "C"}
+
+# GUI heater range -> argument of RANG
+HEATER_RANGES: dict[str, int] = {
+    "Off": 0,
+    "Low": 2,
+    "High": 3,
+}
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
 
 
 class Device(EmptyDevice):
-    """Device class to implement functionalities of a Lake Shore Model 32x temperature controller."""
-    description = """
-                       make sure port options are set correctly according to instrument settings: Tools/Port manager:
-                       baudrate: 1200/300
-                       terminator: \r\n
-                       parity: odd (O)
-
-                       Some properties like the heater output mode and remote PID parameter setting are not implemented.
-                   """
+    """Driver for the Lake Shore Model 32x temperature controllers."""
 
     def __init__(self) -> None:
         """Initialize the device class and the instrument parameters."""
         super().__init__()
 
         self.shortname = "Lake Shore 32x"
+
+        self.variables = ["Temperature", "Power"]
+        self.units = ["K", "%"]
+        self.plottype = [True, True]  # True to plot data
+        self.savetype = [True, True]  # True to save data
 
         self.port_manager = True
         self.port_types = ["COM"]
@@ -62,33 +89,27 @@ class Device(EmptyDevice):
             "delay": 0.5,  # needed to avoid problems with reading temperature
         }
 
-        # Instrument Parameters
-        self.heater_ranges = {
-            "Off": 0,
-            "Low": 2,
-            "High": 3,
-            # "Zones": None,  # no heater range but user can specify to use Zones instead of heater range, not implemented yet
-        }
-
-        # Measurement Parameters
+        # GUI parameters, converted and checked in configure()
+        self.gui_parameters: dict[str, Any] = {}
         self.sweep_mode: str = "None"
-        self.measureT: bool = True
-        self.reachT: bool = True
         self.temperature_unit: str = "K"
-        self.ramprate: str = ""
-        self.heater_range: str = "Off"
-        self.zero_power_afterwards: bool = True
-        self.idle_temperature: str = ""
+        self.cuni_unit: str = "K"
+        self.ramp: bool = False
+        self.ramp_rate: float = 0.0
+        self.heater_range: int = 0
+        self.zero_power_afterwards: bool = False
+        self.idle_temperature: float | None = None
 
+        # Measured values
         self.temperature_measured: float = 0
         self.output_power: float = 0
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Set initial GUI parameter in SweepMe!."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
         return {
-            "SweepMode": ["None", "Temperature"],  # "Output in %", not implemented yet
-            "TemperatureUnit": ["K", "°C"],  # "Output would use Volts additionally
-            "HeaterRange": list(self.heater_ranges.keys()),
+            "SweepMode": SWEEP_MODES,  # "Output in %", not implemented yet
+            "TemperatureUnit": list(TEMPERATURE_UNITS),  # "Output" would use Volts additionally
+            "HeaterRange": list(HEATER_RANGES),
             "ZeroPowerAfterSweep": True,
             "IdleTemperature": "",
             "MeasureT": True,
@@ -96,175 +117,201 @@ class Device(EmptyDevice):
             "Rate": "",
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Update parameter from SweepMe! GUI."""
-        if "HeaterRange" not in parameter:
-            msg = (
-                "Please update to the latest Temperature module to use this driver as"
-                " new user interface options are needed"
-            )
-            raise Exception(msg)
-
-        self.measureT = parameter["MeasureT"]
-        self.reachT = parameter["ReachT"]
-
-        self.sweep_mode = parameter["SweepMode"]
-
-        self.temperature_unit = parameter["TemperatureUnit"]
-        self.ramprate = parameter["Rate"]
-        self.heater_range = parameter["HeaterRange"]
-
-        self.zero_power_afterwards = parameter["ZeroPowerAfterSweep"]
-        self.idle_temperature = parameter["IdleTemperature"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set the returned variables; configure() converts and checks the values."""
+        self.gui_parameters = parameters
+        self.sweep_mode = parameters.get("SweepMode", "None")
+        self.temperature_unit = parameters.get("TemperatureUnit", "K")
 
         self.variables = ["Temperature", "Power"]
         self.units = [self.temperature_unit, "%"]
         self.plottype = [True, True]  # True to plot data
         self.savetype = [True, True]  # True to save data
 
-    """ semantic standard functions start here """
-
     def initialize(self) -> None:
-        """Initialize the device. This function is called only once at the start of the measurement."""
+        """Read the identification at the start of the run."""
         self.get_identification()
 
     def deinitialize(self) -> None:
-        """Deinitialize the device. This function is called only once at the end of the measurement."""
+        """Switch the heater off and set the idle temperature, if selected, at the end of the run."""
         if self.zero_power_afterwards:
             self.set_heater_range(0)  # Off
 
-        if self.idle_temperature != "":
-            self.set_temperature(float(self.idle_temperature))
+        if self.idle_temperature is not None:
+            self.set_temperature(self.idle_temperature)
 
     def configure(self) -> None:
-        """Configure the device. This function is called every time the device is used in the sequencer."""
-        # Output mode
-        if self.sweep_mode.startswith("Temperature"):
-            # Optional ramp of set temperature, default = 0 (directly set temperature)
-            if self.ramprate == "":
-                self.set_setpoint_ramp_parameter(0, 0.0)
-            else:
-                self.set_setpoint_ramp_parameter(1, float(self.ramprate))
+        """Convert and check the GUI values, then set the setpoint ramp and the temperature unit."""
+        parameters = self.gui_parameters
 
-        # Set temperature unit according to GUI
-        if self.temperature_unit == "°C":
-            self.port.write("CUNI C")
+        # Converted first, so that the teardown can use them even if a later value is invalid
+        self.zero_power_afterwards = bool(parameters.get("ZeroPowerAfterSweep", True))
+        idle_temperature = parameters.get("IdleTemperature", "")
+        if str(idle_temperature).strip() == "":
+            self.idle_temperature = None
         else:
-            self.port.write("CUNI K")
+            try:
+                self.idle_temperature = float(idle_temperature)
+            except (ValueError, TypeError) as e:
+                msg = f"The idle temperature must be a number or empty, not '{idle_temperature}'."
+                raise ValueError(msg) from e
+
+        if self.sweep_mode not in SWEEP_MODES:
+            msg = f"SweepMode '{self.sweep_mode}' is not supported. Choose one of {SWEEP_MODES}."
+            raise ValueError(msg)
+        self.cuni_unit = lookup(TEMPERATURE_UNITS, "TemperatureUnit", self.temperature_unit)
+        self.heater_range = lookup(HEATER_RANGES, "HeaterRange", parameters.get("HeaterRange", "Off"))
+
+        if self.sweep_mode == "Temperature":
+            # Optional ramp of the setpoint; without a rate the setpoint is set directly
+            rate = parameters.get("Rate", "")
+            if str(rate).strip() == "":
+                self.ramp = False
+                self.ramp_rate = 0.0
+            else:
+                try:
+                    self.ramp_rate = float(rate)
+                except (ValueError, TypeError) as e:
+                    msg = f"The rate must be a number or empty, not '{rate}'."
+                    raise ValueError(msg) from e
+                self.ramp = True
+            self.set_setpoint_ramp_parameter(self.ramp, self.ramp_rate)
+
+        self.set_temperature_unit(self.cuni_unit)
 
     def unconfigure(self) -> None:
-        """Unconfigure the device. This function is called when the procedure leaves a branch of the sequencer."""
+        """Switch the heater off and set the idle temperature, if selected, when leaving the branch."""
         if self.zero_power_afterwards:
             self.set_heater_range(0)  # Off
 
-        if self.idle_temperature != "":
-            self.set_temperature(float(self.idle_temperature))
+        if self.idle_temperature is not None:
+            self.set_temperature(self.idle_temperature)
 
     def apply(self) -> None:
-        """'apply' is used to set the new setvalue that is always available as 'self.value'."""
-        # Set heater range if selected (0 = Off, 2 = Low, 3 = High)
-        if self.heater_ranges[self.heater_range] is not None:
-            self.set_heater_range(self.heater_ranges[self.heater_range])
+        """Set the heater range and, in SweepMode Temperature, the sweep value as setpoint."""
+        self.set_heater_range(self.heater_range)
 
         if self.sweep_mode == "Temperature":
-            self.value = float(self.value)
-            self.set_temperature(self.value)
+            try:
+                temperature = float(self.value)
+            except (ValueError, TypeError) as e:
+                msg = f"The temperature setpoint must be a number, not '{self.value}'."
+                raise ValueError(msg) from e
+            self.set_temperature(temperature)
 
     def read_result(self) -> None:
-        """Read the measured data from a buffer."""
+        """Read the temperature and the heater output."""
         self.temperature_measured = self.get_temperature()
         self.output_power = self.get_heater_output()
 
-    def call(self) -> [float, float]:
-        """Return the measurement results. Must return as many values as defined in self.variables."""
+    def call(self) -> list[float]:
+        """Return the temperature and the heater output in the order of self.variables."""
         return [self.temperature_measured, self.output_power]
 
-    """ button related functions start here """
-
+    # check_driver: ignore DC004 - a hook of the Temperature module
     def measure_temperature(self) -> float:
-        """Used by reach functionality."""
-        temperature = self.get_temperature()
-        return float(temperature)
+        """Return the temperature in the selected unit for the module's reach check."""
+        return self.get_temperature()
 
-    """ setter/getter functions start here """
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+    #
+    # Temperatures are in the unit set with set_temperature_unit (K or °C), so they carry no Unit marker.
 
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
-        """Get the identification of the device."""
-        self.port.write("*IDN?")
-        return self.port.read()
+        """Return the identification of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
 
+    @command
     def reset(self) -> None:
-        """Reset the device."""
+        """Reset the instrument (*RST)."""
         self.port.write("*RST")
 
+    @command
     def clear(self) -> None:
-        """Clear the device."""
+        """Clear the status registers of the instrument (*CLS)."""
         self.port.write("*CLS")
 
-    def get_temperature(self) -> float:
-        """Get the temperature of the device."""
-        self.port.write("CDAT?")
-        temperature = self.port.read()
+    @command
+    def set_temperature_unit(self, temperature_unit: TemperatureUnit) -> None:
+        """Set the unit of the control sensor readings and the setpoint: K (Kelvin) or C (Celsius)."""
+        self.port.write(f"CUNI {temperature_unit}")
 
-        # this is needed as sometimes accidentally a ";" is returned
-        # in this case we read the temperature again
+    @command(returns=("temperature",))
+    def get_temperature(self) -> float:
+        """Return the temperature of the control sensor in the selected unit."""
+        temperature = self.port.query("CDAT?")
+
+        # sometimes a ";" is returned accidentally; in this case the temperature is read again
         if temperature == ";":
-            self.port.write("CDAT?")
-            temperature = self.port.read()
+            temperature = self.port.query("CDAT?")
 
         return float(temperature)
 
+    @command
     def set_temperature(self, temperature: float) -> None:
-        """Set the temperature of the device."""
-        self.port.write("SETP %1.3f" % (float(temperature)))
+        """Set the temperature setpoint in the selected unit."""
+        self.port.write(f"SETP {temperature:1.3f}")
 
+    @command(returns=("temperature",), reads="setpoint")
     def get_temperature_setpoint(self) -> float:
-        """Get the setpoint temperature of the device."""
-        self.port.write("SETP?")
-        answer = self.port.read()
-        return float(answer)
+        """Return the temperature setpoint in the selected unit."""
+        return float(self.port.query("SETP?"))
 
-    def set_manual_output(self, power: float) -> None:
-        """Set the manual output of the device."""
-        self.port.write("MOUT %1.2f" % (float(power)))
+    @command
+    def set_manual_output(self, manual_output: Percent) -> None:
+        """Set the manual heater output in %."""
+        self.port.write(f"MOUT {manual_output:1.2f}")
 
-    def get_manual_output(self) -> float:
-        """Get the manual output of the device."""
-        self.port.write("MOUT?")
-        answer = self.port.read()
-        return float(answer)
+    @command(returns=("manual_output",), reads="setpoint")
+    def get_manual_output(self) -> Percent:
+        """Return the manual heater output in %."""
+        return float(self.port.query("MOUT?"))
 
-    def get_heater_output(self) -> float:
-        """Get the heater output of the device."""
-        self.port.write("HEAT?")
-        answer = self.port.read()
-        return float(answer)
+    @command(returns=("heater_output",))
+    def get_heater_output(self) -> Percent:
+        """Return the heater output in %."""
+        return float(self.port.query("HEAT?"))
 
+    @command
     def set_heater_range(self, heater_range: int) -> None:
-        """Set the heater range.
+        """Set the heater range: 0 = Off, 2 = Low, 3 = High."""
+        self.port.write(f"RANG {heater_range}")
 
-        Args:
-        heater_range: range number (int)
-            0 = Off, 2 = Low, 3 = High
-        """
-        self.port.write("RANG %i" % (int(heater_range)))
-
+    @command(returns=("heater_range",), reads="setpoint")
     def get_heater_range(self) -> int:
-        """Get the heater range of the device as int: 0 = Off, 2 = Low, 3 = High."""
-        self.port.write("RANG?")
-        answer = self.port.read()
-        return int(answer)
+        """Return the heater range: 0 = Off, 2 = Low, 3 = High."""
+        return int(self.port.query("RANG?"))
 
-    def set_setpoint_ramp_parameter(self, ramp_enable: int, ramprate: float) -> None:
-        """Set the ramprate and enable ramping."""
-        self.port.write("RAMPR %1.2f" % float(ramprate))
-        self.port.write("RAMP %i" % int(ramp_enable))
+    @command
+    def set_ramp_rate(self, ramp_rate: float) -> None:
+        """Set the rate of the setpoint ramp in units of the selected temperature unit per minute."""
+        self.port.write(f"RAMPR {ramp_rate:1.2f}")
 
-    def get_setpoint_ramp_parameter(self) -> [int, float]:
-        """Get the ramprate and ramp status."""
-        self.port.write("RAMPR?")
-        ramp_rate = self.port.read()
+    @command(returns=("ramp_rate",), reads="setpoint")
+    def get_ramp_rate(self) -> float:
+        """Return the rate of the setpoint ramp."""
+        return float(self.port.query("RAMPR?"))
 
-        self.port.write("RAMPS?")
-        ramp_status = self.port.read()
-        return int(ramp_status), float(ramp_rate)
+    @command
+    def set_ramp(self, ramp: bool) -> None:
+        """Switch the setpoint ramp on or off."""
+        self.port.write(f"RAMP {int(ramp)}")
+
+    @command(returns=("ramping",), reads="state")
+    def is_ramping(self) -> bool:
+        """Return whether the setpoint is ramping at the moment (RAMPS?)."""
+        return bool(int(self.port.query("RAMPS?")))
+
+    @command(composite=True)
+    def set_setpoint_ramp_parameter(self, ramp: bool, ramp_rate: float) -> None:
+        """Set the rate of the setpoint ramp and switch the ramp on or off."""
+        self.set_ramp_rate(ramp_rate)
+        self.set_ramp(ramp)
+
+    @command(returns=("ramping", "ramp_rate"), reads="state", composite=True)
+    def get_setpoint_ramp_parameter(self) -> tuple[int, float]:
+        """Return the ramp status (1 = ramping, 0 = not ramping) and the rate of the setpoint ramp."""
+        ramp_rate = self.get_ramp_rate()
+        ramping = self.is_ramping()
+        return int(ramping), ramp_rate

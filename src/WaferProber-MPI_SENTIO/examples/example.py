@@ -23,10 +23,10 @@ port_str = "TCPIP0::127.0.0.1::35555::SOCKET"  # for VISA runtime
 # Make an instance of the device
 Sentio = pysweepme.get_driver(driver_name, driver_path, port_str)
 
-# needed to creat the communicaton object Sentio.prober
+# needed to create the communication object Sentio.prober
 Sentio.connect()
 
-answer = Sentio.prober.status_get_version()
+answer = Sentio.get_identification()
 print(answer)
 
 Sentio.disconnect()

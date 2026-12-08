@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2023, 2025 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2023-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -30,56 +30,47 @@
 # * Module: Switch
 # * Instrument: mb-Technologies HVM
 
+from __future__ import annotations
 
-import time
 import string
+import time
+from collections.abc import Iterator, Sequence
+from typing import Any
 
+from pysweepme.commands import command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
-"""
-Note: There is a difference between GPIB communication and the other interfaces. Typically, all commands trigger a
-return message, independent whether the commands set or read a property. However, in case of GPIB commands that just 
-set a property do not trigger a return message.
-"""
+# Note: There is a difference between GPIB communication and the other interfaces. Typically, all commands trigger a
+# return message, independent whether the commands set or read a property. However, in case of GPIB commands that just
+# set a property do not trigger a return message.
+
+CHUNK_SIZE = 50
+COVER_OPEN = 0
+COVER_CLOSED = 1
+COVER_LOCKED = 2
+COVER_LOCK_TIMEOUT_S = 10
+COVER_POLL_S = 0.5
+NO_ERROR = "0,No error"
+
+
+def split_list(list_: Sequence[str], chunk_size: int = CHUNK_SIZE) -> Iterator[Sequence[str]]:
+    """Return chunks of a list to be processed."""
+    for i in range(0, len(list_), chunk_size):
+        yield list_[i : i + chunk_size]
 
 
 class Device(EmptyDevice):
+    """Driver for the mb-Technologies HVM high voltage relay matrices."""
 
-    description = """
-                    <p><strong>Usage:</strong></p>
-                    <ul>
-                    <li>Enter colon-separated configurations, e.g "A1: A2: B3: D4".</li>
-                    <li>Alternatively a relay can be specified by a 5 digit number 'biioo', where b=board (always 1), 
-                    ii=input and oo=output, e.g. "10101, 10102: 10203: 10404".</li>
-                    <li>A "Switch settling time in ms" will be waited for after a new configuration is applied.</li>
-                    <li>Open means the relay is open/disconnected. No current will flow through. Closed means the relay 
-                    is closed/connected, and current will flow through.</li>
-                    <li>In the user manual page 8 you can find how channel list and channel configuration are defined 
-                    for this instrument. The input channels are indicated with an alphabet (A-D) and the output channel 
-                    is defined by a number 1-12. However, for compatibility reasons, the instrument also accepts numeric
-                     channel string: 1iioo, where ii is the input channel number and oo is the output channel number.
-                    This driver uses the second style.</li>
-                    <li>When discharge mode is activate, the given discharge time will be waited for while discharge
-                    is activate. Afterwards the instrument is switched back to normal mode. This happens during the 
-                    'configure' phase of the driver, i.e. when a new branch is started to be processed.</li>
-                    <li>Using a "0" all channels will remain open. This command is not part of the communication
-                    protocol but was implemented in the SweepMe! driver for reasons of convenience.</li>
-                    <li>TCPIP/LAN communication is possible by registering a raw socket with port 10001.</li>
-                    <li>In case of using the resistance box mode, the digital output pin 1 is set to High and a
-                     resistance of 300 kOhm is used. After the processing the branch, the digital output pin 1 is
-                      set to Low leading to a resistace of 0 Ohm (short)</li>
-                    </ul>
-                """
+    def __init__(self) -> None:
+        """Define the port and the variables."""
+        super().__init__()
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
         self.shortname = "HVM"
-        
+
         self.port_manager = True
         self.port_types = ["GPIB", "TCPIP", "COM"]
-        self.port_properties = {    
+        self.port_properties = {
             "timeout": 3,
             "EOL": "\n",
             "TCPIP_EOLwrite": "\n",
@@ -88,33 +79,42 @@ class Device(EmptyDevice):
 
         self.variables = ["Channels"]
         self.units = ["#"]
+        self.plottype = [True]  # as before, when SweepMe! filled in the missing list
+        self.savetype = [True]
 
-    def set_GUIparameter(self):
-        
-        gui_parameter = {
+        self.port_string: str = ""
+        self.device: str = ""
+        self.sweepmode: str = "Channels"
+        self.use_discharge: bool = True
+        self.discharge_time: Any = "1.0"
+        self.use_resistance_box: bool = False
+        self.available_channels: list[str] = []
+        self.available_channels_5digit: list[str] = []
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
             "SweepMode": ["Channels"],
             "Discharge": True,
             "Discharge time in s": "1.0",
             "Use resistance box": False,
         }
-        
-        return gui_parameter
-        
-    def get_GUIparameter(self, parameter={}):
-        self.port_string = parameter["Port"]
-        self.device = parameter['Device']
-        self.sweepmode = parameter["SweepMode"]
-        self.use_discharge = parameter["Discharge"]
-        self.discharge_time = parameter["Discharge time in s"]
-        self.use_resistance_box = parameter["Use resistance box"]
 
-    def connect(self):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the port, discharge settings and whether the resistance box is used."""
+        self.port_string = str(parameters.get("Port", ""))
+        self.device = str(parameters.get("Device", ""))
+        self.sweepmode = str(parameters.get("SweepMode", "Channels"))
+        self.use_discharge = bool(parameters.get("Discharge", True))
+        self.discharge_time = parameters.get("Discharge time in s", "1.0")
+        self.use_resistance_box = bool(parameters.get("Use resistance box", False))
 
+    def connect(self) -> None:
+        """Read the identification and the available channels."""
         # Identifier must be called in 'connect' because for unknown reason the identifier can not be called again once
         # other commands like *RST or OPEN ALL are used. Thus, other instances of the driver could not call the
         # identification anymore. However, it works if they do it one after another in the 'connect' phase.
         identifier = self.get_identification()
-        # print("Identifier:", identifier)
 
         # Retrieving the number of inputs and outputs from the identification string by using the second entry
         # "HVMiioo" where i is the input number and oo is the output number
@@ -122,422 +122,285 @@ class Device(EmptyDevice):
         n_outputs = int(identifier.split(",")[1][5:7])
 
         # available channels as defined by mb-Technologies using a letter from A-L followed by a number from 1 to 12
-        self.available_channels = [f"{letter}{i}" for letter in list(string.ascii_uppercase[:n_inputs])
-                                   for i in range(1, n_outputs+1)]
+        self.available_channels = [
+            f"{letter}{i}" for letter in list(string.ascii_uppercase[:n_inputs]) for i in range(1, n_outputs + 1)
+        ]
         # available channels in the format as used by Keysight supported for compatibility reasons
-        self.available_channels_5digit = [f"1{j:02d}{i:02d}" for j in range(1, n_inputs+1)
-                                          for i in range(1, n_outputs+1)]
+        self.available_channels_5digit = [
+            f"1{j:02d}{i:02d}" for j in range(1, n_inputs + 1) for i in range(1, n_outputs + 1)
+        ]
 
-    def initialize(self):
+    def initialize(self) -> None:
+        """Check the discharge time, reset the matrix and lock the cover."""
+        try:
+            self.discharge_time = float(self.discharge_time)
+        except ValueError:
+            msg = f"Discharge time in s '{self.discharge_time}' must be a number."
+            raise ValueError(msg) from None
 
         self.reset()
-        self.get_operation_complete()
-        
-        cover_state = self.get_cover_state()
-        
-        if cover_state == 0:
-            msg = "Cover is open. Please close the cover"
-            raise Exception(msg)
-            
-        if cover_state == 1:
-            self.lock_cover()
-            
-            starttime = time.time()
-            
-            while True:
-            
-                if time.time() - starttime > 10:
-                    msg = "Unable to lock the cover before timeout. Please check the cover."
-                    raise Exception(msg)
-                    
-                cover_state = self.get_cover_state()
-                
-                if cover_state == 2:
-                    break
+        self._operation_complete()
 
-                time.sleep(0.5)
-            
-    def deinitialize(self):
-    
         cover_state = self.get_cover_state()
-        if cover_state == 2:
+
+        if cover_state == COVER_OPEN:
+            msg = "Cover is open. Please close the cover"
+            raise RuntimeError(msg)
+
+        if cover_state == COVER_CLOSED:
+            self.lock_cover()
+
+            start_time = time.time()
+            while self.get_cover_state() != COVER_LOCKED:
+                if time.time() - start_time > COVER_LOCK_TIMEOUT_S:
+                    msg = "Unable to lock the cover before timeout. Please check the cover."
+                    raise TimeoutError(msg)
+                time.sleep(COVER_POLL_S)
+
+    def deinitialize(self) -> None:
+        """Unlock the cover."""
+        if self.get_cover_state() == COVER_LOCKED:
             self.unlock_cover()
 
-    def configure(self):
-
-        self.set_connection_rule_free(rule=True)  # multiple connections are possible
+    def configure(self) -> None:
+        """Allow multiple connections per input and enable the resistance box if selected."""
+        self.set_connection_rule_free(free_rule=True)  # multiple connections are possible
 
         if self.use_resistance_box:
             self.enable_resistance_box(True)
-            self.get_operation_complete()
+            self._operation_complete()
 
-    def unconfigure(self):
+    def unconfigure(self) -> None:
+        """Discharge if selected, short the resistance box and open all channels."""
         if self.use_discharge:
             self.set_discharge_mode(True)
-            self.get_operation_complete()
+            self._operation_complete()
 
             time.sleep(float(self.discharge_time))
 
             self.set_discharge_mode(False)
-            self.get_operation_complete()
+            self._operation_complete()
 
         if self.use_resistance_box:
             self.enable_resistance_box(False)
-            self.get_operation_complete()
+            self._operation_complete()
 
         self.open_all_channels()
-        self.get_operation_complete()
+        self._operation_complete()
 
-    def apply(self):
+    def apply(self) -> None:
+        """Open all channels and close the channels of the sweep value; '0' keeps all channels open."""
         self.value = str(self.value)
 
         self.open_all_channels()
 
         # "0" is not part of the communication protocol but can be used to keep all channels open
         if self.value.strip(" ") != "0":
-
             self.close_channel(self.value)
 
             # we do not wait in 'reach' phase to make sure all channels are closed before any other device can apply
             # a voltage for example
-            self.get_operation_complete()
+            self._operation_complete()
 
-            # print(self.is_channel_closed(self.value))  # does not work with COM communication
+    def call(self) -> list[str]:
+        """Return the channels."""
+        return [self.value]
 
-            # for testing purposes
-            # will be later removed/commented when driver is working
-            # print("Closed channels: ", self.is_channel_closed(self.value))
-            # print("Closed channels: ", self.get_closed_channels())
-
-    def call(self):
-        return self.value
-        
-    """ here, convenience functions start """
-
-    @staticmethod
-    def split_list(list_, chunk_size=50):
-        """This method returns chunks of a list to be processed.
-        """
-        for i in range(0, len(list_), chunk_size):
-            yield list_[i:i + chunk_size]
-
-    def check_connections(self, connections):
-
+    def check_connections(self, connections: str | Sequence[str]) -> list[str]:
+        """Return the channels of a string or a list, or raise if they are not all available in the same format."""
         if isinstance(connections, str):
-            connections = connections.replace(" ", "").replace(";", ",").replace(":", ",")
-            connections = connections.split(",")
+            connections = connections.replace(" ", "").replace(";", ",").replace(":", ",").split(",")
+        connections = list(connections)
 
-        if all([x in self.available_channels_5digit for x in connections]):  # 5 digits
+        if all(x in self.available_channels_5digit for x in connections):  # 5 digits
             return connections
-        elif all([x in self.available_channels for x in connections]):  # 2 digits - alphanumeric
+        if all(x in self.available_channels for x in connections):  # 2 digits - alphanumeric
             return connections
-        else:
-            mag = "Channel configuration has wrong format"
-            raise ValueError(msg)
+        msg = "Channel configuration has wrong format"
+        raise ValueError(msg)
 
-    def get_identification(self):
-        """Queries identification string.
+    # --- Internal helpers ---
 
-        Returns:
-            answer (manufacturer, model number, serial number, hardware version, software version)
-        """
-        self.port.write("*IDN?")
-        answer = self.port.read()
-        return answer
-    
-    def get_operation_complete(self):
-        """Waits until all pending operations are complete then returns 1.
+    def _write(self, cmd: str) -> None:
+        """Send a command and read its return message, which is not sent on GPIB."""
+        self.port.write(cmd)
+        if not self.port_string.startswith("GPIB"):
+            self.port.read()
 
-        Returns:
-            bool: True if operation complete finished. Otherwise it will timeout.
-        """
-        self.port.write("*OPC?")
-        return self.port.read() == "1"
+    def _query(self, cmd: str) -> str:
+        """Send a query and return the answer."""
+        self.port.write(cmd)
+        return self.port.read()
 
+    def _operation_complete(self) -> bool:
+        """Wait until all pending operations are complete."""
+        return self._query("*OPC?") == "1"
+
+    def _channel_states(self, query: str, channels: str | Sequence[str]) -> list[int]:
+        """Return the states 1 or 0 of channels, queried in chunks as e.g. the GPIB buffer is too small for all."""
+        states = []
+        for chunk in split_list(self.check_connections(channels)):
+            states += [int(x) for x in self._query(f"{query} {','.join(chunk)}").split(" ")]
+        return states
+
+    def _set_digital_output(self, pin: int) -> None:
+        """Set the given IO line as output."""
+        self._write(f"DIG:OUT {int(pin)}")
+
+    def _set_digital_output_value(self, pin: int, value: int) -> None:
+        """Set an output pin of the IO line to high (1) or low (0)."""
+        self._write(f"DIG {int(pin)},{int(value)}")
+
+    # --- Commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification: manufacturer, model number, serial number, hardware and software version."""
+        return self._query("*IDN?")
+
+    @command(returns=("operation_complete",), reads="state")
+    def get_operation_complete(self) -> bool:
+        """Wait until all pending operations are complete, then return True; otherwise it times out."""
+        return self._operation_complete()
+
+    @command(kind="run")
     def reset(self) -> None:
-        """Resets the instrument and opens all relays."""
-        self.port.write("*RST")
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
+        """Reset the instrument and open all relays."""
+        self._write("*RST")
 
+    @command(kind="run")
     def start_self_test(self) -> None:
-        """Starts execution of the relay matrix self-test.
+        """Start the relay matrix self-test; it does not wait for the end. Use run_self_test for a full test.
 
-        Depending on the matrix size the test may take up to
-        1 minute to finish. Disconnect all measurement cables before starting the self-test! The test may fail if cables
-         are connected.
-        This function onls starts the test, but does not wait for its end and does not return any success message.
-        Use run_self_test to perform a full test.
+        Depending on the matrix size the test may take up to 1 minute. Disconnect all measurement cables before
+        starting the self-test! The test may fail if cables are connected.
         """
-        self.port.write("*TST")
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
+        self._write("*TST")
 
-    def get_self_test_result(self) -> None:
-        """Queries the result of the relay matrix self-test that was triggerd with start_self_test
+    @command(returns=("self_test_result",), reads="state")
+    def get_self_test_result(self) -> str:
+        """Return the result of the self-test: '0' passed, or the number of failing relays and their list."""
+        return self._query("*TST?")
 
-        Response: 
-        0 Self-test passed 
-        n (relay, …) Self-test failed , n=number of failing relays, list of failing relays follows 
-        """
-        self.port.write("*TST?")
-        return self.port.read()
-
+    @command(returns=("self_test_result",), reads="state")
     def run_self_test(self) -> str:
-        """Performs a full self test by combining start_self_test and get_self_test_result
+        """Start the self-test, wait until it is finished and return its result."""
+        self._write("*TST")
+        self._operation_complete()
+        return self._query("*TST?")
 
-        """
-        self.start_self_test()
-        self.get_operation_complete()
-        return self.get_self_test_result()
-
+    @command(kind="run")
     def set_remote(self) -> None:
-        """Set device to remote mode which disables the keyboard.
-        """
-        self.port.write("*REM")
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
+        """Set the device to remote mode, which disables the keyboard."""
+        self._write("*REM")
 
+    @command(kind="run")
     def set_local(self) -> None:
-        """
-        Set device to remote mode which enabled the keyboard.
-        """
+        """Set the device to local mode, which enables the keyboard."""
+        self._write("*LOC")
 
-        self.port.write("*LOC")
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
+    @command(kind="run")
+    def open_all_channels(self) -> None:
+        """Open all relays."""
+        self._write("OPEN ALL")
 
-    def open_all_channels(self):
-        """
-        This function opens all relays.
+    @command
+    def close_channel(self, channels_to_close: str | list[str]) -> None:
+        """Close the given channels, a string like 'A1, B2' or '10101, 10202' or a list of strings."""
+        self._write(f"CLOS {','.join(self.check_connections(channels_to_close))}")
 
-        Returns:
-            None
-        """
-        self.port.write("OPEN ALL")
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
+    @command
+    def open_channel(self, channels_to_open: str | list[str]) -> None:
+        """Open the given channels, a string like 'A1, B2' or '10101, 10202' or a list of strings."""
+        self._write(f"OPEN {','.join(self.check_connections(channels_to_open))}")
 
-    def close_channel(self, channels):
-        """This function closes given channel string.
+    @command(returns=("closed",), reads="state")
+    def is_channel_closed(self, channels: str | list[str]) -> list[int]:
+        """Return for each of the given channels 1 if it is closed, 0 if it is open."""
+        return self._channel_states(":CLOS?", channels)
 
-        Args:
-            channels: string or list of strings
+    @command(returns=("open",), reads="state")
+    def is_channel_open(self, channels: str | list[str]) -> list[int]:
+        """Return for each of the given channels 1 if it is open, 0 if it is closed."""
+        return self._channel_states(":OPEN?", channels)
 
-        Returns:
-            None
-        """
+    @command(returns=("closed_channels",), reads="state")
+    def get_closed_channels(self) -> list[str]:
+        """Return all closed channels."""
+        states = self._channel_states(":CLOS?", self.available_channels)
+        return [channel for channel, state in zip(self.available_channels, states, strict=False) if state]
 
-        channels = self.check_connections(channels)
-        self.port.write('CLOS %s' % ",".join(channels))
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
-    
-    def open_channel(self, channels) -> None:
-        """This function opens the given channels.
+    @command(returns=("open_channels",), reads="state")
+    def get_open_channels(self) -> list[str]:
+        """Return all open channels."""
+        states = self._channel_states(":OPEN?", self.available_channels)
+        return [channel for channel, state in zip(self.available_channels, states, strict=False) if state]
 
-        Args:
-            channels: string or list of strings
+    @command
+    def set_connection_rule_free(self, free_rule: bool = True) -> None:
+        """Set the connection rule: True free, an input can connect to several outputs; False single output only."""
+        self._write("CONN:RULE ALL,FREE" if free_rule else "CONN:RULE ALL,SROU")
 
-        Returns:
-            None
-        """
+    @command(returns=("relay_cycle_counts",), reads="state")
+    def get_relay_cycle_counts(self, channels: str | list[str]) -> list[str]:
+        """Return the number of relay switch cycles of the given channels."""
+        return self._query(f"SYST:STA:REL? {','.join(self.check_connections(channels))}").split(" ")
 
-        channels = self.check_connections(channels)
+    @command
+    def set_discharge_mode(self, discharge_mode: bool) -> None:
+        """Switch the discharge mode on (True or 1) or off (False or 0)."""
+        self._write(f"ROUT:DIS {int(discharge_mode)}")
 
-        self.port.write('OPEN %s' % ",".join(channels))
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
-    
-    def is_channel_closed(self, channels):
-        """Queries the close status of the relays specified in the list. Queries are sent in chunks as the e.g. the GPIB
-        buffer is not large enough to process all possible channels for some switching matrices
-
-        Returns:
-            list of integer: 1 means closed, 0 means open
-        """
-
-        channels = self.check_connections(channels)
-
-        closed_channels = []
-        for chunk in self.split_list(channels):
-            self.port.write(":CLOS? %s" % ",".join(chunk))
-            answer = self.port.read()
-            closed_channels += list(map(int, answer.split(" ")))
-        return closed_channels
-
-    def is_channel_open(self, channels):
-        """Queries the close status of the relays specified in the list. Queries are sent in chunks as the e.g.
-        the GPIB buffer is not large enough to process all possible channels for some switching matrices
-
-        Returns:
-            list of integer: 1 means open, 0 means closed
-        """
-
-        channels = self.check_connections(channels)
-
-        open_channels = []
-        for chunk in self.split_list(channels):
-            self.port.write(":OPEN? %s" % ",".join(chunk))
-            answer = self.port.read()
-            open_channels += list(map(int, answer.split(' ')))
-        return open_channels
-
-    def get_closed_channels(self):
-        """Convenience function to query all open channels
-        """
-        all_channels = self.is_channel_closed(self.available_channels)
-        closed_channels = []
-
-        for i, channel in enumerate(self.available_channels):
-            if all_channels[i]:
-                closed_channels.append(channel)
-
-        return closed_channels
-
-    def get_open_channels(self):
-        """Convenience function to query all open channels
-        """
-        all_channels = self.is_channel_open(self.available_channels)
-
-        open_channels = []
-        for i, channel in enumerate(self.available_channels):
-            if all_channels[i]:
-                open_channels.append(channel)
-
-        return open_channels
-
-    def set_connection_rule_free(self, rule=True) -> None:
-        """Sets the connection rule
-
-        Args:
-            rule: bool
-                True -> free: an input port can connect to multiple output ports
-                False -> single: an input port can connect to one output port only
-        """
-        if rule:
-            self.port.write("CONN:RULE ALL,FREE")
-        else:
-            self.port.write("CONN:RULE ALL,SROU")
-
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
-
-    def get_relay_cycle_counts(self, channels):
-        """Queries the number of relay switch cycles for the given channels.
-        """
-        channels = self.check_connections(channels)
-
-        self.port.write("SYST:STA:REL? %s" % channels)
-        answer = self.port.read()
-        return answer.split(" ")
-    
-    def set_discharge_mode(self, mode) -> None:
-        """Set discharge mode
-
-        Args:
-            mode: int (bool) being 0 (False) or 1 (True)
-        """
-        self.port.write("ROUT:DIS %i" % int(mode))
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
-
+    @command(returns=("discharge_mode",), reads="setpoint")
     def get_discharge_mode(self) -> int:
-        self.port.write("ROUT:DIS?")
-        answer = int(self.port.read())
-        return answer
+        """Return the discharge mode, 1 on or 0 off."""
+        return int(self._query("ROUT:DIS?"))
 
-    def enable_resistance_box(self, state=True) -> None:
-        """Enable the resistance in an add-on resistance box that is controlled via output pin 1
+    @command
+    def enable_resistance_box(self, resistance_box_on: bool = True) -> None:
+        """Set the resistor of an add-on resistance box at output pin 1: True 300 kOhm, False shorted (0 Ohm)."""
+        self._set_digital_output(1)
+        self._set_digital_output_value(1, int(resistance_box_on))
 
-        Args:
-            state: bool or int
-                False or 0: short the resistor (0 Ohm)
-                True or 1: set the resistor (300 kOhm)
+    @command
+    def set_digital_output_value(self, pin: int, digital_output_value: int) -> None:
+        """Set an output pin of the IO line to high (1 or True) or low (0 or False)."""
+        self._set_digital_output_value(pin, int(digital_output_value))
 
-        """
-        self.set_digital_output(1)
-        self.set_digital_output_value(1, int(state))
+    @command
+    def set_digital_output(self, output_pin: int) -> None:
+        """Set the given IO line as output."""
+        self._set_digital_output(output_pin)
 
-    def set_digital_output_value(self, pin, mode):
-        """Set a output pin of the IO line to high (True) or low (False)
+    @command(returns=("serial_number",), reads="state")
+    def get_serial_number(self, board: int) -> list[str]:
+        """Return serial number and date of a board: 1-12 relay board, 101 logic, 102 power, 103 display, 104 back."""
+        return self._query(f"SYSTEM:BOARD:SERIAL? {board}").split(",")
 
-        Args:
-            pin: int -> number of the digital IO line
-            mode: int, bool -> High (1 or True), Low (0 or False
-        """
-        self.port.write("DIG %i,%i" % (int(pin), int(mode)))
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
+    @command(returns=("cover_state",), reads="state")
+    def get_cover_state(self) -> int:
+        """Return the cover state: 0 open, 1 closed, 2 locked."""
+        return int(self._query("COVER?"))
 
-    def set_digital_output(self, pin):
-        """Set the given IO line as outputs.
-
-        Args:
-            pin: int, number of the digital IO line
-        """
-        self.port.write("DIG:OUT %i" % int(pin))
-        if not self.port_string.startswith("GPIB"):
-            self.port.read()
-
-    def get_serial_number(self, board):
-        """Returns the serial number depending on the board.
-
-        board:
-        1 to 12 Relay board
-        101 Logic board
-        102 Power board
-        103 Display board
-        104 Backplane board
-
-        Args:
-            board: number of the board
-
-        Returns:
-            string: serial number
-            string: date
-        """
-
-        self.port.write("SYSTEM:BOARD:SERIAL? %s" % str(board))
-        answer = self.port.read().split(",")
-        return answer
-        
-    def get_cover_state(self):
-    
-        self.port.write("COVER?")
-        return int(self.port.read())
-        
-    def lock_cover(self):
-        
+    @command(kind="run")
+    def lock_cover(self) -> None:
+        """Lock the cover."""
         self.port.write("COV:LOCK")
-        
-    def unlock_cover(self):
-        
+
+    @command(kind="run")
+    def unlock_cover(self) -> None:
+        """Unlock the cover."""
         self.port.write("COV:UNLOCK")
-    
 
-    def get_error(self):
-        """Errors are saved in a temporary storage. This command queries the first error in the list.
-        The error is then removed from the list. The error list is cleared at power - on and when executing
-        the *RST command.
-        """
+    @command(returns=("error",), reads="state")
+    def get_error(self) -> str:
+        """Return the first error of the error list and remove it; the list is cleared at power-on and by *RST."""
+        return self._query(":SYST:ERR?")
 
-        self.port.write(":SYST:ERR?")
-        return self.port.read()
-
-    def get_all_errors(self):
-
-        while True:
-            error = self.get_error()
-            if error == "0,No error":
-                break
-            print(error)
-
-
-if __name__ == "__main__":
-    device = Device()
-    cmd = "A1, D4, A8"
-    print(cmd, device.check_connections(cmd))
-    cmd = "10101", "10201", "20101"  # triggers exception
-    print(cmd, device.check_connections(cmd))
-    
+    @command(returns=("errors",), reads="state")
+    def get_all_errors(self) -> list[str]:
+        """Return all errors of the error list and clear it."""
+        errors = []
+        while (error_message := self._query(":SYST:ERR?")) != NO_ERROR:
+            errors.append(error_message)
+        return errors

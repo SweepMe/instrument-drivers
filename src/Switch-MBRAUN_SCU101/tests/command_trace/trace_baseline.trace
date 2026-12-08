@@ -1,0 +1,37 @@
+# driver: Switch-MBRAUN_SCU101
+# parameter: SweepMode = 'State'
+# parameter: Modbus address = '1'
+# parameter: Shutter number = '1'
+# parameter: State at start = 'As is'
+# parameter: State at end = 'Closed'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-MBRAUN_SCU101'
+parameters	O	variables=['State', 'Open']
+parameters	O	units=['', '']
+connect	C	Instrument('COM3', 1, close_port_after_each_call=False, debug=False)
+connect	S	Instrument().serial.timeout = 1
+connect	S	Instrument().serial.baudrate = 19200
+connect	S	Instrument().serial.parity = 'E'
+configure	C	Instrument().read_register(0, 0, functioncode=4)
+p1.apply	C	Instrument().read_register(1, 0, functioncode=4)
+p1.apply	C	Instrument().write_register(1, 1, functioncode=6)
+p1.apply	C	Instrument().write_register(1, 5, functioncode=6)
+p1.reach	C	Instrument().read_register(0, 0, functioncode=4)
+p1.measure	C	Instrument().read_register(0, 0, functioncode=4)
+p1.call	V	['Open', True]
+p2.apply	C	Instrument().read_register(1, 0, functioncode=4)
+p2.apply	C	Instrument().write_register(1, 2, functioncode=6)
+p2.apply	C	Instrument().write_register(1, 6, functioncode=6)
+p2.reach	C	Instrument().read_register(0, 0, functioncode=4)
+p2.measure	C	Instrument().read_register(0, 0, functioncode=4)
+p2.call	V	['Closed', False]
+unconfigure	C	Instrument().read_register(0, 0, functioncode=4)
+disconnect	C	Instrument().serial.close()

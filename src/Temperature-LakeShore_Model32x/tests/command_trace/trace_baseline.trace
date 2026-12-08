@@ -1,0 +1,51 @@
+# driver: Temperature-LakeShore_Model32x
+# parameter: SweepMode = 'Temperature'
+# parameter: TemperatureUnit = 'K'
+# parameter: HeaterRange = 'High'
+# parameter: ZeroPowerAfterSweep = True
+# parameter: IdleTemperature = ''
+# parameter: MeasureT = True
+# parameter: ReachT = True
+# parameter: Rate = '2.5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Sensor = ''
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: Port = 'COM6'
+# parameter: Device = 'Temperature-LakeShore_Model32x'
+parameters	O	variables=['Temperature', 'Power']
+parameters	O	units=['K', '%']
+port	P	EOL='\\r\\n'
+port	P	baudrate=1200
+port	P	bytesize=7
+port	P	delay=0.5
+port	P	parity='O'
+port	P	timeout=5
+initialize	W	*IDN?
+initialize	R	LSCI,MODEL321,0,1.0
+configure	W	RAMPR 2.50
+configure	W	RAMP 1
+configure	W	CUNI K
+p1.apply	W	RANG 3
+p1.apply	W	SETP 300.000
+p1.read_result	W	CDAT?
+p1.read_result	R	295.123
+p1.read_result	W	HEAT?
+p1.read_result	R	12.5
+p1.call	V	[295.123, 12.5]
+p2.apply	W	RANG 3
+p2.apply	W	SETP 310.000
+p2.read_result	W	CDAT?
+p2.read_result	R	295.123
+p2.read_result	W	HEAT?
+p2.read_result	R	12.5
+p2.call	V	[295.123, 12.5]
+unconfigure	W	RANG 0
+deinitialize	W	RANG 0

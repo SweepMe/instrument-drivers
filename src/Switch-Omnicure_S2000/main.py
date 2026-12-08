@@ -5,7 +5,7 @@
 
 # MIT License
 
-# Copyright (c) 2020-2021 Axel Fischer (sweep-me.net)
+# Copyright (c) 2020-2026 SweepMe! GmbH (sweep-me.net)
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,320 +25,267 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# SweepMe! device class
-# Type: Switch
-# Device: Omnicure S2000
 
-import os, sys
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Omnicure S2000
+
+from __future__ import annotations
+
 import time
+from typing import Any
 
-from EmptyDeviceClass import EmptyDevice
-from ErrorMessage import error
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+COMMAND_ATTEMPTS = 5
+READ_ATTEMPTS = 3
+IRIS_WAIT_S = 0.2
+COMMAND_WAIT_S = 0.02
+LAMP_POLL_S = 1
+# the iris level must be sent 10 times to change the initial properties
+IRIS_RESET_REPEATS = 10
+MAXIMUM_IRIS_LEVEL = 100
+
+# Expected answer of each command; "integer" means any integer. A command is checked against the first key that it
+# contains, so the order matters.
+COMMAND_ANSWERS = {
+    "CONN": "READY",  # connect
+    "DCON": "CLOSED",  # disconnect
+    "LOC": "Received",  # lock
+    "ULOC": "Received",  # unlock
+    "CLR": "Received",
+    "GUS": "integer",  # get status
+    "RUN": "Received",
+    "OPN": "Received",  # open shutter
+    "CLS": "Received",  # close shutter
+    "TON": "Received",  # turn on lamp
+    "TOF": "Received",  # turn off lamp
+    "GLH": "integer",
+    "CLH": "integer",
+    "GIL": "integer",  # get iris level (0% - 100%)
+    "CLC": "Done",
+    "GTM": "integer",
+    "VEB": "integer",  # software version of the mainboard
+    "VIO": "integer",  # software version of the i/o board
+    "GSN": "integer",  # serial number
+    "GLG": "integer",  # light guide diameter
+    "GPW": "integer",
+    "GIR": "integer",
+    "GIM": "integer",
+    "GMP": "integer",
+    "SIL": "Received",  # set iris level n, an integer with 0 < n <= 100
+    "STM": "Received",
+    "SPW": "Received",
+    "SIR": "Received",
+    "GPM": "integer",
+    "SPM": "integer",
+}
+
+# bits of the status answer to GUS, from the least significant bit
+STATUS_BITS = [
+    "AlarmOn",
+    "LampOn",
+    "ShutterOpen",
+    "ShutterFault",
+    "LampReady",
+    "LockOn",
+    "Calibration",
+    "ExposureFault",
+]
+
+
+def _crc8_maxim_table() -> tuple[int, ...]:
+    """Return the lookup table of the reflected CRC-8/MAXIM checksum that the Omnicure S2000 uses."""
+    table = []
+    for index in range(256):
+        crc = index
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0x8C if crc & 1 else crc >> 1
+        table.append(crc)
+    return tuple(table)
+
+
+CRC_TABLE = _crc8_maxim_table()
+
+
+def calculate_crc(message: str) -> str:
+    """Return the checksum of a message as two hexadecimal digits."""
+    checksum = 0x00
+    for character in message:
+        checksum = CRC_TABLE[checksum & 0xFF ^ ord(character) & 0xFF]
+    return f"{checksum:02X}"
+
 
 class Device(EmptyDevice):
+    """Driver for the Omnicure S2000 UV curing lamp; the sweep value is the iris level in %."""
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Define the port and the variables."""
+        super().__init__()
+
         self.shortname = "S2000"
-        self.command_attempts = 5
+        self.command_attempts = COMMAND_ATTEMPTS
         self.variables = ["Intensity"]
         self.units = ["%"]
-        self.plottype = [True]  # True to plot data
-        self.savetype = [True]  # True to save data
-         
+        self.plottype = [True]
+        self.savetype = [True]
+
         self.port_manager = True
         self.port_types = ["COM"]
-        self.port_properties = { "timeout" : 1,
-                                 "baudrate": 19200,
-                                 "EOL": "\r",
-                                 "Exception": False, 
-                               }
-                               
-        self.command_dictionary = { "CONN": "READY",
-                                    "DCON": "CLOSED",
-                                    "LOC": "Received",
-                                    "ULOC": "Received",
-                                    "CLR": "Received",
-                                    "GUS": "integer",
-                                    "RUN": "Received",
-                                    "OPN": "Received",
-                                    "CLS": "Received",
-                                    "TON": "Received",
-                                    "TOF": "Received",
-                                    "GLH": "integer",
-                                    "CLH": "integer",
-                                    "GIL": "integer",
-                                    "CLC": "Done",
-                                    "GTM": "integer",
-                                    "VEB": "integer",
-                                    "VIO": "integer",
-                                    "GSN": "integer",
-                                    "GLG": "integer",
-                                    "GPW": "integer",
-                                    "GIR": "integer",
-                                    "GIM": "integer",
-                                    "GMP": "integer",
-                                    "SIL": "Received",
-                                    "STM": "Received",
-                                    "SPW": "Received",
-                                    "SIR": "Received",
-                                    "GPM": "integer",
-                                    "SPM": "integer",
-                                    }                       
-        """
-        VEB # get software version from mainboard
-        VIO # get software version from i/o board
-        GSN # get serial number
-        GLG # get light guide diameter
-        LOC # lock
-        ULOC # unlock
-        
-        DCON # disconnect
-        
-        SILn # set iris level n must be an integer number 0 < n <= 100
-        TON # Turn on light
-        TOF # Turn off light
-        GIL # Get iris level (0% - 100%)
-        OPN # Open shutter
-        
-        CLS # Close shutter
-        """   
+        self.port_properties = {
+            "timeout": 1,
+            "baudrate": 19200,
+            "EOL": "\r",
+            "Exception": False,
+        }
 
-        
-    def set_GUIparameter(self):
-        
-        GUIparameter = {
-                        "SweepMode" : ["Intensity in %"],
-                        "Shutdown lamp": False,
-                        }
-                        
-        return GUIparameter
-    
+        self.command_dictionary = COMMAND_ANSWERS
 
-    def get_GUIparameter(self, parameter={}):
-        self.port_str = parameter["Port"]
-        self.shutdown_lamp = parameter["Shutdown lamp"]
-        
-    def connect(self):
-        if ("OmnicureS2000" + self.port_str) in self.device_communication:
-            if not self.device_communication["OmnicureS2000" + self.port_str]:
-                self.sendCommand("CONN")
-                self.device_communication["OmnicureS2000" + self.port_str] = True
-        else:
-            self.sendCommand("CONN")
-            self.device_communication["OmnicureS2000" + self.port_str] = True
-        
-        
-        #self.port.write('CONN18') # or self.sendCommand("CONN")  
-        #answer = self.port.read()
-        #if answer.startswith("READY0A"):
-        #    print("Connection to Omnicure S2000 established")
-            
-            
-        # self.sendCommand('LOC') # lock
-    
-        
-    def initialize(self):
-            
-         
-        self.sendCommand("VEB")   
-        self.sendCommand("VIO")   
-        self.sendCommand("GSN")
-        
-        while True:
-            if self.get_status()["LampOn"]:
-                print("Lamp is on!")
-                break
-            else:
-                self.sendCommand("TON")
-                print("Turn on Lamp.")
-                time.sleep(1)
-        
-        print("waiting for Lamp!")
-        while True:
-            if self.get_status()["LampReady"]:
-                print("lamp ready!")
-                break
-            else:
-                time.sleep(1)
-        #self.sendCommand("GLG")   
-        
-        
-    # def poweron(self):
-        # self.sendCommand("TON") 
-    
-    # def poweroff(self):
-        # self.sendCommand("TOF") 
-         
-    def deinitialize(self):
-        if ("OmnicureS2000" + self.port_str) in self.device_communication:
-            if self.device_communication["OmnicureS2000" + self.port_str]:
-                for i in range(10):             # needs to be send 10x to change initial properties
-                    self.sendCommand("SIL1")
-                
-                if self.get_status()["ShutterOpen"]:
-                    self.sendCommand("CLS")
-                    print("omnicure shutter closing...")
-                    if self.get_status()["ShutterOpen"]:
-                        print("Omnicure shutter still open!!!")
-                    else:
-                        print("Omnicure shutter closed!")
-                
-                if self.get_status()["LampOn"] and self.shutdown_lamp:
-                    self.sendCommand("TOF")
-                    print("Lamp turning off...")
-                    if self.get_status()["LampOn"]:
-                        print("Lamp still on!!!")
-                    else:
-                        print("Lamp off.")
-                    
-                
-                self.sendCommand("DCON")
-                self.device_communication["OmnicureS2000" + self.port_str] = False
-                print("Omnicure disconnected.")
-        else:
-            print("Omnicure not found in ports!")
-        
-    def disconnect(self):
-        pass
-        #self.sendCommand("DCON")  
+        self.port_str: str = ""
+        self.shutdown_lamp: bool = False
+        self.iris_level: int = 0
 
-          
-    def apply(self):
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "SweepMode": ["Intensity in %"],
+            "Shutdown lamp": False,
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the port and whether the lamp is turned off at the end."""
+        self.port_str = str(parameters.get("Port", ""))
+        self.shutdown_lamp = bool(parameters.get("Shutdown lamp", False))
+
+    @property
+    def _connection_key(self) -> str:
+        """Return the key under which the connection state is shared with other instances on the same port."""
+        return "OmnicureS2000" + self.port_str
+
+    def connect(self) -> None:
+        """Connect, unless another instance on the same port is connected already."""
+        if not self.device_communication.get(self._connection_key, False):
+            self._send_command("CONN")
+            self.device_communication[self._connection_key] = True
+
+    def initialize(self) -> None:
+        """Read versions and serial number, turn the lamp on and wait until it is ready."""
+        self._send_command("VEB")
+        self._send_command("VIO")
+        self._send_command("GSN")
+
+        while not self._status()["LampOn"]:
+            self._send_command("TON")
+            debug("Omnicure S2000: turn on lamp.")
+            time.sleep(LAMP_POLL_S)
+
+        debug("Omnicure S2000: waiting for lamp.")
+        while not self._status()["LampReady"]:
+            time.sleep(LAMP_POLL_S)
+
+    def deinitialize(self) -> None:
+        """Reset the iris level, close the shutter, turn the lamp off if selected and disconnect."""
+        if self._connection_key not in self.device_communication:
+            debug("Omnicure S2000 not found in ports.")
+            return
+        if not self.device_communication[self._connection_key]:
+            return
+
+        for _ in range(IRIS_RESET_REPEATS):
+            self._send_command("SIL1")
+
+        if self._status()["ShutterOpen"]:
+            self._send_command("CLS")
+            if self._status()["ShutterOpen"]:
+                debug("Omnicure S2000: shutter still open.")
+
+        if self._status()["LampOn"] and self.shutdown_lamp:
+            self._send_command("TOF")
+            if self._status()["LampOn"]:
+                debug("Omnicure S2000: lamp still on.")
+
+        self._send_command("DCON")
+        self.device_communication[self._connection_key] = False
+
+    def apply(self) -> None:
+        """Set the iris level."""
         self.iris_level = int(self.value)
         self.set_iris(self.iris_level)
-    
-        
-    def call(self):
-        return self.iris_level
-        
 
-    def sendCommand(self, cmd):
-        
-        csum = self.calculate_crc(cmd) 
-        sleep_time = 0.2 if "SIL" in cmd else 0.02          
-        
-        for i in range(self.command_attempts):
-            self.port.write(cmd + csum)
-            time.sleep(sleep_time)
+    def call(self) -> list[int]:
+        """Return the iris level."""
+        return [self.iris_level]
+
+    # --- Internal helpers ---
+
+    def _write_and_read(self, message: str, wait_time: float) -> str:
+        """Send a message and return the answer without its checksum; on a failed read the message is sent again."""
+        for _ in range(READ_ATTEMPTS):
+            self.port.write(message)
+            time.sleep(wait_time)
             try:
-                ans = self.port.read()[:-2] # empty the read buffer
-            except:
-                self.port.write(cmd + csum)
-                time.sleep(sleep_time)
-                try:
-                    ans = self.port.read()[:-2]
-                except:
-                    self.port.write(cmd + csum)
-                    time.sleep(sleep_time)
-                    try:
-                        ans = self.port.read()[:-2]
-                    except:
-                        print("Not able to send/read commands to/from Omnicure!")
-                        error()
-            
-            if self.check_command_answer(cmd, ans):
-                break
-            else:
-                if i==(self.command_attempts-1):
-                    print("Not able to receive correct answer")
-                        
-        return ans
-        
-        
-    def check_command_answer(self, cmd, ans):
-        for key in self.command_dictionary:
+                return self.port.read()[:-2]
+            except Exception:  # noqa: S112
+                continue
+        msg = "Not able to send/read commands to/from Omnicure S2000."
+        raise ConnectionError(msg)
+
+    def _is_answer_valid(self, cmd: str, answer: str) -> bool:
+        """Return whether the answer is the one expected for the command."""
+        for key, expected in self.command_dictionary.items():
             if key in cmd:
-                req_ans = self.command_dictionary[key]
-                if req_ans == "integer":
+                if expected == "integer":
                     try:
-                        int(ans)
-                        return True
+                        int(answer)
                     except ValueError:
-                        print("wrong answer received, expected integer, got: {}".format(ans))
+                        debug(f"Omnicure S2000: wrong answer received, expected integer, got: {answer}")
                         return False
-                else:
-                    if ans == req_ans:
-                        return True
-                    else:
-                        print("wrong answer received. Expected: {0} Got: {1}".format(req_ans, ans))
-                        return False
-    
-    def calculate_crc(self, msg):
-    
-        checksum = 0x00
-        for x in msg:
-            index = checksum & 0xFF ^ ord(x) & 0xFF
-            checksum = crcTable[index]
-        csum=hex(checksum)[2:].upper() 
-        if len(csum) == 1:
-            
-            csum = "0" + csum
-        return csum
-    
-    def get_status(self):
-        bit_str = '{0:08b}'.format(int(self.sendCommand("GUS")[:2]))[::-1]
-        #print(bit_str)
-        status_prop = {"AlarmOn": bit_str[0]==str(1), 
-                            "LampOn": bit_str[1]==str(1),
-                            "ShutterOpen": bit_str[2]==str(1),
-                            "ShutterFault": bit_str[3]==str(1),
-                            "LampReady": bit_str[4]==str(1),
-                            "LockOn": bit_str[5]==str(1),
-                            "Calibration": bit_str[6]==str(1),
-                            "ExposureFault": bit_str[7]==str(1),
-                            }
-        #print(status_prop)
-        return status_prop
-    
-    def set_iris(self, level):
-        if level < 0:
-            level = 0
-            
-        if level > 100:
-            level = 100
-            
+                    return True
+                if answer == expected:
+                    return True
+                debug(f"Omnicure S2000: wrong answer received. Expected: {expected} Got: {answer}")
+                return False
+        return False
+
+    def _send_command(self, cmd: str) -> str:
+        """Send a command with checksum until the expected answer is received, at most command_attempts times."""
+        message = cmd + calculate_crc(cmd)
+        wait_time = IRIS_WAIT_S if "SIL" in cmd else COMMAND_WAIT_S
+        answer = ""
+        for attempt in range(self.command_attempts):
+            answer = self._write_and_read(message, wait_time)
+            if self._is_answer_valid(cmd, answer):
+                break
+            if attempt == self.command_attempts - 1:
+                debug("Omnicure S2000: not able to receive correct answer.")
+        return answer
+
+    def _status(self) -> dict[str, bool]:
+        """Return the status bits by name."""
+        bits = f"{int(self._send_command('GUS')[:2]):08b}"[::-1]
+        return {name: bits[index] == "1" for index, name in enumerate(STATUS_BITS)}
+
+    # --- Commands ---
+
+    @command(returns=("status",), reads="state")
+    def get_status(self) -> dict[str, bool]:
+        """Return the status bits by name, e.g. LampOn, ShutterOpen and LampReady; see STATUS_BITS."""
+        return self._status()
+
+    @command
+    def set_iris(self, iris_level: int) -> None:
+        """Set the iris level in % and open the shutter; 0 closes the shutter instead. Values are limited to 0-100."""
+        level = min(max(int(iris_level), 0), MAXIMUM_IRIS_LEVEL)
+
         if level == 0:
-            if self.get_status()["ShutterOpen"]:
-                self.sendCommand("CLS")
-                print("omnicure shutter closed")
-                
-        else:   
-            if int(self.sendCommand("GIL")) != level:
-                self.sendCommand("SIL%i" % level)
-                print("Change iris level.")
-            
-            if self.get_status()["ShutterOpen"] == False:
-                self.sendCommand("OPN")
-                print("omnicure shutter opened")
-        
-            
-        
+            if self._status()["ShutterOpen"]:
+                self._send_command("CLS")
+            return
 
+        if int(self._send_command("GIL")) != level:
+            self._send_command(f"SIL{level}")
 
-# A specific table has been generated for the Omnicure S2000
-# http://www.sunshine2k.de/coding/javascript/crc/crc_js.html
-# CRC8_MAXIM
-# reflected lookup
-# exactly needed for Omnicure S2000
-                 
-crcTable = (   
-                0x00, 0x5E, 0xBC, 0xE2, 0x61, 0x3F, 0xDD, 0x83, 0xC2, 0x9C, 0x7E, 0x20, 0xA3, 0xFD, 0x1F, 0x41, 
-                0x9D, 0xC3, 0x21, 0x7F, 0xFC, 0xA2, 0x40, 0x1E, 0x5F, 0x01, 0xE3, 0xBD, 0x3E, 0x60, 0x82, 0xDC, 
-                0x23, 0x7D, 0x9F, 0xC1, 0x42, 0x1C, 0xFE, 0xA0, 0xE1, 0xBF, 0x5D, 0x03, 0x80, 0xDE, 0x3C, 0x62, 
-                0xBE, 0xE0, 0x02, 0x5C, 0xDF, 0x81, 0x63, 0x3D, 0x7C, 0x22, 0xC0, 0x9E, 0x1D, 0x43, 0xA1, 0xFF, 
-                0x46, 0x18, 0xFA, 0xA4, 0x27, 0x79, 0x9B, 0xC5, 0x84, 0xDA, 0x38, 0x66, 0xE5, 0xBB, 0x59, 0x07, 
-                0xDB, 0x85, 0x67, 0x39, 0xBA, 0xE4, 0x06, 0x58, 0x19, 0x47, 0xA5, 0xFB, 0x78, 0x26, 0xC4, 0x9A, 
-                0x65, 0x3B, 0xD9, 0x87, 0x04, 0x5A, 0xB8, 0xE6, 0xA7, 0xF9, 0x1B, 0x45, 0xC6, 0x98, 0x7A, 0x24, 
-                0xF8, 0xA6, 0x44, 0x1A, 0x99, 0xC7, 0x25, 0x7B, 0x3A, 0x64, 0x86, 0xD8, 0x5B, 0x05, 0xE7, 0xB9, 
-                0x8C, 0xD2, 0x30, 0x6E, 0xED, 0xB3, 0x51, 0x0F, 0x4E, 0x10, 0xF2, 0xAC, 0x2F, 0x71, 0x93, 0xCD, 
-                0x11, 0x4F, 0xAD, 0xF3, 0x70, 0x2E, 0xCC, 0x92, 0xD3, 0x8D, 0x6F, 0x31, 0xB2, 0xEC, 0x0E, 0x50, 
-                0xAF, 0xF1, 0x13, 0x4D, 0xCE, 0x90, 0x72, 0x2C, 0x6D, 0x33, 0xD1, 0x8F, 0x0C, 0x52, 0xB0, 0xEE, 
-                0x32, 0x6C, 0x8E, 0xD0, 0x53, 0x0D, 0xEF, 0xB1, 0xF0, 0xAE, 0x4C, 0x12, 0x91, 0xCF, 0x2D, 0x73, 
-                0xCA, 0x94, 0x76, 0x28, 0xAB, 0xF5, 0x17, 0x49, 0x08, 0x56, 0xB4, 0xEA, 0x69, 0x37, 0xD5, 0x8B, 
-                0x57, 0x09, 0xEB, 0xB5, 0x36, 0x68, 0x8A, 0xD4, 0x95, 0xCB, 0x29, 0x77, 0xF4, 0xAA, 0x48, 0x16, 
-                0xE9, 0xB7, 0x55, 0x0B, 0x88, 0xD6, 0x34, 0x6A, 0x2B, 0x75, 0x97, 0xC9, 0x4A, 0x14, 0xF6, 0xA8, 
-                0x74, 0x2A, 0xC8, 0x96, 0x15, 0x4B, 0xA9, 0xF7, 0xB6, 0xE8, 0x0A, 0x54, 0xD7, 0x89, 0x6B, 0x35,
-            )
+        if not self._status()["ShutterOpen"]:
+            self._send_command("OPN")

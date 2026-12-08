@@ -1,0 +1,49 @@
+# driver: Temperature-LakeShore_Model33x
+# parameter: SweepMode = 'Temperature'
+# parameter: Channel = 1
+# parameter: TemperatureUnit = '°C'
+# parameter: Sensor = 'A'
+# parameter: HeaterRange = 'Medium'
+# parameter: ZeroPowerAfterSweep = True
+# parameter: IdleTemperature = ''
+# parameter: MeasureT = True
+# parameter: ReachT = True
+# parameter: Rate = '2.5'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: Port = 'GPIB0::12::INSTR'
+# parameter: Device = 'Temperature-LakeShore_Model33x'
+parameters	O	variables=['Temperature', 'Power']
+parameters	O	units=['°C', '%']
+port	P	EOL='\\r\\n'
+port	P	baudrate=57600
+port	P	bytesize=7
+port	P	delay=0.01
+port	P	parity='O'
+port	P	timeout=1
+initialize	W	*IDN?
+initialize	R	LSCI,MODEL336,1234567,1.0
+configure	W	RANGE 1,2
+configure	W	RAMP 1,1,2.50
+configure	W	OUTMODE 1,1,1,0
+p1.apply	W	SETP 1 298.150
+p1.read_result	W	KRDG? A
+p1.read_result	R	298.150
+p1.read_result	W	HTR? 1
+p1.read_result	R	45.5
+p1.call	V	[25, 45.5]
+p2.apply	W	SETP 1 303.150
+p2.read_result	W	KRDG? A
+p2.read_result	R	298.150
+p2.read_result	W	HTR? 1
+p2.read_result	R	45.5
+p2.call	V	[25, 45.5]
+unconfigure	W	RANGE 1,0
+deinitialize	W	RANGE 1,0

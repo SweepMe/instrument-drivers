@@ -27,21 +27,21 @@ Sentio = pysweepme.get_driver(driver_name, driver_path, port_str)
 # needed to create the communication object Sentio.prober
 Sentio.connect()
 
-num_dies = Sentio.prober.map_get_num_dies()
+num_dies = Sentio.get_number_of_dies()
 for i in range(num_dies):
 
     # separate
-    Sentio.prober.move_chuck_separation()
-    
+    Sentio.move_chuck_separation()
+
     # go to next die
-    Sentio.prober.map_step_die_seq(i) 
+    Sentio.step_to_die_index(i)
 
     # contact
-    Sentio.prober.move_chuck_contact()
-    
+    Sentio.move_chuck_contact()
+
     # do something here after the contacting the die
 
 # separate at end
-Sentio.prober.move_chuck_separation()
+Sentio.move_chuck_separation()
 
 Sentio.disconnect()

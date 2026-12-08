@@ -1,0 +1,80 @@
+# driver: Switch-Omnicure_S2000
+# parameter: SweepMode = 'Intensity in %'
+# parameter: Shutdown lamp = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM4'
+# parameter: Device = 'Switch-Omnicure_S2000'
+parameters	O	variables=['Intensity']
+parameters	O	units=['%']
+port	P	EOL='\\r'
+port	P	Exception=False
+port	P	baudrate=19200
+port	P	timeout=1
+connect	W	CONN18
+connect	R	READY0A
+initialize	W	VEB34
+initialize	R	12300
+initialize	W	VIO84
+initialize	R	12300
+initialize	W	GSN30
+initialize	R	12300
+initialize	W	GUSFA
+initialize	R	1800
+initialize	W	GUSFA
+initialize	R	1800
+p1.apply	W	GIL87
+p1.apply	R	5000
+p1.apply	W	GUSFA
+p1.apply	R	1800
+p1.apply	W	OPN40
+p1.apply	R	Received00
+p1.call	V	[50]
+p2.apply	W	GUSFA
+p2.apply	R	1800
+p2.call	V	[0]
+p3.apply	W	GIL87
+p3.apply	R	5000
+p3.apply	W	SIL10079
+p3.apply	R	Received00
+p3.apply	W	GUSFA
+p3.apply	R	1800
+p3.apply	W	OPN40
+p3.apply	R	Received00
+p3.call	V	[120]
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	SIL1D9
+deinitialize	R	Received00
+deinitialize	W	GUSFA
+deinitialize	R	1800
+deinitialize	W	GUSFA
+deinitialize	R	1800
+deinitialize	W	TOFFD
+deinitialize	R	Received00
+deinitialize	W	GUSFA
+deinitialize	R	1800
+deinitialize	W	DCONE1
+deinitialize	R	CLOSED0B

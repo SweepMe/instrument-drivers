@@ -1,0 +1,41 @@
+# driver: Switch-Waveshare_DO
+# parameter: Modbus address = 2
+# parameter: Channel 1 = 'ON'
+# parameter: Channel 2 = 'OFF'
+# parameter: Channel 3 = 'ON'
+# parameter: Channel 4 = 'ON'
+# parameter: Channel 5 = 'OFF'
+# parameter: Channel 6 = 'ON'
+# parameter: Channel 7 = 'ON'
+# parameter: Channel 8 = 'OFF'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-Waveshare_DO'
+parameters	O	variables=[]
+parameters	O	units=[]
+port	P	baudrate=38400
+port	P	timeout=1
+configure	WB	b'\\x02\\x05\\x00\\x00\\xff\\x00\\x8c\\t'
+configure	RB	b'\\x02\\x05\\x00\\x00\\xff\\x00\\x8c\\t'
+configure	WB	b'\\x02\\x05\\x00\\x01\\x00\\x00\\x9c9'
+configure	RB	b'\\x02\\x05\\x00\\x01\\x00\\x00\\x9c9'
+configure	WB	b'\\x02\\x05\\x00\\x02\\xff\\x00-\\xc9'
+configure	RB	b'\\x02\\x05\\x00\\x02\\xff\\x00-\\xc9'
+configure	WB	b'\\x02\\x05\\x00\\x03\\xff\\x00|\\t'
+configure	RB	b'\\x02\\x05\\x00\\x03\\xff\\x00|\\t'
+configure	WB	b'\\x02\\x05\\x00\\x04\\x00\\x00\\x8c8'
+configure	RB	b'\\x02\\x05\\x00\\x04\\x00\\x00\\x8c8'
+configure	WB	b'\\x02\\x05\\x00\\x05\\xff\\x00\\x9c\\x08'
+configure	RB	b'\\x02\\x05\\x00\\x05\\xff\\x00\\x9c\\x08'
+configure	WB	b'\\x02\\x05\\x00\\x06\\xff\\x00l\\x08'
+configure	RB	b'\\x02\\x05\\x00\\x06\\xff\\x00l\\x08'
+configure	WB	b'\\x02\\x05\\x00\\x07\\x00\\x00|8'
+configure	RB	b'\\x02\\x05\\x00\\x07\\x00\\x00|8'
+p1.call	V	[]

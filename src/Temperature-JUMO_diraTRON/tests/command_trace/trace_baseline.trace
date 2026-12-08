@@ -1,0 +1,31 @@
+# driver: Temperature-JUMO_diraTRON
+# parameter: SweepMode = 'Temperature in °C'
+# parameter: Channel = 3
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: TemperatureUnit = 'K'
+# parameter: Sensor = ''
+# parameter: HeaterRange = ''
+# parameter: Rate = ''
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: IdleTemperature = ''
+# parameter: MeasureT = False
+# parameter: ReachT = True
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: ZeroPowerAfterSweep = False
+# parameter: Port = 'COM7'
+# parameter: Device = 'Temperature-JUMO_diraTRON'
+parameters	O	variables=['Temperature', 'Setpoint', 'Deviation', 'Output Level']
+parameters	O	units=['°C', '°C', 'K', '%']
+port	P	baudrate=38400
+port	P	timeout=1
+p1.apply	WB	b'\\x03\\x10!\\x14\\x00\\x02\\x04\\x00\\x00B\\xc8]\\x8f'
+p1.apply	RB	b'\\x03\\x10!\\x14\\x00\\x02\\n\\x12'
+p1.call	WB	b'\\x03\\x03p\\x10\\x00\\x08^\\xeb'
+p1.call	RB	b'\\x03\\x03\\x10\\x00\\x00A\\xcc\\x00\\x00B\\xc8\\x00\\x00\\xc2\\x95\\x00\\x00B(t\\xf7'
+p1.call	V	[100, 25.5, -74.5, 42]

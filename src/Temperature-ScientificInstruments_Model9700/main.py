@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2021 SweepMe! GmbH
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,197 +25,207 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Temperature
+# * Instrument: Scientific Instruments Model 9700
 
+"""SweepMe! driver for the Scientific Instruments Model 9700 temperature controller."""
 
-# SweepMe! device class
-# Type: Temperature
-# Device: Scientific Instruments
+from __future__ import annotations
 
+from typing import Annotated, Any, Literal
 
-from EmptyDeviceClass import EmptyDevice
+from pysweepme.commands import Range, Selector, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# What the communication commands take and answer
+Kelvin = Annotated[float, Unit("K")]
+SensorName = Literal["A", "B"]
+Channel = Annotated[SensorName, Selector()]
+# Control mode: 1 = Stop, 2 = Manual, 3 = Program, 4 = AutoTune, 5 = Fixed Output
+ControlMode = Annotated[int, Range(1, 5)]
+# PID control type: 1 = Normal (single PID settings), 2 = Zone (multiple PID settings)
+ControlType = Annotated[int, Range(1, 2)]
+
+CONTROL_MODE_STOP = 1
+CONTROL_MODE_MANUAL = 2
+CONTROL_TYPE_NORMAL = 1
+
 
 class Device(EmptyDevice):
+    """Driver for the Scientific Instruments Model 9700 temperature controller."""
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
+        super().__init__()
+
         self.shortname = "Model 9700"
-                
-        self.variables =["Temperature"]
-        self.units =    ["K"]
-        self.plottype = [True] # True to plot data
-        self.savetype = [True] # True to save data
-                
+
+        self.variables = ["Temperature"]
+        self.units = ["K"]
+        self.plottype = [True]
+        self.savetype = [True]
+
         self.port_manager = True
         self.port_types = ["GPIB", "COM"]
-        
-        self.port_properties = { "timeout": 1,
-                                 "EOL": "\r",
-                                 "baudrate": 9600,
-                               }
-                               
-    """ here function to interact with the GUI are added """                       
-                                 
-    def set_GUIparameter(self):
+        self.port_properties = {
+            "timeout": 1,
+            "EOL": "\r",
+            "baudrate": 9600,
+        }
 
-        GUIparameter = {
-                        "SweepMode": ["Temperature", "None"],
-                        "Channel": ["A", "B"],
-                        "ZeroPowerAfterSweep": True,
-                        "IdleTemperature": "",
-                        "TemperatureUnit": ["K"],
-                        }
-                        
-        return GUIparameter
-                                 
-    def get_GUIparameter(self, parameter = {}):
-    
-        self.sweepmode = parameter["SweepMode"]
-        self.channel = parameter["Channel"]
-        self.is_zero_power_after_run = parameter["ZeroPowerAfterSweep"]
-        self.idle_temperature = parameter["IdleTemperature"]
-        
-    """ here semantic standard driver functions start """
-        
-    def initialize(self):
-        identification = self.get_identification()
-        
-    def deinitialize(self):
-        pass
-    
-    def configure(self):
-    
+        # GUI parameters
+        self.sweepmode: str = "Temperature"
+        self.channel: str = "A"
+        self.is_zero_power_after_run: bool = True
+        self.idle_temperature_text: str = ""
+
+        # the idle temperature as converted by configure
+        self.idle_temperature: float | None = None
+
+        # measured values
+        self.temperature: float = float("nan")
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
+        """Return the GUI parameters with their defaults."""
+        del parameters
+        return {
+            "SweepMode": ["Temperature", "None"],
+            "Channel": ["A", "B"],
+            "ZeroPowerAfterSweep": True,
+            "IdleTemperature": "",
+            "TemperatureUnit": ["K"],
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters selected by the user."""
+        self.sweepmode = parameters.get("SweepMode", "Temperature")
+        self.channel = parameters.get("Channel", "A")
+        self.is_zero_power_after_run = parameters.get("ZeroPowerAfterSweep", True)
+        self.idle_temperature_text = parameters.get("IdleTemperature", "")
+
+    def initialize(self) -> None:
+        """Query the identification of the instrument."""
+        self.get_identification()
+
+    def configure(self) -> None:
+        """Select and enable the control sensor and set the control mode."""
+        idle_temperature = str(self.idle_temperature_text).strip()
+        if idle_temperature == "":
+            self.idle_temperature = None
+        else:
+            try:
+                self.idle_temperature = float(idle_temperature)
+            except ValueError as exc:
+                msg = f"IdleTemperature must be a temperature in K or empty, not '{idle_temperature}'."
+                raise ValueError(msg) from exc
+
         self.set_sensor(self.channel)
         self.enable_channel(self.channel)
-        
-        self.port.write("CTYP 1") #?? 
-        
+        self.set_control_type(CONTROL_TYPE_NORMAL)
+
         if self.sweepmode == "Temperature":
-            self.set_mode(2) # Manual
+            self.set_mode(CONTROL_MODE_MANUAL)
         else:
-            self.set_mode(1) # Stop
-        
-    def unconfigure(self):
-        self.port.write("CHEN %s,0" % self.channel)
-        
-        if self.idle_temperature != "":
+            self.set_mode(CONTROL_MODE_STOP)
+
+    def unconfigure(self) -> None:
+        """Disable the channel, set the idle temperature and stop the control if selected."""
+        self.disable_channel(self.channel)
+
+        if self.idle_temperature is not None:
             self.set_temperature(self.idle_temperature)
-        
+
         if self.is_zero_power_after_run:
-            self.set_mode(1) # Stop
-            
-        
-    def apply(self):
+            self.set_mode(CONTROL_MODE_STOP)
+
+    def apply(self) -> None:
+        """Set the sweep value as temperature setpoint."""
         if self.sweepmode == "Temperature":
-            self.set_temperature(self.value)
-   
-    def measure(self):
-        self.port.write('T%s?' % self.channel)
-        
-    def call(self):
-        T = float(self.port.read()[3:])
-        return [T]
-        
+            self.set_temperature(float(self.value))
 
-    """ Here, module specifig function start """
+    def measure(self) -> None:
+        """Measure the temperature of the selected channel."""
+        self.temperature = self.get_temperature(self.channel)
 
-    def measure_temperature(self):
-        """ a function specific for the Temperature module that is used by the built-in reach functionality to check the latest temperature value """
-        return self.get_temperature()
-    
-    
-    """ Here set/get functions start """
-    
-    def get_identification(self):
-        """ query the identifcation string """
-    
-        self.port.write('*IDN?')
-        identification = self.port.read()
-        return identification
-    
-    def get_model(self):
-        """ reading the model name """
-        
-        self.port.write('N1')
-        model = self.port.read()
-        return model
-        
-    def get_serialnumber(self):
-        """ reading the serial number """
-    
-        self.port.write('N2')
-        serialnumber = self.port.read()
-        return serialnumber
-        
-    def set_mode(self, mode):
-        """  Control Mode
-             1 = Stop,
-             2 = Manual, 
-             3 = Program, 
-             4 = AutoTune, 
-             5 = Fixed Output    
-        """
-        
-        if mode < 1 or mode > 5:
-            raise ValueError("Setting mode not possible because index is out of range")
-            
-        self.port.write("MODE %i" % int(mode))
-       
-    
-    def set_temperature(self, value):
-        """ setting the setpoint temperature """
-        
-        self.port.write("SET %1.3f" % float(self.value))
-        
-    def get_setpoint_temperature(self):
-        """ query the setpoint temperature """
-        
+    def call(self) -> list[float]:
+        """Return the measured temperature."""
+        return [self.temperature]
+
+    # check_driver: ignore DC004 - a hook of the Temperature module, used by its built-in reach
+    def measure_temperature(self) -> float:
+        """Return the temperature of the selected channel in K, polled by the Temperature module."""
+        return self.get_temperature(self.channel)
+
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        self.port.write("*IDN?")
+        return self.port.read()
+
+    @command(returns=("model",), reads="state")
+    def get_model(self) -> str:
+        """Return the model name (N1)."""
+        self.port.write("N1")
+        return self.port.read()
+
+    @command(returns=("serial_number",), reads="state")
+    def get_serialnumber(self) -> str:
+        """Return the serial number (N2)."""
+        self.port.write("N2")
+        return self.port.read()
+
+    @command
+    def set_mode(self, control_mode: ControlMode) -> None:
+        """Set the control mode: 1 Stop, 2 Manual, 3 Program, 4 AutoTune, 5 Fixed Output."""
+        self.port.write(f"MODE {int(control_mode)}")
+
+    @command
+    def set_temperature(self, temperature: Kelvin) -> None:
+        """Set the temperature setpoint."""
+        self.port.write(f"SET {float(temperature):1.3f}")
+
+    @command(returns=("temperature",), reads="setpoint")
+    def get_setpoint_temperature(self) -> Kelvin:
+        """Return the temperature setpoint."""
         self.port.write("SET?")
-        value = float(self.port.read())
-        return value
-           
-    def get_temperature(self):
-        """ query the current temperature """
-        
-        self.port.write('T%s?' % self.channel)
-        T =  float(self.port.read()[3:])
-        return T
-         
-    def get_output(self):
+        return float(self.port.read())
 
+    @command(returns=("temperature",))
+    def get_temperature(self, channel: Channel) -> Kelvin:
+        """Measure the temperature of a channel."""
+        self.port.write(f"T{channel}?")
+        return float(self.port.read()[3:])
+
+    @command(returns=("heater_output",))
+    def get_output(self) -> float:
+        """Return the heater output (HTR?)."""
         self.port.write("HTR?")
-        output = float(self.port.read())
-        return output
-         
-    def set_sensor(self, sensor):
-        """ set the sensor/channel """
-    
-        self.port.write("CSEN %s" % str(sensor))   # Control sensor
-        
-    def set_channel(self, channel):
-        """ set channel """
+        return float(self.port.read())
 
+    @command
+    def set_sensor(self, control_sensor: SensorName) -> None:
+        """Select the sensor the control loop uses (CSEN)."""
+        self.port.write(f"CSEN {control_sensor}")
+
+    # check_driver: ignore DC004 - a former name of set_sensor, kept for existing scripts
+    def set_channel(self, channel: str) -> None:
+        """Select the sensor the control loop uses; same as set_sensor."""
         self.set_sensor(channel)
-        
-    def enable_channel(self, channel):
-        """ enanle an channel """
-        
-        self.port.write("CHEN %s,1" % str(channel))
-        
-    def disable_channel(self, channel):
-        """ disable a channel """
 
-        self.port.write("CHEN %s,0" % str(channel))
-     
-    def set_control_type(self, control_type):
-        """ set the PID control type
-                
-            1 = Normal (single PID settings)
-            2 = Zone (multiple PID settings)
+    @command
+    def enable_channel(self, channel: Channel) -> None:
+        """Enable a channel."""
+        self.port.write(f"CHEN {channel},1")
 
-        """
-        
-        self.port.write("CTYP %i" % int(control_type))
-        
-        
+    @command
+    def disable_channel(self, channel: Channel) -> None:
+        """Disable a channel."""
+        self.port.write(f"CHEN {channel},0")
+
+    @command
+    def set_control_type(self, control_type: ControlType) -> None:
+        """Set the PID control type: 1 Normal (single PID settings), 2 Zone (multiple PID settings)."""
+        self.port.write(f"CTYP {int(control_type)}")

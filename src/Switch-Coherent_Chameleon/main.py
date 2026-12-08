@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2022-2023 SweepMe! GmbH (sweep-me.net )
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,399 +25,380 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-import time
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Coherent Chameleon
 
-from pysweepme.EmptyDeviceClass import EmptyDevice  # Class comes with SweepMe!
-# from pysweepme.ErrorMessage import error
+"""SweepMe! driver for the Coherent Chameleon Ti:sapphire lasers."""
+
+from __future__ import annotations
+
+import time
+from typing import Annotated, Any
+
+from pysweepme.commands import CommandError, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
 from pysweepme.FolderManager import addFolderToPATH
 
 addFolderToPATH()
-from coherent_errors import LASER_ERROR_CODES
+
+from coherent_errors import LASER_ERROR_CODES  # noqa: E402
+
+# What the communication commands take and answer
+Nanometers = Annotated[int, Unit("nm")]
+Milliwatts = Annotated[float, Unit("mW")]
+
+# The only SweepMode of the driver
+WAVELENGTH = "Wavelength in nm"
 
 
 class ChameleonError(Exception):
-    """wrapped generic exception"""
+    """The laser is in a state that does not allow the run to continue."""
 
 
 class Device(EmptyDevice):
+    """Driver for the Coherent Chameleon Ti:sapphire lasers, developed for the Chameleon Ultra II.
 
-    description = """
-                <h3>Coherent Chameleon Laser driver</h3>
-                <p>---Switch driver for the Chameleon series, developped for Ultra 2 variant
-                ---</p>
-                <p><FONT COLOR="#ff0000"> <b>Safety Warning</b>: the user is responsible for the 
-                safe operation of the laser and checking that the laser is in a safe state after
-                 each SweepMe! run finishes.</p>
-                <p><b>Features</b>:</p>
-                <ul>{ padding: 5px 0px; }
-                <li> Overview: The driver supports wavelength sweeps and shutter control as well as laser
-                 alignment mode.<li>
-                <li> Tuning: after a new wavelength is requested, the driver will wait until tuning is
-                 complete.</li>
-                <li style="margin-left:2em"> If tuning times out, an error will be raised. </li>
-                <li> Modelocking: If tuning is successful, modelocking is attempted 
-                 (with user settable timeout) 
-                <li style="margin-left:2em"> If modelock is times out a warning is raised. Modelock
-                 status is saved as a variable</li>
-                </ul>
-                <p><b>User options</b>:</p>
-                <ul>
-                <li>Close shutter while tuning: automatically close the shutter while changing
-                 wavelength and waiting for tuning/modelock to complete </li>
-                <li>Open shutter at start: automatically open shutter when entering sequencer
-                 branches containing the laser</li>
-                <li>Close shutter at start: automatically close shutter when exiting sequencer
-                 branches containing the laser</li>
-                <li>Alignment mode: set the laser to alignment mode. <b> in this mode the laser
-                 cannot change wavelength. Alignment mode will be automatically exited
-                  and re-entered during a wavelength change. In this mode Close shutter while
-                  tuning will be set to true<\b> </li>
-                </ul>
-                <p>&nbsp;</p>
-                """
-    actions = ["close_shutter", "open_shutter", "set_laser_on", "set_laser_on_standby"]
+    The user documentation is in doc/description.md.
+    """
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    # Methods offered to SweepMe!'s ActionManager; a class attribute like in EmptyDevice
+    actions = ["close_shutter", "open_shutter", "set_laser_on", "set_laser_on_standby"]  # noqa: RUF012
 
-        self.shortname = "Chameleon"  # short name will be shown in the sequencer
+    # Waiting for the tuning to finish after a wavelength change, in s
+    TUNING_POLL_INTERVAL = 0.1
+    TUNING_TIMEOUT = 30
+
+    # Interval in s between the queries of the modelock status
+    MODELOCK_POLL_INTERVAL = 0.3
+
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
+        super().__init__()
+
+        self.shortname = "Chameleon"
+
         self.variables = ["Wavelength", "Shutter open", "Power", "Mode locked"]
         self.units = ["nm", "", "mW", ""]
         self.plottype = [True, True, True, False]
         self.savetype = [True, True, True, True]
 
-        # serial comms
         self.port_manager = True
         self.port_types = ["COM"]
-        # https://wiki.sweep-me.net/wiki/Port_manager#Port_properties
-        self.port_properties = {"timeout": 10, "baudrate": 19200, "EOL": '\r\n'}
+        self.port_properties = {"timeout": 10, "baudrate": 19200, "EOL": "\r\n"}
 
-        # tracking & init
-        self._is_shutter_open = False
-        self.wln = 690
-        self._is_mode_locked = None
-        # user options
-        self.start_wln = self.wln
-        self._open_shutter_on_start = True
-        self._close_shutter_at_end = True
-        self._auto_shutter = True
+        # GUI parameters as chosen by the user, converted in 'configure'
+        self.gui_parameters: dict[str, Any] = {}
+        self.port_string: str = ""
+        self.sweepmode: str = WAVELENGTH
 
-    def set_GUIparameter(self):
+        # Converted in 'configure'
+        self._auto_shutter: bool = True
+        """Close the shutter while the laser tunes to a new wavelength."""
+        self._open_shutter_on_start: bool = True
+        self._close_shutter_at_end: bool = True
+        self.alignment_mode: bool = False
+        self.modelock_timeout: float = 10.0
 
-        # wlns for the model are with 1nm resolution so can use int
-        GUIparameter = {
-            # "Start up wavelength": 690,
+        # State of the laser as last sent or read
+        self._is_shutter_open: bool = False
+        self.wln: int = 690
+        self._is_mode_locked: bool | None = None
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
+        """Return the fields that are shown in the graphical user interface."""
+        del parameters
+        return {
             "Close shutter while tuning": True,
             "Open shutter at start": True,
             "Close shutter at end": True,
             "": None,
             "Modelock search timeout in s": 10.0,
             "Alignment mode": False,
-            "SweepMode": ["Wavelength in nm"]
+            "SweepMode": [WAVELENGTH],
         }
-        return GUIparameter
 
-    def get_GUIparameter(self, parameter):
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the parameters of the graphical user interface; they are converted in 'configure'."""
+        self.gui_parameters = parameters
+        self.port_string = parameters.get("Port", "")
+        self.sweepmode = parameters.get("SweepMode", WAVELENGTH)
 
-        # self.start_wln = int(parameter["Start up wavelength"])
-        # shutter control
-        self._open_shutter_on_start = parameter["Open shutter at start"]
-        self._close_shutter_at_end = parameter["Close shutter at end"]
-        self._auto_shutter: bool = parameter["Close shutter while tuning"]
-        self.port_string = parameter["Port"]  # auto used by port manager
-        self.alignment_mode: bool = parameter["Alignment mode"]
-        # for safety reasons: in alignment mode need to exit the alignment
-        # during wln changes. This results in a power increase which is dangerous
+    def disconnect(self) -> None:
+        """Close the shutter at the end of the run."""
+        self.set_shutter_state(False)
+
+    def initialize(self) -> None:
+        """Switch off echo and prompt, and check the faults, the key switch and the laser state."""
+        self.set_echo(False)
+        # The prompt may have been turned on by the Chameleon software of Coherent
+        self.set_prompt(False)
+
+        faults = self.check_errors()
+        if faults:
+            debug(f"Faults of the Chameleon laser: {faults}")
+
+        if not self.check_key_turned():
+            msg = "The key switch of the Chameleon laser is off. Turn it on and start the run again."
+            raise ChameleonError(msg)
+
+        if not self.get_laser_status():
+            msg = "The Chameleon laser is in standby. Switch it on and start the run again."
+            raise ChameleonError(msg)
+
+        self.get_shutter_state()
+
+    def deinitialize(self) -> None:
+        """Report the faults of the laser after the run."""
+        faults = self.check_errors()
+        if faults:
+            debug(f"Faults of the Chameleon laser after the run: {faults}")
+
+    def configure(self) -> None:
+        """Convert the GUI parameters, set the alignment mode and open the shutter if selected."""
+        parameters = self.gui_parameters
+        self._open_shutter_on_start = bool(parameters.get("Open shutter at start", True))
+        self._close_shutter_at_end = bool(parameters.get("Close shutter at end", True))
+        self._auto_shutter = bool(parameters.get("Close shutter while tuning", True))
+        self.alignment_mode = bool(parameters.get("Alignment mode", False))
+        # For safety, the alignment mode is left during a wavelength change, which increases the power: the shutter
+        # is then always closed while tuning
         if self.alignment_mode:
             self._auto_shutter = True
-            print("Warning: auto shutter set to True due to alignment mode selection")
-        self.modelock_timeout = float(parameter["Modelock search timeout in s"])
-        self.sweepmode: str = parameter["SweepMode"]
+            debug("Chameleon: 'Close shutter while tuning' is used because the alignment mode is selected.")
 
-    def disconnect(self):
-        # called only once at the end of the measurement
-        self.set_shutter_state(open_=False)
+        self.modelock_timeout = float(parameters.get("Modelock search timeout in s", 10.0))
+        if self.modelock_timeout < 0:
+            msg = f"Modelock search timeout in s must be 0 or more, not {self.modelock_timeout}."
+            raise ValueError(msg)
 
-    def initialize(self):
-        """ perform initialisation steps needed only once per entire measurement"""
+        if self.sweepmode != WAVELENGTH:
+            msg = f"SweepMode '{self.sweepmode}' is not supported, use '{WAVELENGTH}'."
+            raise ValueError(msg)
 
-        # set echo mode off for comms
-        self.write_port("ECHO=0")
-        # set prompt mode off for comms, which may have been turned on by the chameleonGUI
-        self.write_port("PROMPT=0")
-        # initial checks
-        errors = self.check_errors()
-        if errors:
-            print("ERRORS: ", errors)
-        is_key_ok = self.check_key_turned()
-        if not is_key_ok:
-            raise ValueError("LASER KEY IS IN OFF STATE")
-        is_laser_on = self.get_laser_status()
-        if not is_laser_on:
-            raise ValueError("LASER IS NOT ON")
-
-        # initialisation
-        self._is_shutter_open = self.get_shutter_state()
-        # if self.start_wln:
-        #     self.set_wavelength(self.start_wln)
-
-    def poweron(self):
-        # called if the measurement procedure enters a branch of the sequencer
-        # and the module has not been used in the previous branch
-        self.set_laser_on()
-        # print("laser power on")
-
-    def poweroff(self):
-        # called if the measurement procedure leaves a branch of the sequencer
-        # and the module is not used in the next branch
-
-        # self.set_laser_on_standby()
-        if self._close_shutter_at_end:
-            self.set_shutter_state(open_=False)
-        # print("laser power off  ")
-
-    def configure(self):
-        # called if the measurement procedure enters a branch of the sequencer
-        # and the module has not been used in the previous branch
-        # print("laser alignment on?: ", self.is_in_alignment_mode())
-        self.set_alignment_mode(self.alignment_mode)
+        self._apply_alignment_mode(self.alignment_mode)
 
         if self._open_shutter_on_start:
-            self.set_shutter_state(open_=True)
+            self.set_shutter_state(True)
 
-    def deinitialize(self):
-        #     # called if the measurement procedure leaves a branch of the sequencer and
-        #     # the module is not used in the next branch
-        errors = self.check_errors()
-        if errors:
-            print("Errors for laser after measurement: ", errors)
+    def poweron(self) -> None:
+        """Switch the laser on."""
+        self.set_laser_on()
 
-    # def reconfigure(self, parameters, keys):
-    #     """ 'reconfigure' is called whenever parameters of the GUI change by
-    #      using the {...}-parameter system """
-    #     print("reconfigure")
-    #     print("Parameters:", parameters)
-    #     print("Changed keys:", keys)
+    def poweroff(self) -> None:
+        """Close the shutter if selected."""
+        if self._close_shutter_at_end:
+            self.set_shutter_state(False)
 
-    #    """ the following functions are called for each measurement point """
-
-    def apply(self):
-        """ 'apply' is used to set the new setvalue that is always available as 'self.value'
-            and is only called if the setvalue has changed """
-
+    def apply(self) -> None:
+        """Set the new wavelength, leaving the alignment mode for the change if it is used."""
         if self._auto_shutter:
             self.close_shutter()
 
-        if self.sweepmode == "Wavelength in nm":
-            if self.alignment_mode:
-                print("WARNING: EXITING ALIGNMENT MODE TO CHANGE WLN")
-                self.set_alignment_mode(False)
+        if self.alignment_mode:
+            debug("Chameleon: leaving the alignment mode to change the wavelength.")
+            self._apply_alignment_mode(False)
 
-            if not self.is_in_alignment_mode():
-                self.set_wavelength(self.value)
+        if not self.is_in_alignment_mode():
+            self.set_wavelength(float(self.value))
 
-            if self.alignment_mode:
-                self.set_alignment_mode(self.alignment_mode)
-        else:
-            raise ValueError(f"APPLY CALLED FOR UNSUPPORTED SWEEPMODE {self.sweepmode}")
+        if self.alignment_mode:
+            self._apply_alignment_mode(True)
 
-    def reach(self):
-        """ can be added to make sure the latest setvalue applied during 'apply' is reached"""
-        # only called if 'apply' has been called beforehand
+    def reach(self) -> None:
+        """Wait until the laser is tuned and mode-locked, then open the shutter if it was closed while tuning."""
+        self._is_mode_locked = False
 
-        if self.sweepmode == "Wavelength in nm":
-            # self.wln = self.get_wavelength()
-            # if int(self.wln) != int(self.value):
-            #     error(f"Wln {self.value} not reached ({self.wln}")
-            self._is_mode_locked, tuned = False, False
+        if not self._wait_for_tuning():
+            return
 
-            # wait loop for tuning
-            # print(f"LASER WAITING FOR WAVELENGTH {self.value}")
-            refresh_rate, timeout = 0.1, 30
-            attempts = int(timeout / refresh_rate) + 1
-            start = time.time()
-            for _ in range(attempts):
-                time.sleep(refresh_rate)
-                tuning_status = self.get_tuning_status()
-                # ready
-                if tuning_status == 0:
-                    tuned = True
-                    break
-                # mode locking or recovery?
-                elif tuning_status != 1:
-                    # print("laser tuning status: ", tuning_status)
-                    pass
-            # if tuned:
-            #     print(f"Laser tuned in {time.time()-start}s")
-            else:
-                raise TimeoutError(f"Laser didn't tune within the allocated {timeout}s")
-
-            # second wait loop for modelock
-            refresh_rate = 0.3
-            attempts = int(self.modelock_timeout / refresh_rate) + 1
-            start = time.time()
-            for _ in range(attempts):
-                time.sleep(refresh_rate)
-                modelock_status = self.get_modelock_status()
-                if modelock_status == 1:
-                    self._is_mode_locked = True
-                    break
-            # if self._is_mode_locked:
-            #     print(f"Laser Modelocked in {time.time()-start}s")
-            if not self._is_mode_locked:
-                print(f"Warning: Laser didn't modelock within the {self.modelock_timeout}s timeout")
+        self._is_mode_locked = self._wait_for_modelock()
+        if self.is_run_stopped():
+            return
+        if not self._is_mode_locked:
+            debug(f"Warning: the Chameleon laser did not modelock within the timeout of {self.modelock_timeout} s.")
 
         if self._auto_shutter:
             self.open_shutter()
 
-    def call(self):
-        """
-        mandatory function that must be used to return as many values as defined in self.variables
-        This function can only be omitted if no variables are defined in self.variables.
-        """
+    def call(self) -> list[Any]:
+        """Return wavelength, shutter state, power and whether the laser is mode-locked."""
         return [
             self.get_wavelength(),
             self.get_shutter_state(),
-            self.get_power(), self._is_mode_locked
+            self.get_power(),
+            self._is_mode_locked,
         ]
 
-    def get_power(self) -> float:
+    # ----- Communication commands -----
 
-        # query = "?UF"
-        query = "PRINT UF POWER"
-        result = self.query_port(query)
-        return float(result)
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the serial number of the laser."""
+        return self.query_port("?SN")
 
-    def set_shutter_state(self, open_: bool):
+    @command
+    def set_echo(self, echo: bool) -> None:
+        """Switch the echo of the characters sent to the laser on or off."""
+        self.write_port(f"ECHO={int(echo)}")
 
-        self.write_port(f"SHUTTER={int(open_)}")
-        self._is_shutter_open = open_
+    @command
+    def set_prompt(self, prompt: bool) -> None:
+        """Switch the prompt that the laser sends after each command on or off."""
+        self.write_port(f"PROMPT={int(prompt)}")
 
-    def get_shutter_state(self):
-
-        query = "?S"
-        # query = "PRINT SHUTTER"
-        result = self.query_port(query)
-        self._is_shutter_open = bool(result)
-        return self._is_shutter_open
-
-    def get_laser_status(self):
-        """ check laser status, raises an error if fault found"""
-        query = "?L"
-        answer = int(self.query_port(query))
-        if answer == 2:
-            raise ChameleonError("LASER FAULT")
-        return answer
-
-    def get_tuning_status(self) -> int:
-        """ get the current tuning status of the laser (wln change)
-        returns:
-            0: ready
-            1: tuning, 2: searching modelock, 3: recovery in progress"""
-        tuning_status = int(self.query_port("?TS"))
-        return tuning_status
-
-    def get_modelock_status(self) -> int:
-        """ get the current tuning status of the laser (wln change)
-        returns:
-            0: Off/standby
-            1: Modelocked, 2: CW"""
-        modelock_status = int(self.query_port("?MDLK"))
-        return modelock_status
-
-    def set_wavelength(self, wln: int):
-        """ set the laser wln"""
-        self.write_port(f"WAVELENGTH={int(wln):03d}")
-        self.wln = wln
-
-    def get_wavelength(self) -> int:
-        """get the laser set wln"""
-        query = "?VW"
-        result = self.query_port(query)
-        self.wln = int(result)
-
-        return self.wln
-
-    def set_alignment_mode(self, alignment=True):
-        """ enter or exit alignment mode"""
-        current_alignment_mode = self.is_in_alignment_mode()
-        if current_alignment_mode == alignment:
-            print("Desired alignment mode already applied")
-            return
-        else:
-            print(f"applying alignment {'on' if alignment else 'off'}")
-        command = f"ALIGN={int(alignment)}"
-        self.write_port(command)
-
-    def is_in_alignment_mode(self) -> bool:
-        """ enter or exit alignment mode"""
-        query = "?ALIGN"
-        in_alignment_mode = int(self.query_port(query))
-
-        return bool(in_alignment_mode)
-
-    def home(self):
-        """Homes the tuning motor. This action can take 3-30 seconds"""
-        self.write_port("HM=1")
-
-    def check_key_turned(self):
-        """check laser safety key turned"""
-        query = "?K"
-        # query = "PRINT KEYSWITCH"
-        result = self.query_port(query)
-        return bool(result)
-
-    def set_laser_on_standby(self):
-        """Turning the keyswitch to STANDBY and then to
-        the ON position overrides this command."""
-        self.write_port("Laser=0")
-
-    def set_laser_on(self):
-        """ Resets faults and turns laser on. Clears fault screen on power supply
-            and fault history (?FAULT HISTORY), so lasing resumes if there are no
-            active faults."""
-        self.write_port("Laser=1")
-
+    @command(returns=("faults",), reads="state")
     def check_errors(self) -> str:
-        """ get error list if any and parse it based on manual"""
-
-        query = "?F"
-        errors = self.query_port(query)
-        if errors == "System OK" or errors == 0:
+        """Return the active faults as text separated by commas, or an empty text if there are none."""
+        errors = self.query_port("?F")
+        if errors == "System OK":
             return ""
 
         errors_list = [int(err) for err in errors.split("&")]
-        return ",".join([LASER_ERROR_CODES[err] for err in errors_list])
+        return ",".join([LASER_ERROR_CODES.get(err, f"Unknown fault {err}") for err in errors_list])
 
-    def close_shutter(self):
+    @command(returns=("key_switch_on",), reads="state")
+    def check_key_turned(self) -> bool:
+        """Return whether the key switch of the laser is on."""
+        return bool(int(self.query_port("?K")))
 
-        self.set_shutter_state(open_=False)
-
-    def open_shutter(self, check_laser_on=True):
-
-        self.set_shutter_state(open_=True)
-        if check_laser_on:
-            laser_on = self.get_laser_status()
-            if not laser_on:
-                raise ChameleonError("Laser is not on")
-
-    def toggle_shutter(self):
-
-        state = self.get_shutter_state()
-        self.set_shutter_state(not state)
-
-    def query_port(self, query="") -> str:
-        """wrap the query command to deal with the instrument's extra CR/LR after commands"""
-        self.port.write(query)
-        answer: str = self.port.read()
-        # if self.echo_mode and query:
-        #     return answer.replace(query + " ", "")
-        # else:
+    @command(returns=("laser_status",), reads="state")
+    def get_laser_status(self) -> int:
+        """Return the laser status, 0 for standby and 1 for on; a laser that is off due to a fault raises."""
+        answer = int(self.query_port("?L"))
+        if answer == 2:  # noqa: PLR2004 - status code of the manual
+            msg = "The Chameleon laser is off due to a fault. Check the faults on the power supply."
+            raise ChameleonError(msg)
         return answer
 
-    def write_port(self, command) -> None:
-        """wrap the write command to deal with the instrument's extra CR/LR after commands"""
+    @command
+    def set_laser_on(self) -> None:
+        """Reset the faults and switch the laser on; the key switch must be on."""
+        self.write_port("Laser=1")
 
+    @command
+    def set_laser_on_standby(self) -> None:
+        """Put the laser in standby; turning the key switch to standby and back to on overrides it."""
+        self.write_port("Laser=0")
+
+    @command
+    def set_shutter_state(self, shutter_open: bool) -> None:
+        """Open or close the external shutter."""
+        self.write_port(f"SHUTTER={int(shutter_open)}")
+        self._is_shutter_open = shutter_open
+
+    @command(returns=("shutter_open",), reads="setpoint")
+    def get_shutter_state(self) -> bool:
+        """Return whether the external shutter is open."""
+        self._is_shutter_open = bool(int(self.query_port("?S")))
+        return self._is_shutter_open
+
+    @command(composite=True, kind="run")
+    def open_shutter(self, check_laser_on: bool = True) -> None:
+        """Open the external shutter and, if check_laser_on, raise if the laser is not on."""
+        self.set_shutter_state(True)
+        if check_laser_on and not self.get_laser_status():
+            msg = "The Chameleon laser is not on."
+            raise ChameleonError(msg)
+
+    @command(composite=True)
+    def close_shutter(self) -> None:
+        """Close the external shutter."""
+        self.set_shutter_state(False)
+
+    @command(composite=True)
+    def toggle_shutter(self) -> None:
+        """Close the external shutter if it is open, else open it."""
+        self.set_shutter_state(not self.get_shutter_state())
+
+    @command
+    def set_wavelength(self, wavelength: Nanometers) -> None:
+        """Set the wavelength; the laser limits a value beyond its tuning range to the range."""
+        self.write_port(f"WAVELENGTH={wavelength:03d}")
+        self.wln = wavelength
+
+    @command(returns=("wavelength",), reads="setpoint")
+    def get_wavelength(self) -> Nanometers:
+        """Return the last commanded wavelength."""
+        self.wln = int(self.query_port("?VW"))
+        return self.wln
+
+    @command(returns=("tuning_status",), reads="state")
+    def get_tuning_status(self) -> int:
+        """Return the tuning status: 0 ready, 1 tuning, 2 searching modelock, 3 recovery in progress."""
+        return int(self.query_port("?TS"))
+
+    @command(returns=("modelock_status",), reads="state")
+    def get_modelock_status(self) -> int:
+        """Return the modelock status: 0 off (standby), 1 mode-locked, 2 CW."""
+        return int(self.query_port("?MDLK"))
+
+    @command
+    def set_alignment_mode(self, alignment_mode: bool) -> None:
+        """Enter or leave the alignment mode, in which the wavelength cannot be changed."""
+        self.write_port(f"ALIGN={int(alignment_mode)}")
+
+    @command(returns=("alignment_mode",), reads="setpoint")
+    def is_in_alignment_mode(self) -> bool:
+        """Return whether the laser is in the alignment mode."""
+        return bool(int(self.query_port("?ALIGN")))
+
+    @command
+    def home(self) -> None:
+        """Home the tuning motor, which takes 3 s to 30 s."""
+        self.write_port("HM=1")
+
+    @command(returns=("power",))
+    def get_power(self) -> Milliwatts:
+        """Return the output power."""
+        return float(self.query_port("PRINT UF POWER"))
+
+    # ----- Helpers -----
+
+    def _apply_alignment_mode(self, alignment_mode: bool) -> None:
+        """Enter or leave the alignment mode unless the laser is already in the requested mode."""
+        if self.is_in_alignment_mode() == alignment_mode:
+            debug("Chameleon: the alignment mode is already as requested.")
+            return
+        debug(f"Chameleon: switching the alignment mode {'on' if alignment_mode else 'off'}.")
+        self.set_alignment_mode(alignment_mode)
+
+    def _wait_for_tuning(self) -> bool:
+        """Wait until the laser has finished tuning; False if the run was stopped meanwhile."""
+        attempts = int(self.TUNING_TIMEOUT / self.TUNING_POLL_INTERVAL) + 1
+        for _ in range(attempts):
+            time.sleep(self.TUNING_POLL_INTERVAL)
+            if self.is_run_stopped():
+                return False
+            if self.get_tuning_status() == 0:
+                return True
+
+        msg = f"The Chameleon laser did not finish tuning within {self.TUNING_TIMEOUT} s."
+        raise TimeoutError(msg)
+
+    def _wait_for_modelock(self) -> bool:
+        """Wait until the laser is mode-locked; False if it is not within the timeout or the run was stopped."""
+        attempts = int(self.modelock_timeout / self.MODELOCK_POLL_INTERVAL) + 1
+        for _ in range(attempts):
+            time.sleep(self.MODELOCK_POLL_INTERVAL)
+            if self.is_run_stopped():
+                return False
+            if self.get_modelock_status() == 1:
+                return True
+        return False
+
+    # check_driver: ignore DC004 - a helper of the commands, kept public for existing scripts
+    def query_port(self, query: str = "") -> str:
+        """Send a query and return the answer of the laser."""
+        self.port.write(query)
+        return self.port.read()
+
+    # check_driver: ignore DC004 - a helper of the commands, kept public for existing scripts
+    def write_port(self, command: str) -> None:
+        """Send a command and read the empty line the laser answers; raise if the laser refuses it."""
         self.port.write(command)
-        _ = self.port.read()  # read empty string to clear the buffer
-        # print(f"Reply to command {command} was '{reply}'")
+        reply = self.port.read()
+        if "ERROR" in reply.upper():
+            msg = f"The Chameleon laser refused '{command}': {reply}"
+            raise CommandError(msg)

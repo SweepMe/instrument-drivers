@@ -1,0 +1,57 @@
+# driver: Switch-OceanControls_KTx-290
+# parameter: SweepMode = 'Position'
+# parameter: Motor axis = 2
+# parameter: Position unit = 'mm'
+# parameter: Conversion factor = '100'
+# parameter: Offset = '0.5'
+# parameter: Use start position as zero = True
+# parameter: End position = '0'
+# parameter:  = None
+# parameter: Initial frequency in Hz = 10
+# parameter: Frequency ramp in Hz/steps = 1
+# parameter: Final frequency in Hz = 1000
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM5'
+# parameter: Device = 'Switch-OceanControls_KTx-290'
+parameters	O	variables=['Position']
+parameters	O	units=['mm']
+port	P	EOL='\\r\\n'
+port	P	Exception=False
+port	P	baudrate=57600
+initialize	W	@01 RSET
+initialize	R	KTx-290 V1.0 @01
+initialize	R	!
+initialize	R	!
+initialize	R	!
+initialize	R	!
+initialize	R	!
+initialize	W	@2 POSN
+initialize	R	@02 1000
+configure	W	@2 ACCS 10
+configure	R	!
+configure	W	@2 ACCI 1
+configure	R	!
+configure	W	@2 ACCF 1000
+configure	R	!
+p1.apply	W	@2 AMOV 1150
+p1.apply	R	@02
+p1.apply	R	!
+p1.call	V	[1]
+p2.apply	W	@2 AMOV 1275
+p2.apply	R	@02
+p2.apply	R	!
+p2.call	V	[2.25]
+deinitialize	W	@2 AMOV 1050
+deinitialize	R	@02
+deinitialize	R	!
+deinitialize	W	@01 STOP
+deinitialize	R	!
+disconnect	W	@01 SAVE
+disconnect	R	!
