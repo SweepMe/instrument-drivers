@@ -175,3 +175,6 @@ cython_debug/
 /src/*/libraries/libs_39_64/**/__pycache__/
 /src/*/libraries/libs_314_32/**/__pycache__/
 /src/*/libraries/libs_314_64/**/__pycache__/
+
+# command trace tests: report, traces and unpacked driver versions
+/tests/command_trace/.cache/
