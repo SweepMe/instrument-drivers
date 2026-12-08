@@ -20,7 +20,7 @@ logger.initialize()
 
 print(logger._units)  # Print units to choose from
 print(logger.gain_steps.keys())  # Print gain levels to choose from
-print(logger.bandwith_steps.keys())  # Print bandwidths to choose from
+print(logger.bandwidth_steps.keys())  # Print bandwidths to choose from
 
 logger.set_parameters({
     "Unit": "Microwatts (µW)",
@@ -32,6 +32,7 @@ logger.set_parameters({
 
 logger.configure()
 
-print(logger.tza_get_measurement())
+logger.measure()
+print(logger.call())  # measured value in the selected unit
 
 logger.disconnect()

@@ -7,6 +7,26 @@ The instrument is not addressed via a serial or GPIB port. The driver uses the L
 lists the device IDs (e.g. `dev1234`) that the LabOne Data Server can reach. LabOne must be
 installed and its Data Server must be running.
 
+## Requirements
+
+* SweepMe! 1.6.1 or newer (Python 3.14). The LabOne Python API `zhinst-core` comes with the driver.
+* LabOne with a running Data Server. A USB connection needs the LabOne USB driver.
+
+## Parameters
+
+* **SweepMode / StepMode**: frequency in Hz or voltage bias in V. "Current bias in A" raises an error.
+* **ValueRMS**: amplitude of the oscillator signal in V, node `/dev.../imps/0/output/amplitude`. The value
+  is always used as a voltage, also if "Current RMS in A" is selected.
+* **ValueBias**: DC bias in V used when the bias is not swept, see "DC bias".
+* **Frequency**: oscillator frequency in Hz used when the frequency is not swept.
+* **OperatingMode**: 4-terminal or 2-terminal measurement.
+* **Average**: number of samples averaged per point, polled at 10 samples per second.
+* **Integration**: precision of the impedance unit (short, medium or long), node
+  `/dev.../system/impedance/precision`.
+
+Input range and bandwidth are set automatically. Before each measurement the driver autoranges the
+current and voltage inputs and waits 16 time constants of the demodulator.
+
 ## DC bias
 
 The DC bias across the device under test can come from three different sources, selected with

@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2021 - 2022 SweepMe! GmbH
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,225 +25,292 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Switch
+# * Instrument: Zaber Motion
 
-# SweepMe! device class
-# Type: Switch
-# Device: Zaber Motion
+"""SweepMe! Switch driver for motorized Zaber stages, using the Zaber Motion Library."""
 
-from FolderManager import addFolderToPATH
-addFolderToPATH()
+from __future__ import annotations
 
-from zaber_motion import Units
-from zaber_motion.ascii import Connection
-from zaber_motion import Library
-
-import time
 import os
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
-from ErrorMessage import error, debug
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+from zaber_motion import Library, Units
+from zaber_motion.ascii import Connection
 
-from EmptyDeviceClass import EmptyDevice # Class comes with SweepMe!
+if TYPE_CHECKING:
+    from zaber_motion.ascii import Axis
+    from zaber_motion.ascii import Device as ZaberDevice
+
+# GUI unit label -> unit of the Zaber Motion Library; the first key is the default of the dropdown
+UNITS: dict[str, Units] = {
+    "steps": Units.NATIVE,
+    "m": Units.LENGTH_METRES,
+    "cm": Units.LENGTH_CENTIMETRES,
+    "mm": Units.LENGTH_MILLIMETRES,
+    "µm": Units.LENGTH_MICROMETRES,
+    "nm": Units.LENGTH_NANOMETRES,
+    "inch": Units.LENGTH_INCHES,
+    "deg": Units.ANGLE_DEGREES,
+    "°": Units.ANGLE_DEGREES,
+    "rad": Units.ANGLE_RADIANS,
+}
+
+PositionUnit = Literal["steps", "m", "cm", "mm", "µm", "nm", "inch", "deg", "°", "rad"]
+
+CLOUD_ID_PARTS = 5
+"""A Cloud ID of a Zaber Virtual Device has five parts separated by '-'."""
+
+BUSY_POLL_INTERVAL_S = 0.05
+"""Wait between two busy queries while the stage moves."""
+
+
+def lookup(options: dict[str, Any], key: str, label: str) -> Any:  # noqa: ANN401 - the value type of the dict
+    """Return the instrument value of a GUI option, or raise a ValueError naming the allowed options."""
+    if label not in options:
+        msg = f"{key} '{label}' is not supported. Choose one of {list(options)}."
+        raise ValueError(msg)
+    return options[label]
 
 
 class Device(EmptyDevice):
+    """SweepMe! Switch driver for motorized Zaber stages (ASCII protocol), using the Zaber Motion Library."""
 
-    description =   """
-                    <p>This driver can be used to control all motorized stages from Zaber with motor controllers that work with the&nbsp;Zaber Motion Library. Modern Zaber devices communicate in the ASCII protocol but also the legacy Binary protocol is supporeted used by older devices.</p>
-                    <p>&nbsp;</p>
-                    <p><strong>Communication:</strong></p>
-                    <ul>
-                    <li>COM port: Baudrate = 115200 (fixed)</li>
-                    <li>Channel = Device address (Each daisy chained motor needs a unique device address that you can set using 'Zaber Console' or 'Zaber Launcher')</li>
-                    <li>Axis = The axis number of a device. Linear stages just have one axis.</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Usage:</strong></p>
-                    <ul>
-                    <li>At first use, the driver will contact the Zaber server to download information about the device, e.g.&nbsp; to allow for unit conversion.</li>
-                    <li>The only Sweep mode is "Absolute position" and the unit can be selected in the parameter field "Unit".</li>
-                    <li>Rotary stages are supported as well. Angles can be handed over by using units deg, &deg;, or rad. deg and &deg; are equal.</li>
-                    <li>Velocity can be changed externally using Zaber Console or Zaber Launcher.</li>
-                    <li>The driver makes a home positioning at the start if no reference position is known.</li>
-                    <li>The field "Reach position" is True by default and the driver waits until the stage has reached the new position before the measurement continues. If you uncheck this field, you can quickly change the set position, e.g. when controlling the stage using sliders or external values.</li>
-                    <li>You can make use of a Zaber's Virtual Device (<a href="https://software.zaber.com/virtual-device/home">https://software.zaber.com/virtual-device/home</a>) where you get a Cloud ID that you can copy into the field "Port" of the driver and all further instrument communication will run via the web service of the Virtual Device.</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Privacy policy:</strong></p>
-                    <p>When starting a run, the driver contacts the Zaber server to download information from a database about device specific properties as needed for correct unit conversion. The database information are then stored locally and the online database is not contacted again, except a new device is used. Also if you use a Virtual Device, the driver will communicate with the Zaber server. Before you use the driver, please inform yourself about Zaber's privacy policy (<a href="https://www.zaber.com/privacy-policy">https://www.zaber.com/privacy-policy</a>&nbsp;and <a href="https://software.zaber.com/privacy-policy">https://software.zaber.com/privacy-policy</a>).</p>
-                    <p>&nbsp;</p>
-                    <p><strong>Programming manual:&nbsp;</strong><a href="https://www.zaber.com/software/docs/motion-library/ascii/" target="_blank" rel="nofollow noreferrer noopener">https://www.zaber.com/software/docs/motion-library/ascii/</a></p>
-                    """
-                    
-                    
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
+        super().__init__()
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
         self.shortname = "Zaber motion"
         self.variables = ["Position"]
-        self.units = ["steps"] # will be overwritten by user setting
-        self.plottype = [True] 
-        self.savetype = [True] 
-         
-        self.port_manager = False  # we handle the communication in the driver
-           
-        self.port_types = ["COM"]  # Still, we let the port manager find some COM ports for us
-        
-        self._verbose_mode = False
-                
-        self.unit_types = {
-                      "steps": Units.NATIVE,
-                      "m": Units.LENGTH_METRES,
-                      "cm": Units.LENGTH_CENTIMETRES,
-                      "mm": Units.LENGTH_MILLIMETRES,
-                      "µm": Units.LENGTH_MICROMETRES,
-                      "nm": Units.LENGTH_NANOMETRES,
-                      "inch": Units.LENGTH_INCHES,
-                      "deg" : Units.ANGLE_DEGREES,
-                      "°" : Units.ANGLE_DEGREES,
-                      "rad" : Units.ANGLE_RADIANS,
-                    }
-                    
-                    
-    # def find_ports(self):
-        ## this function could be used in future to provide a COM port and a device number
-        # pass
-        
+        self.units = ["steps"]  # overwritten by the selected unit
+        self.plottype = [True]
+        self.savetype = [True]
 
-    def set_GUIparameter(self):
-        
-        GUIparameter = {
-                        "SweepMode": ["Absolute position"],
-                        "Channel": list(range(1, 256, 1)),
-                        "Axis": list(range(1, 5, 1)),
-                        "Unit": list(self.unit_types.keys()),
-                        
-                        "Reach position": True,
-                        "Go home after run": True,
-                        }
+        self.port_manager = False  # the Zaber Motion Library handles the communication
+        self.port_types = ["COM"]  # still, the port manager finds the COM ports
 
-        return GUIparameter
+        self.gui_parameters: dict[str, Any] = {}
+        self.driver_name: str = ""
+        self.port_string: str = ""
 
-    def get_GUIparameter(self, parameter):
-    
-        self.driver_name = parameter["Device"]
-        self.port_string = parameter["Port"]
-        self.channel = int(parameter["Channel"])
-        self.axis_id = int(parameter["Axis"])
-        self.go_home_after_run = parameter["Go home after run"]
-        
-        self.do_reach_position = parameter["Reach position"]
-        
-        self.unit = self.unit_types[parameter["Unit"]]
-        
-        self.units = [parameter["Unit"]] 
-        
-        
-    def connect(self):
-    
-        # We store the database in public SweepMe! folder "DataDevices"
-        # The database is contacted once and then the data is stored locally
+        # converted in connect(), as the connection needs them
+        self.channel: int = 1
+        self.axis_id: int = 1
+
+        # GUI values converted in configure()
+        self.unit: str = "steps"
+        self.do_reach_position: bool = True
+        self.go_home_after_run: bool = False
+
+        self.connection: Connection | None = None
+        self.zaber_device: ZaberDevice | None = None
+        self.axis: Axis | None = None
+        self.is_finding_reference: bool = False
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
+        return {
+            "SweepMode": ["Absolute position"],
+            "Channel": list(range(1, 256, 1)),
+            "Axis": list(range(1, 5, 1)),
+            "Unit": list(UNITS),
+            "Reach position": True,
+            "Go home after run": True,
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters; the unit of the returned position follows the selected unit."""
+        self.gui_parameters = parameters
+        self.driver_name = parameters.get("Device", "")
+        self.port_string = parameters.get("Port", "")
+        self.units = [parameters.get("Unit", "steps")]
+
+    def connect(self) -> None:
+        """Open the connection, shared by all instances on the same port, and select the axis."""
+        self._convert_connection_parameters()
+
+        # The device database is stored in the public SweepMe! folder "DataDevices".
+        # It is downloaded once from the Zaber server and then read locally.
         db_store = self.get_folder("DATADEVICES") + os.sep + self.driver_name
-        if not os.path.exists(db_store):
-            os.mkdir(db_store)
+        if not Path(db_store).exists():
+            Path(db_store).mkdir()
         Library.enable_device_db_store(db_store)
-        
-    
-        connection_identifier = "Zaber_motion_%s" % self.port_string
-        
-        # We make sure that the connection is only created once and shared with other driver instances
-        # if the connection was already created and multiple devices are interfaces via one communication port
+
+        connection_identifier = f"Zaber_motion_{self.port_string}"
+
+        # The connection is created only once and shared with other driver instances
+        # if several devices are interfaced via one communication port
         if connection_identifier in self.device_communication:
             self.connection = self.device_communication[connection_identifier]
-        else:  
+        else:
             if self.port_string.startswith("COM"):
                 self.connection = Connection.open_serial_port(self.port_string)
-            
-            # a connection to a Virtual Device using Zaber's web service, enter the Cloud ID in the field 'Port' to use it
-            elif len(self.port_string.split("-")) == 5:
-                self.connection = Connection.open_iot_unauthenticated(self.port_string)
-                
+            # a connection to a Virtual Device using Zaber's web service, the Cloud ID is entered in the field 'Port'
+            elif len(self.port_string.split("-")) == CLOUD_ID_PARTS:
+                self.connection = Connection.open_iot(self.port_string)
+            else:
+                msg = (
+                    f"Port '{self.port_string}' is not supported. Choose a COM port or enter the Cloud ID of a "
+                    "Zaber Virtual Device."
+                )
+                raise ValueError(msg)
+
             self.device_communication[connection_identifier] = self.connection
-            
 
-        device_list = self.connection.detect_devices()
-        
-        if not self.channel in [dev.device_address for dev in device_list]:
-            raise Exception("Device ID is not used by any found device.")
+        if self.channel not in self.get_device_addresses():
+            msg = f"Channel (device address) {self.channel} is not used by any device found at {self.port_string}."
+            raise ValueError(msg)
 
-        device = self.connection.get_device(self.channel)
-        
-        if self.axis_id > device.axis_count:
-            raise Exception("Axis number is higher than the number of axes the device has.")
-    
-        self.axis = device.get_axis(self.axis_id)
-        
+        self.zaber_device = self.connection.get_device(self.channel)
 
-    def disconnect(self):
-    
-        connection_identifier = "Zaber_motion_%s" % self.port_string
+        axis_count = self.zaber_device.axis_count
+        if self.axis_id > axis_count:
+            msg = f"Axis {self.axis_id} is higher than the number of axes of device {self.channel} ({axis_count})."
+            raise ValueError(msg)
+
+        self.axis = self.zaber_device.get_axis(self.axis_id)
+
+    def disconnect(self) -> None:
+        """Close the connection if it is still open."""
+        connection_identifier = f"Zaber_motion_{self.port_string}"
         if connection_identifier in self.device_communication:
             self.connection.close()
             del self.device_communication[connection_identifier]
-        
 
-        
-    def initialize(self):
-       
-        self.axis.unpark()
-       
+    def initialize(self) -> None:
+        """Unpark the axis and start homing if no reference position is known."""
+        self.unpark()
+
         self.is_finding_reference = False
-        if "WR" in self.axis.warnings.get_flags():
-            self.axis.home(wait_until_idle = False)
+        if "WR" in self.get_warning_flags():
+            self.home()
             self.is_finding_reference = True
 
-                
-    def deinitialize(self):
-                
-        if self.go_home_after_run:       
-            self.axis.home(wait_until_idle = False) 
-            
+    def deinitialize(self) -> None:
+        """Go home after the run if selected."""
+        if self.axis is None:
+            return
+        if self.go_home_after_run:
+            self.home()
 
-    def configure(self):
-        
+    def configure(self) -> None:
+        """Convert the GUI parameters and wait for the homing started in initialize()."""
+        self.unit = self.gui_parameters.get("Unit", "steps")
+        lookup(UNITS, "Unit", self.unit)
+        self.do_reach_position = bool(self.gui_parameters.get("Reach position", True))
+        self.go_home_after_run = bool(self.gui_parameters.get("Go home after run", True))
+
         if self.is_finding_reference:
             self.reach_position()
-    
-        
-    def unconfigure(self):
-        
+
+    def unconfigure(self) -> None:
+        """Wait for the last movement, stop and park the axis."""
+        if self.axis is None:
+            return
         self.reach_position()
-        self.axis.stop(wait_until_idle = True)
-        self.axis.park()
+        self.stop()
+        self.park()
 
- 
-    def apply(self):
-    
-        self.axis.move_absolute(float(self.value), unit = self.unit, wait_until_idle = False)
-      
-      
-    def reach(self):
+    def apply(self) -> None:
+        """Start the movement to the new absolute position."""
+        self.set_position(float(self.value), self.unit)
 
+    def reach(self) -> None:
+        """Wait until the position is reached, if selected."""
         if self.do_reach_position:
             self.reach_position()
-        
 
-    def call(self):
-    
-        pos = self.axis.get_position(unit = self.unit)
-        
-        return [pos]
-        
-        
-    def reach_position(self):
-    
-        i=0
-        while self.axis.is_busy():
-            i+=1
-            # print(i, "busy", self.axis.get_position(unit = self.unit))
-            time.sleep(0.05)
-    
+    def call(self) -> list[float]:
+        """Return the current position in the selected unit."""
+        return [self.get_position(self.unit)]
 
-        
- 
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Identify the device and return its product name, serial number and firmware version."""
+        identity = self.zaber_device.identify()
+        firmware = identity.firmware_version
+        return (
+            f"{identity.name}, serial number {identity.serial_number}, "
+            f"firmware {firmware.major}.{firmware.minor}.{firmware.build}"
+        )
+
+    @command(returns=("device_addresses",), reads="state")
+    def get_device_addresses(self) -> list[int]:
+        """Detect the devices on the connection and return their device addresses."""
+        return [device.device_address for device in self.connection.detect_devices()]
+
+    @command
+    def unpark(self) -> None:
+        """Unpark the axis so that it can move again."""
+        self.axis.unpark()
+
+    @command
+    def park(self) -> None:
+        """Park the axis: it keeps its reference position while the device is switched off."""
+        self.axis.park()
+
+    @command
+    def home(self) -> None:
+        """Start moving the axis to its home position, without waiting."""
+        self.axis.home(wait_until_idle=False)
+
+    @command
+    def stop(self) -> None:
+        """Stop the axis and wait until it stands still."""
+        self.axis.stop(wait_until_idle=True)
+
+    @command(returns=("warning_flags",), reads="state")
+    def get_warning_flags(self) -> list[str]:
+        """Return the warning flags of the axis, e.g. 'WR' when no reference position is known."""
+        return sorted(self.axis.warnings.get_flags())
+
+    @command
+    def set_position(self, position: float, unit: PositionUnit) -> None:
+        """Start moving the axis to the absolute position in the given unit, without waiting."""
+        self.axis.move_absolute(position, unit=UNITS[unit], wait_until_idle=False)
+
+    @command(returns=("position",))
+    def get_position(self, unit: PositionUnit) -> float:
+        """Return the current position of the axis in the given unit."""
+        return self.axis.get_position(unit=UNITS[unit])
+
+    @command(returns=("busy",), reads="state")
+    def is_busy(self) -> bool:
+        """Return True while the axis is moving."""
+        return self.axis.is_busy()
+
+    @command(composite=True)
+    def reach_position(self) -> None:
+        """Wait until the axis stands still; stops waiting when the run is stopped."""
+        while self.is_busy():
+            if self.is_run_stopped():
+                break
+            time.sleep(BUSY_POLL_INTERVAL_S)
+
+    # --- Helpers ---
+
+    def _convert_connection_parameters(self) -> None:
+        """Convert and check the channel (device address) and the axis."""
+        channel = self.gui_parameters.get("Channel", 1)
+        try:
+            self.channel = int(channel)
+        except (ValueError, TypeError) as e:
+            msg = f"Channel (device address) must be an integer, not '{channel}'."
+            raise ValueError(msg) from e
+
+        axis = self.gui_parameters.get("Axis", 1)
+        try:
+            self.axis_id = int(axis)
+        except (ValueError, TypeError) as e:
+            msg = f"Axis must be an integer, not '{axis}'."
+            raise ValueError(msg) from e
+        if self.axis_id < 1:
+            msg = f"Axis must be 1 or higher, not {self.axis_id}."
+            raise ValueError(msg)
