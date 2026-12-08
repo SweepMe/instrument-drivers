@@ -48,14 +48,16 @@ plus the spectrum helpers built on them. `channel` is the input, 1 or 2:
   - one acquisition and its spectrum, as `(frequencies in Hz, powers in dBm)` from DC to
   125 MHz / decimation / 2
 - `acquire_trace(channel, samples=16384, timeout=5)` - one immediate acquisition (start, trigger
-  `NOW`, wait for the buffer, read, stop), in V
+  `NOW`, wait for the buffer, read, stop), in V. The acquisition, decimation and trigger belong to
+  the whole board, so both commands also interrupt or change an acquisition that another scope or
+  spectrum analyzer instance runs on the other input.
 - `compute_spectrum(trace, samplerate, window, segments, impedance)` - the arithmetic alone
 - `decimation_for_frequency(frequency_max)`, `resolution_bandwidth(decimation, samples, segments)`,
   `get_peak(frequencies, powers)`
 - `reset_acquisition()`, `start_acquisition()`, `stop_acquisition()`
 - `set_decimation(decimation)` / `get_decimation()`, `set_averaging(enabled)` / `get_averaging()`
 - `set_data_units(units)` / `get_data_units()`, `get_buffer_size()`
-- `set_gain(channel, gain)` / `get_gain(channel)` - LV or HV
+- `set_gain(channel, gain)` / `get_gain(channel)` - LV or HV (the GUI names are accepted as well)
 - `set_trigger_source(source)` (arms; after `start_acquisition()`), `get_trigger_status()`,
   `set_trigger_level`, `set_trigger_delay(samples)` and their `get_` counterparts,
   `get_buffer_filled()`

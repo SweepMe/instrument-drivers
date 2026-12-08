@@ -61,3 +61,13 @@ When left set to "Auto", the miniSMU will automatically switch to the most appro
 ## Oversampling
 
 The oversampling ratio (0-15) controls measurement averaging. Higher values reduce noise but increase measurement time. Each step roughly doubles the number of averaged samples.
+
+## Limits the driver checks
+
+The driver refuses values the miniSMU cannot output and says so in a message instead of sending them.
+
+- **Settings** are checked at the start of the run, before the driver sends them: a list sweep start/end beyond
+  +/-12 V, a compliance below 0 or above 180 mA (voltage mode) or 12 V (current mode), a channel other than 1 and 2,
+  and a range name that is not in the list.
+- **SweepEditor values** are checked one by one, just before each is applied: a value beyond +/-12 V (voltage mode)
+  or +/-180 mA (current mode) stops the run at that point, after the points before it have been measured.

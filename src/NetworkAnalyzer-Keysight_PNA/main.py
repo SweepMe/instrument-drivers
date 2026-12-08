@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2021 SweepMe! GmbH
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,707 +25,782 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: NetworkAnalyzer
+# * Instrument: Keysight PNA
 
-# SweepMe! device class
-# Type: NetworkAnalyzer
-# Device: Keysight PNA
 
+from __future__ import annotations
 
-# import time
 import datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
 import numpy as np
-import os
-
+from pysweepme import debug, error
+from pysweepme.commands import Elements, Label, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
-from pysweepme.ErrorMessage import error, debug
-from pysweepme import FolderManager
 
-FoMa = FolderManager.FolderManager()
+# What the communication commands take and answer (checked by @command on every call). Online command reference:
+# http://na.support.keysight.com/pna/help/latest/Programming/GP-IB_Command_Finder/SCPI_Command_Tree.htm
+# Window, trace and port numbers have no Range, as their maximum depends on the model and its options.
+# The PNA has up to 200 channels (32 before firmware A.09.00)
+Channel = Annotated[int, Selector(), Range(1, 200)]  # the channel <cnum> of CALCulate, SENSe, SOURce and INITiate
+TestPort = Annotated[int, Selector(), Label("Port")]  # the test port of SOURce<cnum>:POWer<port>
+Window = Annotated[int, Selector()]  # DISPlay:WINDow<wnum>
+Trace = Annotated[int, Selector()]  # DISPlay:WINDow<wnum>:TRACe<tnum>
+Measurement = Annotated[str, Selector()]  # the name of a measurement, e.g. "MeasS21"
+AveragingRegister = Annotated[int, Selector()]  # STATus:OPERation:AVERaging<n>
+Hertz = Annotated[float, Unit("Hz")]
+IfBandwidth = Annotated[float, Unit("Hz"), Label("IF bandwidth")]
+IfBandwidthTracking = Annotated[bool, Label("IF bandwidth tracking")]
+DecibelMilliwatts = Annotated[float, Unit("dBm")]
+Decibels = Annotated[float, Unit("dB")]
+DecibelsPerGigahertz = Annotated[float, Unit("dB/GHz")]
+Seconds = Annotated[float, Unit("s")]
+Frequencies = Annotated[np.ndarray, Elements(Hertz)]
+TraceValues = Annotated[np.ndarray, Elements(float)]
+DataFormat = Literal["ASC", "REAL,32", "REAL,64"]  # FORMat:DATA
+ByteOrder = Literal["NORM", "SWAP"]  # FORMat:BORDer
+SweepType = Literal["LIN", "LOG"]  # SENSe<cnum>:SWEep:TYPE
+TraceCoupling = Literal["OFF", "WIND", "ALL"]  # DISPlay:WINDow<wnum>:TRACe:Y:COUPle:METHod
+AverageMode = Literal["POINT", "SWEEP"]  # SENSe<cnum>:AVERage:MODE
+TriggerSource = Literal["IMM", "EXT", "MAN"]  # TRIGger:SOURce
+TriggerScope = Literal["ALL", "CURR"]  # TRIGger:SCOPe
+PowerLimit = Literal["MIN", "MAX"]  # SOURce<cnum>:POWer<port> MIN|MAX
+
+# Data format of the transfer of frequencies and traces; the binary formats need the byte order SWAP
+DATA_FORMAT: DataFormat = "REAL,64"
+BINARY_TYPES = {"REAL,32": "f4", "REAL,64": "f8"}
+# The measurement of an S-parameter is named "Meas" + S-parameter, e.g. "MeasS21"
+MEASUREMENT_PREFIX = "Meas"
+# Power slope set at test port 1 for every terminal, as in all earlier versions of the driver
+POWER_SLOPE = 0.1
+# Number of STATus:OPERation:AVERaging<n> registers that are polled at most
+AVERAGING_REGISTERS = 41
+# A calibration with one of these extensions is a file on the computer; any other name is a cal set on the PNA
+CALIBRATION_FILE_EXTENSIONS = [".csa", ".cst", ".sta", ".cal"]
+# An S-parameter typed by the user is "S" and two port numbers, e.g. "S21".
+S_PARAMETER_LENGTH = 3
+
+# GUI labels -> instrument spelling; the first key is the default of the dropdown
+TRIGGER_SOURCES: dict[str, TriggerSource] = {
+    "Internal": "MAN",  # INITiate:IMMediate, which starts each sweep, needs the trigger source MANual
+    "External": "EXT",
+}
+# Source power options of the GUI that are no number in dBm
+SOURCE_POWER_LIMITS: dict[str, PowerLimit] = {
+    "Min": "MIN",
+    "Max": "MAX",
+}
+# GUI label -> sweep type and whether FrequencyStepPoints is the number of points (else the step in Hz)
+SWEEP_TYPES: dict[str, tuple[SweepType, bool]] = {
+    "Linear (points)": ("LIN", True),
+    "Linear (steps in Hz)": ("LIN", False),
+    "Logarithmic (points)": ("LOG", True),
+}
+IF_BANDWIDTHS = [
+    1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200, 300, 500, 700, 1e3, 1.5e3, 2e3, 3e3, 5e3, 7e3, 10e3, 15e3,
+    20e3, 30e3, 50e3, 70e3, 100e3, 150e3, 200e3, 280e3, 360e3, 600e3, 1e6, 1.5e6, 2e6, 3e6, 5e6, 7e6, 10e6, 15e6,
+]  # fmt: skip
+
+
+def parse_numbers(text: str) -> list[str]:
+    """Split a comma or semicolon separated list as typed into a GUI field, ignoring spaces."""
+    return text.replace(" ", "").replace(";", ",").replace(",,", ",").split(",")
+
+
+def s_parameters_of(terminals: list[int], s_parameters_text: str) -> list[str]:
+    """Return the S-parameters typed by the user ("S11, S21"), or else all S-parameters of the terminals."""
+    s_parameters = parse_numbers(s_parameters_text)
+    is_s_parameter = [x.startswith("S") and len(x) == S_PARAMETER_LENGTH and x[1:].isdigit() for x in s_parameters]
+    if is_s_parameter and all(is_s_parameter):
+        return s_parameters
+    if not any(is_s_parameter):
+        return [f"S{j}{i}" for i in terminals for j in terminals]
+    # a mixture of S-parameters and other text: nothing is measured and configure() tells the user
+    return []
 
 
 class Device(EmptyDevice):
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    """Driver for the Keysight (Agilent) PNA series of vector network analyzers."""
 
-        self.shortname = "PNA"  # short name will be shown in the sequencer
+    def __init__(self) -> None:
+        """Define the returned variables, the port and the default values of every attribute."""
+        super().__init__()
 
-        self.port_manager = True
-        self.port_types = ["GPIB", "TCPIP", "USB"]
-
-        self.port_properties = {
-            "timeout": 20.0,
-        }
-
-        self.port_identification = [
-            "Agilent Technologies"
-        ]  # temporarily not used by SweepMe!
-
-        """
-        Online command reference:
-        http://na.support.keysight.com/pna/help/latest/Programming/GP-IB_Command_Finder/SCPI_Command_Tree.htm
-        """
-
-        self.data_format_type = "REAL,64"
-        # options:
-        # "ASC" -> ascii,
-        # "REAL,32" -> 32bit floating point format,
-        # "REAL,64" -> 64bit floating point format
-
-        # fmt:off
-        self.if_bandwidth_values = [
-            1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200, 300, 500, 700, 1e3,
-            1.5e3, 2e3, 3e3, 5e3, 7e3, 10e3, 15e3, 20e3, 30e3, 50e3, 70e3, 100e3,
-            150e3, 200e3, 280e3, 360e3, 600e3, 1e6, 1.5e6, 2e6, 3e6, 5e6, 7e6,
-            10e6, 15e6
-        ]
-        # fmt:on
-
-        self.calibration_file_extensions = [".csa", ".cst", ".sta", ".cal"]
-
-    def find_calibrations(self):
-
-        calibration_files = []
-
-        """
-        calibration_file_extensions = [".csa", ".cst", ".sta", ".cal"]
-        calibration_folder = FoMa.get_path("CALIBRATIONS")
-        ## add files stored in public folder CalibrationsFiles
-        for cal_file in os.listdir(calibration_folder):
-            # print(cal_file)
-            for ext in self.calibration_file_extensions:
-                if cal_file.endswith(ext):
-                    calibration_files.append(cal_file)
-        """
-
-        try:
-            # add files stored on PNA
-            self.port.write(":CSET:CAT?")
-            answer = self.port.read()
-            # print("Calibrations stored:", answer)
-            calibration_files += answer.split(",")
-        except Exception:
-            error("Failed to retrieve calibrations from Keysight/Agilent PNA/VNA.")
-
-        calibration_files += ["None"]  # can be used to deselect a calibration
-
-        # return a list of strings that can be selected by the user
-        return calibration_files
-
-    def get_calibrationfile_properties(self, port):
-
-        calibration_file_extensions = self.calibration_file_extensions
-        calibration_file_names = [""]  # this means any name is accepted
-
-        return calibration_file_extensions, calibration_file_names
-
-    def set_GUIparameter(self):
-
-        GUIparameter = {
-            "Terminals": "1,2",
-            "Sparameters": "",
-            # lets insert the names of all found calibration files
-            # "Calibration": self.get_Calibrations(), "Average": 1,
-            "SourcePower": ["Min", "Max"] + ["%i" % i for i in range(-95, 30, 5)],
-            "SourceAttenuation": ["Auto"] + ["%i" % i for i in range(0, 70, 5)],
-            "IFBandwidth": ["%s" % str(int(x)) for x in self.if_bandwidth_values],
-            "Correction": ["On", "Off"],
-            "Trigger": ["Internal", "External"],
-            "TriggerDelay": 0.0,
-            # All frequencies in Hz
-            "FrequencyStart": 10e6,
-            "FrequencyEnd": 50e6,
-            "FrequencyStepPointsType": [
-                "Linear (points)",
-                "Linear (steps in Hz)",
-                "Logarithmic (points)",
-            ],
-            "FrequencyStepPoints": 1e6,
-            "Display": True,
-        }
-
-        return GUIparameter
-
-    def get_GUIparameter(self, parameter):
-
-        # see all available keys you get from the GUI
-        # print(parameter)
-
-        self.f_start = float(parameter["FrequencyStart"])
-        self.f_end = float(parameter["FrequencyEnd"])
-        self.f_type = parameter["FrequencyStepPointsType"]
-        self.f_steppoints = float(parameter["FrequencyStepPoints"])
-
-        self.source_power = parameter["SourcePower"]
-        self.source_attenuation = parameter["SourceAttenuation"]
-        self.if_bandwidth = parameter["IFBandwidth"]
-
-        self.calibration_file_name = parameter["Calibration"]
-
-        self.number_averages = int(parameter["Average"])
-        self.correction = parameter["Correction"]
-        self.trigger_state = parameter["Trigger"]
-        self.trigger_delay = parameter["TriggerDelay"]
-
-        self.update_display = parameter["Display"]
+        self.shortname = "PNA"
 
         self.variables = ["Frequency"]
         self.units = ["Hz"]
         self.plottype = [True]
         self.savetype = [True]
 
-        self.Sparameters = []
-        self.terminals = []
+        self.port_manager = True
+        self.port_types = ["GPIB", "TCPIP", "USB"]
+        self.port_properties = {"timeout": 20.0}
+        self.port_identification = ["Agilent Technologies"]
+
+        self.calibration_file_extensions = CALIBRATION_FILE_EXTENSIONS
+
+        # GUI selections as given, converted in configure()
+        self.gui_parameters: dict[str, Any] = {}
+        self.terminals: list[int] = []
+        self.s_parameters: list[str] = []
+        self.calibration_file_name: str = "None"
+
+        # converted values
+        self.frequency_start: float = 10e6
+        self.frequency_end: float = 50e6
+        self.sweep_type: SweepType = "LIN"
+        self.number_points: int = 41
+        self.frequency_values: np.ndarray = np.array([])
+        self.source_power: float | PowerLimit = "MIN"
+        self.source_attenuation: str = "Auto"
+        self.if_bandwidth: float = 1.0
+        self.number_averages: int = 1
+        self.correction: bool = True
+        self.trigger_source: TriggerSource = "MAN"
+        self.trigger_delay: float = 0.0
+        self.update_display: bool = True
+        self.window_number: int = 1
+        self.results: list[Any] = []
+        # False until configure() is done: unconfigure() then skips its queries, so that a PNA that does not answer
+        # gives one message, not a second one from the teardown
+        self.setup_complete: bool = False
+
+    # check_driver: ignore DC004 - a hook of the NetworkAnalyzer module
+    def find_calibrations(self) -> list[str]:
+        """Return the cal sets stored on the PNA and "None", which deselects a calibration."""
+        calibration_files = []
+        try:
+            calibration_files += self.get_cal_set_catalog()
+        except Exception:  # the list then offers "None" only, and the reason goes to the debug log
+            error("Failed to retrieve the calibrations from the Keysight/Agilent PNA.")
+        calibration_files.append("None")
+        return calibration_files
+
+    # check_driver: ignore DC004 - a hook of the NetworkAnalyzer module
+    def get_calibrationfile_properties(self, port: str = "") -> tuple[list[str], list[str]]:
+        """Return the file extensions of calibration files and the required parts of their names (any name)."""
+        del port  # the same for every port
+        return self.calibration_file_extensions, [""]
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
+        """Return the GUI fields with their defaults; Average and Calibration come from the module."""
+        del parameters  # the fields do not depend on the selections
+        return {
+            "Terminals": "1,2",
+            "Sparameters": "",
+            "SourcePower": ["Min", "Max"] + [f"{i}" for i in range(-95, 30, 5)],
+            "SourceAttenuation": ["Auto"] + [f"{i}" for i in range(0, 70, 5)],
+            "IFBandwidth": [f"{int(x)}" for x in IF_BANDWIDTHS],
+            "Correction": ["On", "Off"],
+            "Trigger": list(TRIGGER_SOURCES),
+            "TriggerDelay": 0.0,
+            "FrequencyStart": 10e6,
+            "FrequencyEnd": 50e6,
+            "FrequencyStepPointsType": list(SWEEP_TYPES),
+            "FrequencyStepPoints": 1e6,
+            "Display": True,
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections and define one returned variable per S-parameter."""
+        self.gui_parameters = parameters
+        self.calibration_file_name = parameters.get("Calibration", "None")
 
         try:
-            self.terminals = list(
-                map(
-                    int,
-                    parameter["Terminals"]
-                    .replace(" ", "")
-                    .replace(";", ",")
-                    .replace(",,", ",")
-                    .split(","),
-                )
-            )
-        except Exception:
+            self.terminals = [int(x) for x in parse_numbers(str(parameters.get("Terminals", "1,2")))]
+        except ValueError:
             self.terminals = []
+        self.s_parameters = s_parameters_of(self.terminals, str(parameters.get("Sparameters", "")))
 
-        try:
-            sparameters = (
-                parameter["Sparameters"]
-                .replace(" ", "")
-                .replace(";", ",")
-                .replace(",,", ",")
-                .split(",")
-            )
-        except Exception:
-            sparameters = []
+        self.variables = ["Frequency", *self.s_parameters]
+        self.units = ["Hz"] + [""] * len(self.s_parameters)
+        self.plottype = [True] + [False] * len(self.s_parameters)
+        self.savetype = [True] * (1 + len(self.s_parameters))
 
-        is_Spar_correct = [
-            x.startswith("S") and len(x) == 3 and x[1:].isdigit() for x in sparameters
-        ]
-        # this is the case if the user defines the S-parameter directly, e.g. "S11, S31"
-        if len(is_Spar_correct) > 0 and all(is_Spar_correct):
-            self.Sparameters = sparameters
+    def initialize(self) -> None:
+        """Clear the status and set the binary data format of the transfer."""
+        self.clear_status()
+        self.set_data_format(DATA_FORMAT)
+        self.set_byte_order("SWAP")
 
-        # this is the case if te user defines just the terminal port numbers
-        # and we have to construct all possible S-parameters
-        elif not any(is_Spar_correct):
-            # create variable and units depending on the number of terminals
-            for i in self.terminals:
-                for j in self.terminals:
-                    self.Sparameters.append("S%i%i" % (j, i))
-        # this is the case if none above the options is used and self.Sparameters will
-        # remain empty so that we can throw an error message
-        # TODO SWITCH TO RAISE!
-        else:
-            pass
+    def configure(self) -> None:
+        """Convert and check the GUI values, then preset the PNA and set up measurements, sweep and calibration."""
+        self.setup_complete = False
+        self.convert_gui_parameters()
 
-        self.variables += self.Sparameters
-        self.units += [""] * len(self.Sparameters)
-        self.plottype += [False] * len(self.Sparameters)
-        self.savetype += [True] * len(self.Sparameters)
-
-        # print(self.terminals)
-        # print(self.Sparameters)
-
-    def initialize(self):
-
-        # check whether S-parameters are correctly defined
-        if len(self.Sparameters) == 0:
-            raise Exception(
-                """Unable to parse S-parameters. Please define S-parameters in th
-                e field 'S-parameters' e.g. 'S11, S21'."""
-            )
-
-        # check whether terminals are defined
-        if len(self.terminals) == 0:
-            raise Exception(
-                """Unable to parse terminal numbers. Please define
-                the terminals to be used in the field 'Terminals' e.g. '1, 2'."""
-            )
-
-        # Clear the event status registers and empty the error queue
-        self.port.write("*CLS")
-
-        # cset = "<name>"
-        # self.port.write(':MMEM:LOAD:CSTATE "%s"' % cset)
-        # self.port.write("SYST:ERR?")
-        # print(self.port.read())
-
-        # self.port.write("*IDN?")
-        # answer = self.port.read()
-        # # print(answer)
-
-        # Data transfer format
-        self.port.write(
-            ":FORM:DATA %s" % self.data_format_type
-        )  # as defined in __init__
-
-        # self.port.write(":FORMat:DATA?")
-        # answer = self.port.read()
-        # print("Format Spar Data:", answer)
-
-        """Set binary data order:"""
-        # self.port.write(":FORM:BORD NORM") # options: NORM or SWAP
-        self.port.write(":FORM:BORD SWAP")  # SWAP is needed
-
-    def configure(self):
-        # Performs a standard Preset, then deletes the default trace, measurement
-        # and window. The PNA screen becomes blank.
-        self.port.write("SYST:FPR")
-        self.port.write("CALC:PAR:DEL:ALL")  # Deletes all measurements on the PNA.
+        # a full preset deletes the default measurement, trace and window too: the screen of the PNA is blank
+        self.full_preset()
+        self.delete_all_measurements()
 
         self.window_number = 1
-        channel_number = 1  # only one channel is needed
-
-        """ Measurements """
-        for i, spar in enumerate(self.Sparameters):
-            # must be placed before the creation of the sweep
-            self.port.write(
-                "CALC%i:PAR:DEF:EXT 'Meas%s','%s'" % (channel_number, spar, spar)
-            )
-            self.port.write(":CALC%i:PAR:SEL 'Meas%s', FAST" % (channel_number, spar))
-
-        """ Power levels """
-        for term in self.terminals:
-            self.port.write(":SOUR%i:POW%i:COUPLE OFF" % (channel_number, term))
-            self.port.write(
-                ":SOUR%i:POW%i %s" % (channel_number, term, self.source_power)
-            )
-            self.port.write(":SOUR%i:POW%i:SLOPE:STATE ON" % (channel_number, 1))
-            self.port.write(":SOUR%i:POW%i:SLOPE 0.1" % (channel_number, 1))
-
-            if self.source_attenuation == "Auto":
-                self.port.write(
-                    ":SOUR%i:POW%i:ATT:Auto On" % (channel_number, term)
-                )  # sets auto attenuation on (is default anyway)
-
-            else:
-                self.port.write(
-                    ":SOUR%i:POW%i:ATT %s"
-                    % (channel_number, term, self.source_attenuation)
-                )
-
-            # TODO Check if needed:
-
-            # self.port.write(":SOUR%i:POW%i?" % (channel_number,term))
-            # print('Port%i Power at ch %i: %s' %(term,channel_number,self.port.read()))
-            # self.port.write(":SOUR%i:POW%i:ATT?" % (channel_number,term))
-            # print('Port%i Power Attenuation at ch %i: %s'%(term,channel_number,
-            #        self.port.read()))
-
-            # self.port.write(":SOUR%i:POW%i? MIN" % (channel_number,term))
-            # print('Port%i MIN Power at ch %i: %s' %(term,channel_number,
-            #          self.port.read()))
-            # self.port.write(":SOUR%i:POW%i? MAX" % (channel_number,term))
-            # print('Port%i MAX Power at ch %i: %s' %(term,channel_number,
-            #   self.port.read()))
-
-            # self.port.write(":SOUR%i:POW%i:ATT? MIN" % (channel_number,term))
-            # print('Port%i MIN Power Attenuation at ch %i: %s' %(
-            #       term,channel_number,self.port.read()))
-            # self.port.write(":SOUR%i:POW%i:ATT? MAX" % (channel_number,term))
-            # print('Port%i MAX Power Attenuation at ch %i: %s'%(
-            #       term,channel_number,self.port.read()))
-
-        """ IF bandwidth """
-        self.port.write(
-            ":SENS%i:BAND %s" % (channel_number, self.if_bandwidth)
-        )  # sets if_bandwidth to 300Hz
-        self.port.write(
-            ":SENS%i:BAND:TRAC Off" % (channel_number)
-        )  # sets IF tracking at low frequency off (default is on, but off in ICCAP)
-
-        # TODO Check if needed
-        # self.port.write(":SENS%i:BAND?" % (channel_number))
-        # print('IF BW at ch %i: %s' % (channel_number, self.port.read()))
-
-        """ Frequency sweep """
-        if self.f_type.startswith("Linear"):
-            self.port.write(
-                ":SENS%i:SWE:TYPE LIN" % (channel_number)
-            )  # Linear frequency sweep
-        else:
-            self.port.write(
-                ":SENS%i:SWE:TYPE LOG" % (channel_number)
-            )  # Logarithmic frequency sweep
-
-        if "points" in self.f_type:
-
-            self.number_points = int(self.f_steppoints)
-
-            if self.f_type.startswith("Linear"):
-                self.frequency_values = np.linspace(
-                    float(self.f_start), float(self.f_end), self.number_points
-                )
-            elif self.f_type.startswith("Logarithmic"):
-                self.frequency_values = np.logspace(
-                    np.log10(float(self.f_start)),
-                    np.log10(float(self.f_end)),
-                    self.number_points,
-                )
-
-            self.f_start = float(self.f_start)  # Start
-            self.f_end = float(self.f_end)  # End
-
-        elif "steps" in self.f_type:
-
-            self.frequency_values = np.arange(
-                float(self.f_start),
-                float(self.f_end) + float(self.f_steppoints),
-                float(self.f_steppoints),
-            )
-            self.number_points = len(self.frequency_values)
-
-            self.f_start = self.frequency_values[0]  # Start
-            self.f_end = self.frequency_values[-1]  # End
-
-        self.port.write(
-            ":SENS%i:FREQ:START %s" % (channel_number, str(self.f_start))
-        )  # Start
-        self.port.write(
-            ":SENS%i:FREQ:STOP %s" % (channel_number, str(self.f_end))
-        )  # End
-        self.port.write(":SENS%i:SWE:POIN %i" % (channel_number, self.number_points))
-        self.port.write(":SENS%i:SWE:DWELL 0" % (channel_number))
-        # print("Frequency values:", self.number_points)
-
-        """ Sweep time """
-        #  automatic sweep time
-        self.port.write("SENS%i:SWE:TIME:AUTO ON" % (channel_number))
-        # self.port.write("SENS%i:SWE:TIME %s" % (channel_number) , .....) #  sweep time
-
-        """ Trigger Point Off """
-        self.port.write(
-            ":SENS%i:SWE:TRIG:POIN OFF" % (channel_number)
-        )  # pointwise trigger off
-
-        """ Display, Windows, and Traces """
-        if not self.update_display:
-            self.port.write(":DISP:ENAB OFF")
-            self.port.write(":DISP:VIS OFF")
-        else:
-            self.port.write(":DISP:VIS ON")
-            self.port.write(":DISP:ENAB ON")  # Display on
-            self.port.write(":DISP:ANN ON")  # Bottom Status Bar On
-
-            self.port.write(
-                ":DISP:WIND%i:STAT ON" % self.window_number
-            )  # switch window on
-
-            for i, spar in enumerate(self.Sparameters):
-                trace_number = i + 1
-                self.port.write(
-                    "DISP:WIND%i:TRAC%i:FEED 'Meas%s'"
-                    % (self.window_number, trace_number, spar)
-                )  # Setting a trace to a window based on a channel label
-                self.port.write(
-                    "DISP:WIND%i:TRAC%i:SEL" % (self.window_number, trace_number)
-                )
-                self.port.write(
-                    "DISP:WIND%i:TRAC%i:STAT ON" % (self.window_number, trace_number)
-                )
-
-            self.port.write(
-                "DISP:WIND%i:TRAC:Y:COUP:METH WIND" % (self.window_number)
-            )  # coupling method of showing traces in a window, option OFF, WIND, ALL
-            # self.port.write(":DISP:WIND%i:Y:AUTO" % (self.window_number)) #auto scale
-            # self.port.write(":CALC{1-16}:PAR{1-16}:SEL")  # Setting up the active trace
-
-        """ Average """
-        if self.number_averages > 1:
-            self.port.write(":SENS%i:AVER:STAT ON;*WAI" % (channel_number))  # state
-            self.port.write(
-                ":SENS%i:AVER:COUN %i;*WAI" % (channel_number, self.number_averages)
-            )  # counts
-            self.port.write(":SENS%i:AVER:MODE SWEEP;*WAI" % (channel_number))  # mode
-            # print("Average Mode: Nav=%i" %(self.number_averages))
-            self.port.write(
-                ":SENS%i:AVER:CLE;*WAI" % (channel_number)
-            )  # starts new averaging cycle
-        else:
-            # print('leaving average mode')
-            self.port.write(":SENS%i:AVER:COUN 1;*WAI" % (channel_number))  # counts
-            self.port.write(":SENS%i:AVER:STAT OFF;*WAI" % (channel_number))  # state
-
-        """ Trigger """
-        if self.trigger_state == "Internal":
-            # ThE innit immediate command used by sweepMe requires
-            # Trigger:Source to be set to Manual
-            self.port.write(":TRIG:SOUR MAN")
-
-        elif self.trigger_state == "External":
-            self.port.write(":TRIG:SOUR EXT")  # External trigger
-            self.port.write(":TRIG:DEL %s" % self.trigger_delay)  # trigger delay
-
-        self.port.write(":INIT:CONT OFF")  # switch off continous measurement
-
-        self.port.write(":TRIG:SCOP ALL")  # ALL is default
-        # self.port.write(":TRIG:SCOP CURR") #ALL is default
-
-        """ Calibration """
-        channel_number = 1
-        self.port.write("CALC:CORR:IND?")
-        cal_state = self.port.read()
-        # print("Calibration State: ", cal_state)
-        # print(type(cal_state))
-        # print(self.calibration_file_name)
-        if self.calibration_file_name == "None":
-            if cal_state[:4] != "NONE":
-                # print("'%s'" %(cal_state))
-                self.port.write(":SENS%i:CORR:CSET:DEAC" % (channel_number))
-                # self.port.write(":SENS%i:CORR:CSET:ACT 'CalSet_898', OFF"%
-                #   (channel_number)
-            # the user selected None and we can deactivate the current cal set
-
-        else:
-            # print("Selected calibration:", self.calibration_file_name)
-            # print("Calibration folder:", FoMa.get_path("CALIBRATIONS"))
-
-            # figure out whether the selected calibration has a standard file extension
-            #  which means that it is saved on the computer
-            file_on_computer = False
-            for file_extension in self.calibration_file_extensions:
-                if self.calibration_file_name.endswith(file_extension):
-                    file_on_computer = True
-
-            # if the user selected a file on the computer, it will be loaded
-            if file_on_computer:
-                calibration_file_path = (
-                    FoMa.get_path("CALIBRATIONS") + os.sep + self.calibration_file_name
-                )
-
-                if os.path.exists(calibration_file_path):
-
-                    """
-                    http://na.support.keysight.com/vna/help/latest/S5_Output/SaveRecall.htm
-                    """
-
-                    # print("MMEM:LOAD:FILE '%s'" % (calibration_file_path))
-                    self.port.write(":MMEM:LOAD '%s'" % (calibration_file_path))
-                    # self.port.write("MMEM:LOAD:FILE '%s'" % (calibration_file_path))
-
-                else:
-                    self.stop_Measurement(
-                        """Calibration file '%s' not found in public folder
-                         'CalibrationFiles'."""
-                        % self.calibration_file_name
-                    )
-                    return False
-
-            # if the file is not stored on the computer, it is a cal set on the PNA
-            else:
-                # self.port.write(":MMEM:LOAD:CSTATE '%s'" % (calibration_file_path))
-                self.port.write(
-                    ":SENS%i:CORR:CSET:ACT '%s', OFF"
-                    % (channel_number, self.calibration_file_name)
-                )
-
-                # Check if needed
-                self.port.write(":SENS%i:CORR:CSET:ACT? NAME" % (channel_number))
-                cset_name = self.port.read()
-                self.port.write(":SENS%i:CORR:CSET:DESC?" % (channel_number))
-                cset_desc = self.port.read()
-                self.port.write(":CSET:DATE? %s" % cset_name)
-                cset_date = self.port.read()
-                self.port.write(":CSET:TIME? %s" % cset_name)
-                cset_time = self.port.read()
-                hour, min, sec = [int(i) for i in cset_time.split(",")]
-                year, month, day = [int(i) for i in cset_date.split(",")]
-                text_activate_calset = (
-                    "Activated Cal Set: %s with description %s created on %s"
-                    % (
-                        cset_name,
-                        cset_desc,
-                        datetime.datetime(year, month, day, hour, min, sec),
-                    )
-                )
-                self.write_Log(text_activate_calset)
-                # print(text_activate_calset)
-
-        """ Correction """
-        channel_number = 1
-        if self.correction == "On":
-            self.port.write(":CALC%i:CORR ON" % (channel_number))
-            self.port.write(":SENS%i:CORR ON" % (channel_number))
-            # print("Correction is ON")
-        else:
-            self.port.write(":CALC%i:CORR OFF" % (channel_number))
-            self.port.write(":SENS%i:CORR OFF" % (channel_number))
-            # print("Correction is OFF")
-
-    def unconfigure(self):
-
-        self.port.write("SYST:ERR:COUN?")
-        error_count = int(self.port.read())
-
-        for i in range(error_count):
-            # report any errors encountered during measurement
-            self.port.write("SYST:ERR?")
-            answer = self.port.read()
-            print("Error %i reported:" % i, answer)
-
-        # abort all ongoing sweeps
-        # self.port.write(":ABOR")         # Abort ongoing measurements
-        self.port.write(
-            ":TRIG:SOUR IMM"
-        )  # internal source sends continuous trigger signals
-        self.port.write(":INIT:CONT ON")  # switch on continous measurement
-
-        self.port.write(":DISP:ENAB ON")  # Display on
-
-    def trigger_ready(self):
-        pass
-
-    def measure(self):
-
-        channel_number = 1
-
-        # Averages
-        for j in range(self.number_averages):
-            # self.port.write(":INIT%i:IMM;*WAI" % channel_number)
-            self.port.write(":INIT%i:IMM;*OPC?" % channel_number)
-            self.port.read()
-
-    def request_result(self):
-        # check all commands completed, i.e. the measurement has finished
-        self.port.write("*OPC?")
-        self.port.read()
-
-        # Averages
-        self.port.write("STAT:OPER:COND?")
-        ans = self.port.read()
-        if int(ans) == 1280:
-            pass
-            # print("Average and Device Status: ok")
-        n_traces_av_ok = 0
-        for i in range(1, 42):  # 42 registers
-            self.port.write("STAT:OPER:AVER%i:COND?" % i)
-            ans = self.port.read()
-            n_traces_av_ok += bin(int(ans))[2:-1].count("1")
-            if bin(int(ans))[-1] == "0":
-                break  # bit0 unequal to zero if more registers have to be considered
-        # print("Averaging status bits", bin(int(ans)))
-        # number of 1s = number of traces (max 14) succesfully avgd, last bit should be 0
-        # print("Averaging of %i traces done succesfully" %n_traces_av_ok)
-
-    def read_result(self):
-
-        self.results = []
-
-        """ Frequencies """
-
-        # take frequency list created by software
-        # self.results.append(self.frequency_values)
-
-        # retrieve frequency list from device
-        self.port.write("CALC:X?")
-        answer = (
-            self.read_and_parse_data()
-        )  # special function to distinguish between different data formats
-        self.results.append(answer)
-
-        # indicates whether all commands are completed, i.e. the measurement has finished
-        self.port.write("*WAI")
-
-        channel_number = 1
-        for i, spar in enumerate(self.Sparameters):
-
-            self.port.write("CALC%i:PAR:SEL 'Meas%s',FAST" % (channel_number, spar))
-
-            self.port.write("CALC%i:DATA? SDATA;*WAI" % (channel_number))
-            answer = (
-                self.read_and_parse_data()
-            )  # special function to distinguish between different data formats
-
-            try:
-                data = answer[::2] + 1j * answer[1::2]
-                self.results.append(data)
-
-                # self.port.write("*WAI") # indicates whether all commands are completed,
-                # si.e. the measurement has finished
-
-            except Exception:
-                error()
-                print(answer)
-
-    def call(self):
+        channel = 1
+
+        # the measurements must be defined before the sweep is set up
+        for s_parameter in self.s_parameters:
+            self.define_measurement(channel, MEASUREMENT_PREFIX + s_parameter, s_parameter)
+            self.select_measurement(channel, MEASUREMENT_PREFIX + s_parameter)
+
+        self.configure_source(channel)
+
+        self.set_if_bandwidth(channel, self.if_bandwidth)
+        self.set_if_bandwidth_tracking(channel, if_bandwidth_tracking=False)  # on by default, off in IC-CAP
+
+        self.set_sweep_type(channel, self.sweep_type)
+        self.set_frequency_start(channel, self.frequency_start)
+        self.set_frequency_stop(channel, self.frequency_end)
+        self.set_sweep_points(channel, self.number_points)
+        self.set_dwell_time(channel, 0.0)
+        self.set_sweep_time_auto(channel, sweep_time_auto=True)
+        self.set_point_trigger(channel, point_trigger=False)
+
+        self.configure_display()
+        self.configure_averaging(channel)
+
+        self.set_trigger_source(self.trigger_source)
+        if self.trigger_source == "EXT":
+            self.set_trigger_delay(self.trigger_delay)
+        self.set_continuous_sweep(continuous_sweep=False)
+        self.set_trigger_scope("ALL")
+
+        self.configure_calibration(channel)
+
+        self.set_calculate_correction(channel, calculate_correction=self.correction)
+        self.set_correction(channel, correction=self.correction)
+        self.setup_complete = True
+
+    def unconfigure(self) -> None:
+        """Report the errors of a completed setup and return to continuous sweeps with the display on."""
+        if self.setup_complete:
+            self.report_errors()
+        self.set_trigger_source("IMM")
+        self.set_continuous_sweep(continuous_sweep=True)
+        self.set_display(display=True)
+
+    def measure(self) -> None:
+        """Start one sweep per average and wait until each is done."""
+        channel = 1
+        for _ in range(self.number_averages):
+            self.initiate_and_wait(channel)
+
+    def request_result(self) -> None:
+        """Wait until all commands are done and read the averaging status."""
+        self.wait_for_operation_complete()
+        self.get_operation_status()  # 1280 when averaging and the instrument are fine; not evaluated
+        for register in range(1, AVERAGING_REGISTERS + 1):
+            # bits 1 and up: one per trace whose averaging is done; bit 0: further registers have to be read
+            if not self.get_averaging_status(register) & 1:
+                break
+
+    def read_result(self) -> None:
+        """Read the frequencies and the complex data of every S-parameter."""
+        channel = 1
+        self.results = [self.get_frequencies()]
+        self.wait_to_continue()
+
+        for s_parameter in self.s_parameters:
+            self.select_measurement(channel, MEASUREMENT_PREFIX + s_parameter)
+            data = self.get_trace_data(channel)
+            if len(data) % 2:
+                msg = f"The PNA answered an odd number of values ({len(data)}) for {s_parameter}."
+                raise ValueError(msg)
+            self.results.append(data[::2] + 1j * data[1::2])
+
+    def call(self) -> list[Any]:
+        """Return the frequencies and one complex array per S-parameter."""
         return self.results
 
-    def finish(self):
+    def finish(self) -> None:
+        """Select the displayed traces and autoscale the window."""
         if self.update_display:
-            for i, spar in enumerate(self.Sparameters):
-                trace_number = i + 1
-                self.port.write(
-                    "DISP:WIND%i:TRAC%i:SEL" % (self.window_number, trace_number)
-                )
+            for i in range(len(self.s_parameters)):
+                self.select_display_trace(self.window_number, i + 1)
+            self.autoscale_window(self.window_number)
 
-            self.port.write("DISP:WIND%i:Y:AUTO" % (self.window_number))
+    # Helpers of the semantic functions
 
-    """ further function as needed by this device class are defined here """
+    def convert_gui_parameters(self) -> None:
+        """Convert the GUI values to typed attributes and check them, with a message naming what is allowed."""
+        parameters = self.gui_parameters
 
-    # used during read_result to read and interpret the returned results
-    def read_and_parse_data(self):
+        if not self.s_parameters:
+            msg = "Unable to parse the S-parameters. Please define them in the field 'S-parameters', e.g. 'S11, S21'."
+            raise ValueError(msg)
+        if not self.terminals:
+            msg = "Unable to parse the terminal numbers. Please define them in the field 'Terminals', e.g. '1, 2'."
+            raise ValueError(msg)
 
-        if self.data_format_type == "ASC":
-            data_in = self.port.read()
-            return np.array(list(map(float, data_in.split(","))))
+        trigger = parameters.get("Trigger", "Internal")
+        if trigger not in TRIGGER_SOURCES:
+            msg = f"Trigger '{trigger}' is not supported. Choose one of {list(TRIGGER_SOURCES)}."
+            raise ValueError(msg)
+        self.trigger_source = TRIGGER_SOURCES[trigger]
 
-        elif self.data_format_type == "REAL,32":
-            try:
-                data_in = self.port.port.read_raw()
-            except Exception:
-                data_in = (
-                    self.port.read_raw()
-                )  # fallback if device class is used by external scripts
+        self.convert_frequencies(parameters)
 
-            return self.binblock_raw(data_in, "f4")
-
-        elif self.data_format_type == "REAL,64":
-            try:
-                data_in = self.port.port.read_raw()
-            except Exception:
-                data_in = (
-                    self.port.read_raw()
-                )  # fallback if device class is used by external scripts
-
-            return self.binblock_raw(data_in, "f8")
-
+        source_power = str(parameters.get("SourcePower", "Min"))
+        if source_power in SOURCE_POWER_LIMITS:
+            self.source_power = SOURCE_POWER_LIMITS[source_power]
         else:
-            debug(
-                "The data format %s is unknown: Use 'ASC', 'REAL,32', or 'REAL,64'"
-                % self.data_format_type
-            )
-            return False
+            try:
+                self.source_power = float(source_power)
+            except ValueError:
+                msg = f"Source power must be 'Min', 'Max' or a number in dBm, not '{source_power}'."
+                raise ValueError(msg) from None
+        self.source_attenuation = str(parameters.get("SourceAttenuation", "Auto"))
+        if self.source_attenuation != "Auto":
+            try:
+                float(self.source_attenuation)
+            except ValueError:
+                msg = f"Source attenuation must be 'Auto' or a number in dB, not '{self.source_attenuation}'."
+                raise ValueError(msg) from None
+        self.if_bandwidth = float(parameters.get("IFBandwidth", "1"))
 
-    def binblock_raw(self, data_in, dtype_in):
+        self.number_averages = int(parameters.get("Average", 1))
+        if self.number_averages < 1:
+            msg = f"Average must be at least 1, not {self.number_averages}."
+            raise ValueError(msg)
 
-        # Grab the beginning section of the data file, which will contain the header.
-        Header = str(data_in[0:12])
-        # print("Header is " + str(Header))
+        self.correction = parameters.get("Correction", "On") == "On"
+        self.trigger_delay = float(parameters.get("TriggerDelay", 0.0))
+        self.update_display = bool(parameters.get("Display", True))
 
-        # Find the start position of the IEEE header, which starts with a '#'.
-        startpos = Header.find("#")
-        # print("Start Position reported as " + str(startpos))
+    def convert_frequencies(self, parameters: dict[str, Any]) -> None:
+        """Convert the sweep type, the frequency range and the number of points or the step, and check them."""
+        sweep = parameters.get("FrequencyStepPointsType", "Linear (points)")
+        if sweep not in SWEEP_TYPES:
+            msg = f"Frequency step type '{sweep}' is not supported. Choose one of {list(SWEEP_TYPES)}."
+            raise ValueError(msg)
+        self.sweep_type, by_points = SWEEP_TYPES[sweep]
 
-        # Check for problem with start position.
-        if startpos < 0:
-            raise IOError("No start of block found")
+        start = float(parameters.get("FrequencyStart", 10e6))
+        end = float(parameters.get("FrequencyEnd", 50e6))
+        step_points = float(parameters.get("FrequencyStepPoints", 1e6))
+        if by_points:
+            self.number_points = int(step_points)
+            if self.number_points < 1:
+                msg = f"The number of frequency points must be at least 1, not {self.number_points}."
+                raise ValueError(msg)
+            if self.sweep_type == "LIN":
+                self.frequency_values = np.linspace(start, end, self.number_points)
+            else:
+                self.frequency_values = np.logspace(np.log10(start), np.log10(end), self.number_points)
+            self.frequency_start = start
+            self.frequency_end = end
+        else:
+            if step_points <= 0:
+                msg = f"The frequency step must be larger than 0 Hz, not {step_points:g} Hz."
+                raise ValueError(msg)
+            self.frequency_values = np.arange(start, end + step_points, step_points)
+            self.number_points = len(self.frequency_values)
+            self.frequency_start = float(self.frequency_values[0])
+            self.frequency_end = float(self.frequency_values[-1])
 
-        # Find the number that follows '#' symbol.  This is the number of digits in
-        # the block length.
-        Size_of_Length = int(Header[startpos + 1])
-        # print("Size of Length reported as " + str(Size_of_Length))
+    def configure_source(self, channel: int) -> None:
+        """Set power, power slope and attenuation of the source at every terminal."""
+        for terminal in self.terminals:
+            self.set_power_coupling(channel, terminal, power_coupling=False)
+            if isinstance(self.source_power, str):
+                self.set_source_power_limit(channel, terminal, self.source_power)
+            else:
+                self.set_source_power(channel, terminal, self.source_power)
+            self.set_power_slope_correction(channel, 1, power_slope_correction=True)
+            self.set_power_slope(channel, 1, POWER_SLOPE)
+            if self.source_attenuation == "Auto":
+                self.set_attenuation_auto(channel, terminal, attenuation_auto=True)
+            else:
+                self.set_source_attenuation(channel, terminal, float(self.source_attenuation))
 
-        # Now we know how many digits are in the size value, get the size of the data file
-        Image_Size = int(Header[startpos + 2 : startpos + 2 + Size_of_Length])
-        # print("Number of bytes in file are: " + str(Image_Size))
+    def configure_display(self) -> None:
+        """Show one trace per measurement in window 1, or switch the display off."""
+        if self.update_display:
+            self.set_display_visible(display_visible=True)
+            self.set_display(display=True)
+            self.set_annotation(annotation=True)
+            self.set_window_display(self.window_number, window_display=True)
+            for i, s_parameter in enumerate(self.s_parameters):
+                self.feed_trace(self.window_number, i + 1, MEASUREMENT_PREFIX + s_parameter)
+                self.select_display_trace(self.window_number, i + 1)
+                self.set_trace_display(self.window_number, i + 1, trace_display=True)
+            self.set_trace_coupling(self.window_number, "WIND")
+        else:
+            self.set_display(display=False)
+            self.set_display_visible(display_visible=False)
 
-        # Get the length from the header
-        offset = startpos + Size_of_Length
+    def configure_averaging(self, channel: int) -> None:
+        """Switch the sweep averaging on with the number of averages, or off."""
+        if self.number_averages > 1:
+            self.set_averaging(channel, averaging=True)
+            self.set_average_count(channel, self.number_averages)
+            self.set_average_mode(channel, "SWEEP")
+            self.clear_average(channel)
+        else:
+            self.set_average_count(channel, 1)
+            self.set_averaging(channel, averaging=False)
 
-        # Extract the data out into a list.
-        return np.frombuffer(
-            data_in[offset : offset + Image_Size], dtype=np.dtype(dtype_in)
+    def configure_calibration(self, channel: int) -> None:
+        """Deactivate the calibration, load a calibration file, or activate a cal set stored on the PNA."""
+        cal_state = self.get_correction_indicator()
+        # an empty Calibration field (no calibration found) is treated like "None"
+        if self.calibration_file_name in ("None", ""):
+            if cal_state[:4] != "NONE":
+                self.deactivate_cal_set(channel)
+            return
+
+        if self.calibration_file_name.endswith(tuple(self.calibration_file_extensions)):
+            # a file in the public CalibrationFiles folder of the computer
+            calibration_file_path = Path(self.get_folder("CALIBRATIONS")) / self.calibration_file_name
+            if not calibration_file_path.exists():
+                msg = (
+                    f"Calibration file '{self.calibration_file_name}' not found in the public folder "
+                    f"'CalibrationFiles'."
+                )
+                raise FileNotFoundError(msg)
+            # http://na.support.keysight.com/vna/help/latest/S5_Output/SaveRecall.htm
+            self.load_file(str(calibration_file_path))
+            return
+
+        # a cal set stored on the PNA
+        self.set_cal_set(channel, self.calibration_file_name)
+        cal_set_name = self.get_cal_set(channel)
+        cal_set_description = self.get_cal_set_description(channel)
+        year, month, day = (int(i) for i in self.get_cal_set_date(cal_set_name).split(","))
+        hour, minute, second = (int(i) for i in self.get_cal_set_time(cal_set_name).split(","))
+        created = datetime.datetime(year, month, day, hour, minute, second)  # noqa: DTZ001 - the PNA's local time
+        self.message_log(
+            f"Activated Cal Set: {cal_set_name} with description {cal_set_description} created on {created}",
         )
+
+    def report_errors(self) -> None:
+        """Read the errors the PNA collected and write each one to the debug log."""
+        for i in range(self.get_error_count()):
+            debug(f"Keysight PNA error {i} reported: {self.get_error()}")
+
+    def _read_values(self) -> np.ndarray:
+        """Read one answer of numbers in the data format the driver set."""
+        if DATA_FORMAT == "ASC":
+            return np.array([float(x) for x in self.port.read().split(",")])
+        return self._read_binary_block(BINARY_TYPES[DATA_FORMAT])
+
+    def _read_binary_block(self, dtype: str) -> np.ndarray:
+        """Read a definite length block (#<digits><length><data>) and its terminator from the port."""
+        header = self.port.read_bytes(2)  # "#" and the number of digits of the length
+        if header[:1] != b"#":
+            msg = f"The answer {header!r} does not start a binary block."
+            raise OSError(msg)
+        length = int(self.port.read_bytes(int(header[1:2])))
+        data = self.port.read_bytes(length)
+        self.port.read_bytes(1)  # the terminator
+        return np.frombuffer(data, dtype=np.dtype(dtype))
+
+    # Communication commands
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
+
+    @command
+    def clear_status(self) -> None:
+        """Clear the event status registers and the error queue (*CLS)."""
+        self.port.write("*CLS")
+
+    @command
+    def full_preset(self) -> None:
+        """Preset the PNA and delete the default measurement, trace and window (SYSTem:FPReset)."""
+        self.port.write("SYST:FPR")
+
+    @command(returns=("error_count",), reads="state")
+    def get_error_count(self) -> int:
+        """Return the number of entries in the error queue."""
+        return int(self.port.query("SYST:ERR:COUN?"))
+
+    @command(returns=("error",), reads="state")
+    def get_error(self) -> str:
+        """Return the oldest entry of the error queue."""
+        return self.port.query("SYST:ERR?")
+
+    @command
+    def set_data_format(self, data_format: DataFormat) -> None:
+        """Set the format in which the instrument transfers data."""
+        self.port.write(f":FORM:DATA {data_format}")
+
+    @command
+    def set_byte_order(self, byte_order: ByteOrder) -> None:
+        """Set the byte order of binary data transfers; SWAP is needed for the binary formats."""
+        self.port.write(f":FORM:BORD {byte_order}")
+
+    @command
+    def delete_all_measurements(self) -> None:
+        """Delete all measurements on the PNA."""
+        self.port.write("CALC:PAR:DEL:ALL")
+
+    @command(kind="run")
+    def define_measurement(self, channel: Channel, measurement: Measurement, s_parameter: str) -> None:
+        """Create a measurement of an S-parameter, e.g. measurement "MeasS21" of S21."""
+        self.port.write(f"CALC{channel}:PAR:DEF:EXT '{measurement}','{s_parameter}'")
+
+    @command
+    def select_measurement(self, channel: Channel, measurement: Measurement) -> None:
+        """Make a measurement the selected one of its channel."""
+        self.port.write(f":CALC{channel}:PAR:SEL '{measurement}', FAST")
+
+    @command
+    def set_power_coupling(self, channel: Channel, test_port: TestPort, power_coupling: bool) -> None:
+        """Couple the power levels of the test ports or set them separately."""
+        self.port.write(f":SOUR{channel}:POW{test_port}:COUPLE {'ON' if power_coupling else 'OFF'}")
+
+    @command
+    def set_source_power(self, channel: Channel, test_port: TestPort, source_power: DecibelMilliwatts) -> None:
+        """Set the source power of a test port."""
+        self.port.write(f":SOUR{channel}:POW{test_port} {source_power}")
+
+    @command
+    def set_source_power_limit(self, channel: Channel, test_port: TestPort, power_limit: PowerLimit) -> None:
+        """Set the source power of a test port to the minimum (MIN) or maximum (MAX) the PNA allows."""
+        self.port.write(f":SOUR{channel}:POW{test_port} {power_limit}")
+
+    @command
+    def set_power_slope_correction(self, channel: Channel, test_port: TestPort, power_slope_correction: bool) -> None:
+        """Switch the power slope, an increase of the source power with the frequency, on or off."""
+        self.port.write(f":SOUR{channel}:POW{test_port}:SLOPE:STATE {'ON' if power_slope_correction else 'OFF'}")
+
+    @command
+    def set_power_slope(self, channel: Channel, test_port: TestPort, power_slope: DecibelsPerGigahertz) -> None:
+        """Set the power slope, the increase of the source power with the frequency."""
+        self.port.write(f":SOUR{channel}:POW{test_port}:SLOPE {power_slope}")
+
+    @command
+    def set_attenuation_auto(self, channel: Channel, test_port: TestPort, attenuation_auto: bool) -> None:
+        """Switch the automatic source attenuation of a test port on or off."""
+        self.port.write(f":SOUR{channel}:POW{test_port}:ATT:AUTO {'ON' if attenuation_auto else 'OFF'}")
+
+    @command
+    def set_source_attenuation(self, channel: Channel, test_port: TestPort, source_attenuation: Decibels) -> None:
+        """Set the source attenuation of a test port."""
+        self.port.write(f":SOUR{channel}:POW{test_port}:ATT {source_attenuation}")
+
+    @command
+    def set_if_bandwidth(self, channel: Channel, if_bandwidth: IfBandwidth) -> None:
+        """Set the IF bandwidth."""
+        self.port.write(f":SENS{channel}:BAND {if_bandwidth}")
+
+    @command
+    def set_if_bandwidth_tracking(self, channel: Channel, if_bandwidth_tracking: IfBandwidthTracking) -> None:
+        """Switch the reduction of the IF bandwidth at low frequencies on or off."""
+        self.port.write(f":SENS{channel}:BAND:TRAC {'ON' if if_bandwidth_tracking else 'OFF'}")
+
+    @command
+    def set_sweep_type(self, channel: Channel, sweep_type: SweepType) -> None:
+        """Set a linear (LIN) or logarithmic (LOG) frequency sweep."""
+        self.port.write(f":SENS{channel}:SWE:TYPE {sweep_type}")
+
+    @command
+    def set_frequency_start(self, channel: Channel, frequency_start: Hertz) -> None:
+        """Set the start frequency of the sweep."""
+        self.port.write(f":SENS{channel}:FREQ:START {frequency_start}")
+
+    @command
+    def set_frequency_stop(self, channel: Channel, frequency_stop: Hertz) -> None:
+        """Set the stop frequency of the sweep."""
+        self.port.write(f":SENS{channel}:FREQ:STOP {frequency_stop}")
+
+    @command
+    def set_sweep_points(self, channel: Channel, sweep_points: int) -> None:
+        """Set the number of points of the sweep."""
+        self.port.write(f":SENS{channel}:SWE:POIN {sweep_points}")
+
+    @command
+    def set_dwell_time(self, channel: Channel, dwell_time: Seconds) -> None:
+        """Set the time the source stays at each point of the sweep."""
+        self.port.write(f":SENS{channel}:SWE:DWELL {dwell_time}")
+
+    @command
+    def set_sweep_time_auto(self, channel: Channel, sweep_time_auto: bool) -> None:
+        """Switch the automatic sweep time on or off."""
+        self.port.write(f"SENS{channel}:SWE:TIME:AUTO {'ON' if sweep_time_auto else 'OFF'}")
+
+    @command
+    def set_point_trigger(self, channel: Channel, point_trigger: bool) -> None:
+        """Switch between one trigger per point (on) and one trigger per sweep (off)."""
+        self.port.write(f":SENS{channel}:SWE:TRIG:POIN {'ON' if point_trigger else 'OFF'}")
+
+    @command
+    def set_display(self, display: bool) -> None:
+        """Switch the update of the display on or off."""
+        self.port.write(f":DISP:ENAB {'ON' if display else 'OFF'}")
+
+    @command
+    def set_display_visible(self, display_visible: bool) -> None:
+        """Show or hide the PNA application."""
+        self.port.write(f":DISP:VIS {'ON' if display_visible else 'OFF'}")
+
+    @command
+    def set_annotation(self, annotation: bool) -> None:
+        """Show or hide the status bar at the bottom of the display."""
+        self.port.write(f":DISP:ANN {'ON' if annotation else 'OFF'}")
+
+    @command
+    def set_window_display(self, window: Window, window_display: bool) -> None:
+        """Show or hide a window."""
+        self.port.write(f":DISP:WIND{window}:STAT {'ON' if window_display else 'OFF'}")
+
+    @command
+    def feed_trace(self, window: Window, trace: Trace, measurement: Measurement) -> None:
+        """Show a measurement as a trace in a window."""
+        self.port.write(f"DISP:WIND{window}:TRAC{trace}:FEED '{measurement}'")
+
+    @command
+    def select_display_trace(self, window: Window, trace: Trace) -> None:
+        """Make a trace the selected one of its window."""
+        self.port.write(f"DISP:WIND{window}:TRAC{trace}:SEL")
+
+    @command
+    def set_trace_display(self, window: Window, trace: Trace, trace_display: bool) -> None:
+        """Show or hide a trace in a window."""
+        self.port.write(f"DISP:WIND{window}:TRAC{trace}:STAT {'ON' if trace_display else 'OFF'}")
+
+    @command
+    def set_trace_coupling(self, window: Window, trace_coupling: TraceCoupling) -> None:
+        """Set how the y-axis scaling of the traces is coupled: not, within the window, or across all windows."""
+        self.port.write(f"DISP:WIND{window}:TRAC:Y:COUP:METH {trace_coupling}")
+
+    @command
+    def autoscale_window(self, window: Window) -> None:
+        """Scale the y-axis of all traces of a window automatically to their data."""
+        self.port.write(f"DISP:WIND{window}:Y:AUTO")
+
+    @command
+    def set_averaging(self, channel: Channel, averaging: bool) -> None:
+        """Switch the averaging on or off."""
+        self.port.write(f":SENS{channel}:AVER:STAT {'ON' if averaging else 'OFF'};*WAI")
+
+    @command
+    def set_average_count(self, channel: Channel, average_count: int) -> None:
+        """Set the number of sweeps that are averaged."""
+        self.port.write(f":SENS{channel}:AVER:COUN {average_count};*WAI")
+
+    @command
+    def set_average_mode(self, channel: Channel, average_mode: AverageMode) -> None:
+        """Average each point (POINT) or whole sweeps (SWEEP)."""
+        self.port.write(f":SENS{channel}:AVER:MODE {average_mode};*WAI")
+
+    @command
+    def clear_average(self, channel: Channel) -> None:
+        """Restart the averaging."""
+        self.port.write(f":SENS{channel}:AVER:CLE;*WAI")
+
+    @command
+    def set_trigger_source(self, trigger_source: TriggerSource) -> None:
+        """Set the trigger source: immediate (continuous), external or manual."""
+        self.port.write(f":TRIG:SOUR {trigger_source}")
+
+    @command
+    def set_trigger_delay(self, trigger_delay: Seconds) -> None:
+        """Set the delay after an external trigger."""
+        self.port.write(f":TRIG:DEL {trigger_delay}")
+
+    @command
+    def set_continuous_sweep(self, continuous_sweep: bool) -> None:
+        """Switch the continuous initiation of sweeps on or off."""
+        self.port.write(f":INIT:CONT {'ON' if continuous_sweep else 'OFF'}")
+
+    @command
+    def set_trigger_scope(self, trigger_scope: TriggerScope) -> None:
+        """Let a trigger act on all channels (ALL) or on the current channel (CURR)."""
+        self.port.write(f":TRIG:SCOP {trigger_scope}")
+
+    @command
+    def initiate_and_wait(self, channel: Channel) -> None:
+        """Start a sweep of a channel and wait until it is done (*OPC?), within the timeout of the port."""
+        self.port.query(f":INIT{channel}:IMM;*OPC?")
+
+    @command
+    def wait_for_operation_complete(self) -> None:
+        """Wait until the instrument has executed all pending commands (*OPC?), within the timeout of the port."""
+        self.port.query("*OPC?")
+
+    @command
+    def wait_to_continue(self) -> None:
+        """Let the instrument finish all pending commands before it executes the next one (*WAI)."""
+        self.port.write("*WAI")
+
+    @command(returns=("operation_status",), reads="state")
+    def get_operation_status(self) -> int:
+        """Return the operation status condition register."""
+        return int(self.port.query("STAT:OPER:COND?"))
+
+    @command(returns=("averaging_status",), reads="state")
+    def get_averaging_status(self, register: AveragingRegister) -> int:
+        """Return an averaging status register: one bit per trace whose averaging is done, bit 0 for the next one."""
+        return int(self.port.query(f"STAT:OPER:AVER{register}:COND?"))
+
+    @command(returns=("frequency",), reads="setpoint")
+    def get_frequencies(self) -> Frequencies:
+        """Return the frequencies of the sweep points of the selected measurement."""
+        self.port.write("CALC:X?")
+        return self._read_values()
+
+    @command(returns=("trace_data",), reads="last")
+    def get_trace_data(self, channel: Channel) -> TraceValues:
+        """Return the complex data of the selected measurement as pairs of real and imaginary part."""
+        self.port.write(f"CALC{channel}:DATA? SDATA;*WAI")
+        return self._read_values()
+
+    @command(returns=("correction_indicator",), reads="state")
+    def get_correction_indicator(self) -> str:
+        """Return the correction state of the selected measurement, e.g. NONE."""
+        return self.port.query("CALC:CORR:IND?")
+
+    @command
+    def deactivate_cal_set(self, channel: Channel) -> None:
+        """Deactivate the cal set of a channel."""
+        self.port.write(f":SENS{channel}:CORR:CSET:DEAC")
+
+    @command(kind="run")
+    def load_file(self, file_path: str) -> None:
+        """Load an instrument state or calibration file (MMEMory:LOAD)."""
+        self.port.write(f":MMEM:LOAD '{file_path}'")
+
+    @command
+    def set_cal_set(self, channel: Channel, cal_set: str) -> None:
+        """Activate a cal set stored on the PNA, keeping the stimulus settings of the channel."""
+        self.port.write(f":SENS{channel}:CORR:CSET:ACT '{cal_set}', OFF")
+
+    @command(returns=("cal_set",), reads="setpoint")
+    def get_cal_set(self, channel: Channel) -> str:
+        """Return the name of the active cal set of a channel."""
+        return self.port.query(f":SENS{channel}:CORR:CSET:ACT? NAME")
+
+    @command(returns=("cal_set_description",), reads="state")
+    def get_cal_set_description(self, channel: Channel) -> str:
+        """Return the description of the active cal set of a channel."""
+        return self.port.query(f":SENS{channel}:CORR:CSET:DESC?")
+
+    @command(returns=("cal_set_date",), reads="state")
+    def get_cal_set_date(self, cal_set: str) -> str:
+        """Return the date a cal set was created, as year,month,day."""
+        return self.port.query(f":CSET:DATE? {cal_set}")
+
+    @command(returns=("cal_set_time",), reads="state")
+    def get_cal_set_time(self, cal_set: str) -> str:
+        """Return the time of the day a cal set was created, as hour,minute,second."""
+        return self.port.query(f":CSET:TIME? {cal_set}")
+
+    @command(returns=("cal_sets",), reads="state")
+    def get_cal_set_catalog(self) -> list[str]:
+        """Return the names of the cal sets stored on the PNA."""
+        return self.port.query(":CSET:CAT?").strip().strip('"').split(",")
+
+    @command
+    def set_correction(self, channel: Channel, correction: bool) -> None:
+        """Switch the error correction of a channel on or off."""
+        self.port.write(f":SENS{channel}:CORR {'ON' if correction else 'OFF'}")
+
+    @command
+    def set_calculate_correction(self, channel: Channel, calculate_correction: bool) -> None:
+        """Switch the error correction of the selected measurement on or off."""
+        self.port.write(f":CALC{channel}:CORR {'ON' if calculate_correction else 'OFF'}")

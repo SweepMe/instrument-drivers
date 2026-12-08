@@ -1,0 +1,25 @@
+# driver: Logger-Labjack_T-Series-ADC
+# parameter: Digital = None
+# parameter: Digital read pins = 'EIO0, FIO4'
+# parameter:  = None
+# parameter: Analog = None
+# parameter: Analog read pins = 'AIN1, AIN2'
+# parameter: Extended AIN mode = 'None (disabled)'
+# parameter: EF config string = ''
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'T7:SN470012345'
+# parameter: Device = 'Logger-Labjack_T-Series-ADC'
+parameters	O	variables=['AIN1 ', 'AIN2 ', 'EIO0', 'FIO4']
+parameters	O	units=['V', 'V', '', '']
+connect	C	openS(deviceType='ANY', connectionType='ANY', identifier=470012345)
+connect	C	getHandleInfo(1)
+connect	C	eReadNames(handle=1, numFrames=3, aNames=['HARDWARE_VERSION', 'FIRMWARE_VERSION', 'BOOTLOADER_VERSION'])
+configure	C	eWriteName(handle=1, name='DIO_INHIBIT', value=70368744177391)
+configure	C	eWriteName(handle=1, name='DIO_DIRECTION', value=239)
+configure	C	eWriteNames(handle=1, numFrames=2, aNames=['AIN1_EF_INDEX', 'AIN2_EF_INDEX'], aValues=[0, 0])
+p1.measure	C	eReadNames(handle=1, numFrames=4, aNames=['AIN1', 'AIN2', 'EIO0', 'FIO4'])
+p1.call	V	[1, 1, 1, 1]
+disconnect	C	close(1)

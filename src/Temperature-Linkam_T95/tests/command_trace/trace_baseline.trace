@@ -1,0 +1,52 @@
+# driver: Temperature-Linkam_T95
+# parameter: SweepMode = 'Temperature'
+# parameter: TemperatureUnit = '°C'
+# parameter: ZeroPowerAfterSweep = True
+# parameter: MeasureT = True
+# parameter: Rate = '20.0'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Sensor = ''
+# parameter: HeaterRange = ''
+# parameter: OutputMax = ''
+# parameter: OutputMin = ''
+# parameter: IdleTemperature = ''
+# parameter: ReachT = True
+# parameter: Accuracy = '0.2'
+# parameter: HoldAccuracy = '120'
+# parameter: Port = 'COM3'
+# parameter: Device = 'Temperature-Linkam_T95'
+parameters	O	variables=['Temperature']
+parameters	O	units=['°C']
+port	P	EOL='\\r'
+port	P	baudrate=19200
+port	P	delay=0.05
+port	P	timeout=1
+initialize	W	T
+initialize	RB	b'\\x01\\x00\\x00\\x00\\x00\\x0000FA\\r'
+configure	W	R12000
+configure	RB	b'\\r'
+p1.apply	W	L1250
+p1.apply	RB	b'\\r'
+p1.apply	W	S
+p1.apply	RB	b'\\r'
+p1.read_result	W	T
+p1.read_result	RB	b'\\x01\\x00\\x00\\x00\\x00\\x0000FA\\r'
+p1.call	V	[25]
+p2.apply	W	L1300
+p2.apply	RB	b'\\r'
+p2.apply	W	S
+p2.apply	RB	b'\\r'
+p2.read_result	W	T
+p2.read_result	RB	b'\\x01\\x00\\x00\\x00\\x00\\x0000FA\\r'
+p2.call	V	[25]
+unconfigure	W	L1200
+unconfigure	RB	b'\\r'
+unconfigure	W	S
+unconfigure	RB	b'\\r'
+unconfigure	W	E
+unconfigure	RB	b'\\r'

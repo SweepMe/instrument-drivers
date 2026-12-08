@@ -1,0 +1,61 @@
+# driver: Signal-Rohde&Schwarz_SMB100A
+# parameter: SweepMode = 'None'
+# parameter: Waveform = 'Sinus'
+# parameter: PeriodFrequency = 'Frequency in Hz'
+# parameter: PeriodFrequencyValue = 2000000.0
+# parameter: AmplitudeHiLevel = 'Amplitude in V'
+# parameter: AmplitudeHiLevelValue = 1.0
+# parameter: DelayPhase = 'Delay in s'
+# parameter: DelayPhaseValue = 0.0
+# parameter: Impedance = '50'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: OffsetLoLevel = 'Offset in V'
+# parameter: OffsetLoLevelValue = '0.0'
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = '50'
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Trigger = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'TCPIP0::192.168.0.10::inst0::INSTR'
+# parameter: Device = 'Signal-Rohde&Schwarz_SMB100A'
+parameters	O	variables=['Frequency', 'RF Power level']
+parameters	O	units=['Hz', 'V']
+initialize	W	*RST
+initialize	W	SYST:ULOC DONL
+configure	W	SOUR:POW:MODE CW
+configure	W	UNIT:POW V
+configure	W	SOUR:POW:LEV:IMM:AMPL 1.0
+configure	W	SOUR:FREQ:MODE CW
+configure	W	SOUR:FREQ 2000000.0
+configure	W	SOUR:PHAS 0.0
+configure	W	OUTP ON
+p1.call	W	SOUR:FREQ?
+p1.call	R	2000000.0
+p1.call	W	SOUR:POW:POW?
+p1.call	R	1
+p1.call	V	[2e+06, 1]
+p2.call	W	SOUR:FREQ?
+p2.call	R	2000000.0
+p2.call	W	SOUR:POW:POW?
+p2.call	R	1
+p2.call	V	[2e+06, 1]
+unconfigure	W	SYST:ERR:ALL?
+unconfigure	R	0,"No error"
+unconfigure	W	OUTP OFF
+unconfigure	W	SYST:ULOC ENAB

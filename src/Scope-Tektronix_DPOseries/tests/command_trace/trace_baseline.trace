@@ -1,0 +1,91 @@
+# driver: Scope-Tektronix_DPOseries
+# parameter: SweepMode = 'None'
+# parameter: TriggerSlope = 'As is'
+# parameter: TriggerSource = 'As is'
+# parameter: TriggerCoupling = 'As is'
+# parameter: TriggerLevel = 0
+# parameter: TriggerTimeout = '1'
+# parameter: TimeRange = 'Time range in s'
+# parameter: TimeRangeValue = 0.0005
+# parameter: TimeOffsetValue = 0.0
+# parameter: SamplingRateType = 'Samples per s'
+# parameter: SamplingRate = 10000000
+# parameter: Acquisition = 'As is'
+# parameter: Average = 'As is'
+# parameter: VoltageRange = 'Voltage range in V'
+# parameter: Channel1 = True
+# parameter: Channel1_Name = 'CH1'
+# parameter: Channel1_Range = 'As is'
+# parameter: Channel1_Offset = 0.0
+# parameter: Channel1_Impedance = 'As is'
+# parameter: Channel1_Coupling = 'As is'
+# parameter: Channel2 = False
+# parameter: Channel2_Name = 'CH2'
+# parameter: Channel2_Range = 'As is'
+# parameter: Channel2_Offset = 0.0
+# parameter: Channel2_Impedance = 'As is'
+# parameter: Channel2_Coupling = 'As is'
+# parameter: Channel3 = False
+# parameter: Channel3_Name = 'CH3'
+# parameter: Channel3_Range = 'As is'
+# parameter: Channel3_Offset = 0.0
+# parameter: Channel3_Impedance = 'As is'
+# parameter: Channel3_Coupling = 'As is'
+# parameter: Channel4 = False
+# parameter: Channel4_Name = 'CH4'
+# parameter: Channel4_Range = 'As is'
+# parameter: Channel4_Offset = 0.0
+# parameter: Channel4_Impedance = 'As is'
+# parameter: Channel4_Coupling = 'As is'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = ''
+# parameter: TriggerShowHide = False
+# parameter: ADCResolution = ''
+# parameter: TriggerHysteresis = '0.0'
+# parameter: TriggerDelay = '0.0'
+# parameter: Channel1_Probe = ''
+# parameter: Channel1_ACDC = ''
+# parameter: Channel2_Probe = ''
+# parameter: Channel2_ACDC = ''
+# parameter: Channel3_Probe = ''
+# parameter: Channel3_ACDC = ''
+# parameter: Channel4_Probe = ''
+# parameter: Channel4_ACDC = ''
+# parameter: Port = 'TCPIP0::192.168.0.10::inst0::INSTR'
+# parameter: Device = 'Scope-Tektronix_DPOseries'
+parameters	O	variables=['Time', 'CH1']
+parameters	O	units=['s', 'V']
+port	P	delay=1.0
+port	P	timeout=5.0
+initialize	W	*IDN?
+initialize	R	SweepMe!,Command Trace,0,1.0
+initialize	W	HEADer OFF
+initialize	W	VERBose ON
+initialize	W	*CLS
+initialize	W	DATa:STARt 1
+initialize	W	DATa:STOP 2000000000
+initialize	W	DATa:ENCdg ASCII
+initialize	W	WFMOutpre:BYT_Nr 2
+configure	W	ACQuire:STOPAfter?
+configure	R	1
+configure	W	ACQuire:NUMAVg?
+configure	R	1
+configure	W	ACQuire:MODe?
+configure	R	1
+configure	W	HORizontal:MODE AUTO
+configure	W	HORizontal:MODE:SCAle 5e-05
+configure	W	HORizontal:MODE:SAMPLERate 10000000
+configure	W	SELect:CH1 ON
+configure	W	CH1:OFFSet 0.0
+configure	W	*ESR?
+configure	R	0
+configure	W	EVMsg?
+configure	R	1
+p1.measure	W	DATa:SOUrce CH1
+p1.measure	W	WFMOutpre?
+p1.measure	R	2;16;ASC;RI;MSB;"Ch1, DC coupling";3;Y;"s";1.0E-6;0.0;0;"V";1.0E-3;0.0;0.0
+p1.measure	W	CURVe?
+p1.measure	R	10,20,30
+p1.call	V	[array(shape=(3,), [0, 1e-06, 2e-06]), array(shape=(3,), [0.01, 0.02, 0.03])]

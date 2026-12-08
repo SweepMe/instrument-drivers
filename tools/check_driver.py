@@ -44,14 +44,15 @@ What a modernization pass removes (DRIVER_GUIDE.md sections 4, 8, 10.1, 11.1 and
     DC026  license.txt missing, or its copyright lines differ from those of the main.py header
     DC027  the latest copyright year is below the current year
     DC028  a .py file starting with a UTF-8 byte order mark
+    DC029  port I/O through self.port.port (the pyserial/pyvisa object), which bypasses the port manager's trace I/O
 
 Only the .py files directly in a driver folder are read (main.py and the helper modules beside it, not libraries),
 and license.txt beside main.py.
 
 A finding that is deliberate is accepted with a comment saying why. For a finding about a method (also DC021 to
-DC025 inside one) it stands on a decorator or the def line, or in the comment block directly above them - not inside
-the body; for a finding about the file (DC015, DC017, DC019, DC026 to DC028, and DC021 to DC025 outside a method) on
-the finding's line or the line above:
+DC025 and DC029 inside one) it stands on a decorator or the def line, or in the comment block directly above them -
+not inside the body; for a finding about the file (DC015, DC017, DC019, DC026 to DC028, and DC021 to DC025 and DC029
+outside a method) on the finding's line or the line above:
 
     # check_driver: ignore DC004 - a helper of the semantic functions, not a command
 """
@@ -120,6 +121,13 @@ LEGACY_MODULES = {
     "ErrorMessage": "from pysweepme import debug, error",
     "FolderManager": "self.get_folder(key); libraries/ is on the path without addFolderToPATH",
 }
+#: Reads and writes on the pyserial/pyvisa object behind the port manager (DC029). Setting its properties (timeout,
+#: termination) and interface operations without a data equivalent (control_ren, clear) stay allowed.
+RAW_PORT_IO = (
+    "write", "read", "query", "write_raw", "read_raw", "read_bytes", "readline", "readlines", "read_until",
+    "write_ascii_values", "write_binary_values", "read_ascii_values", "read_binary_values", "query_ascii_values",
+    "query_binary_values",
+)
 #: Folder keys that no longer exist (DC025), and the calls that look a folder up by its key: EmptyDevice.get_folder
 #: (get_Folder before), FolderManager.get_path.
 OLD_FOLDER_KEYS = {"SETTINGS": "SEQUENCES", "ROAMINGSETTINGS": "ROAMINGSEQUENCES"}
@@ -748,7 +756,7 @@ def _owner(driver: Driver, file: str, line: int) -> Method | None:
 
 
 def _legacy_api(driver: Driver, report: Report) -> None:
-    """DC021 to DC025: the legacy GUI API, indexed GUI parameters, deprecated calls, imports and folder keys."""
+    """DC021 to DC025, DC029: legacy GUI, indexed parameters, deprecated calls, imports, folder keys, raw port I/O."""
     for file, tree in driver.trees.items():
         for node in ast.walk(tree):
             if found := _legacy_finding(node):
@@ -759,7 +767,7 @@ def _legacy_api(driver: Driver, report: Report) -> None:
 
 
 def _legacy_finding(node: ast.AST) -> tuple[str, str] | None:
-    """The code and message of DC021, DC023, DC024 or DC025 for one node of a syntax tree, or None."""
+    """The code and message of DC021, DC023, DC024, DC025 or DC029 for one node of a syntax tree, or None."""
     if isinstance(node, ast.FunctionDef) and node.name in LEGACY_GUI:
         return "DC021", (f"the legacy GUI API {node.name} - use update_gui_parameters and apply_gui_parameters "
                          f"(DRIVER_GUIDE.md section 4), keeping every GUI key")
@@ -769,9 +777,29 @@ def _legacy_finding(node: ast.AST) -> tuple[str, str] | None:
         return "DC023", f"the deprecated {node.attr} - {DEPRECATED[node.attr]}"
     if isinstance(node, (ast.Import, ast.ImportFrom)) and (module := _legacy_module(node)):
         return "DC024", f"imports {module} from SweepMe!'s path - use {LEGACY_MODULES[module]}"
-    if isinstance(node, ast.Call) and (key := _old_folder_key(node)):
-        return "DC025", f'the folder key "{key}" no longer exists - use "{OLD_FOLDER_KEYS[key]}"'
+    if isinstance(node, ast.Call):
+        return _call_finding(node)
     return None
+
+
+def _call_finding(node: ast.Call) -> tuple[str, str] | None:
+    """The code and message of DC025 or DC029 for a call, or None."""
+    if key := _old_folder_key(node):
+        return "DC025", f'the folder key "{key}" no longer exists - use "{OLD_FOLDER_KEYS[key]}"'
+    if _raw_port_io(node):
+        return "DC029", (f"self.port.port.{_call_name(node)} bypasses the port manager, so its trace I/O cannot "
+                         f"record the traffic - use self.port.write/read/query/write_raw/read_raw/read_bytes")
+    return None
+
+
+def _raw_port_io(node: ast.Call) -> bool:
+    """Whether a call reads or writes on the object behind the port manager: self.port.port.read(...)."""
+    func = node.func
+    if not isinstance(func, ast.Attribute) or func.attr not in RAW_PORT_IO:
+        return False
+    inner = func.value
+    return (isinstance(inner, ast.Attribute) and inner.attr == "port"
+            and isinstance(inner.value, ast.Attribute) and inner.value.attr == "port")
 
 
 def _legacy_module(node: ast.Import | ast.ImportFrom) -> str:

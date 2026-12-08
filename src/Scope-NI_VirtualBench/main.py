@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2021 SweepMe! GmbH
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,400 +25,456 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Scope
+# * Instrument: National Instruments VirtualBench, mixed-signal oscilloscope
 
-# SweepMe! device class
-# Type: Scope
-# Device: National Instruments VirtualBench Scope
+"""SweepMe! driver for the oscilloscope of the National Instruments VirtualBench."""
 
+from __future__ import annotations
 
-from EmptyDeviceClass import EmptyDevice
+from typing import Annotated, Any, Literal
+
 import numpy as np
+import win32com.client
+from pysweepme import EmptyDevice, error
+from pysweepme.commands import Selector, Unit, command
+from pyvirtualbench import (
+    EdgeWithEither,
+    MsoCoupling,
+    MsoSamplingMode,
+    MsoTriggerInstance,
+    PyVirtualBench,
+    PyVirtualBenchException,
+)
 
-import os
-import sys
+Volts = Annotated[float, Unit("V")]
+Seconds = Annotated[float, Unit("s")]
+SampleRate = Annotated[float, Unit("1/s")]
+Channel = Annotated[int, Selector()]
+ProbeAttenuation = Literal[1, 10]
+Coupling = Literal["AC", "DC"]
+TriggerSlope = Literal["Rising", "Falling", "Either"]
+SamplingMode = Literal["Sample", "Peak detect"]
 
-import win32com
+# GUI label -> analog channel number of the trigger source
+TRIGGER_SOURCES: dict[str, int] = {"Channel 1": 1, "Channel 2": 2}
 
-from ErrorMessage import error, debug
+# GUI label -> trigger slope of the commands
+TRIGGER_SLOPES: dict[str, TriggerSlope] = {"Rising": "Rising", "Falling": "Falling", "Both": "Either"}
 
-from FolderManager import addFolderToPATH
-addFolderToPATH()
+# GUI label -> factor from the entered value to the acquisition time; the screen has 8 divisions
+TIME_RANGE_FACTORS: dict[str, float] = {"Time range in s": 1.0, "Time scale in s/div": 8.0}
 
-from pyvirtualbench import PyVirtualBench, PyVirtualBenchException, MsoSamplingMode, MsoInputImpedance, MsoTriggerInstance, MsoTriggerType, MsoAcquisitionStatus, EdgeWithEither
+# GUI label -> probe attenuation of the commands
+PROBES: dict[str, ProbeAttenuation] = {"1x": 1, "10x": 10}
+
+# GUI label -> coupling of the commands
+COUPLINGS: dict[str, Coupling] = {"DC": "DC", "AC": "AC"}
+
+# options of the module's VoltageRange field -> factor from the selected Channel<i>_Range to the vertical range sent
+VOLTAGE_RANGE_FACTORS: dict[str, float] = {"Voltage range in V:": 0.5, "Voltage scale in V/div:": 4.0}
+
+# command spelling -> library enum
+TRIGGER_SLOPE_ENUMS: dict[str, EdgeWithEither] = {
+    "Rising": EdgeWithEither.RISING,
+    "Falling": EdgeWithEither.FALLING,
+    "Either": EdgeWithEither.EITHER,
+}
+SAMPLING_MODE_ENUMS: dict[str, MsoSamplingMode] = {
+    "Sample": MsoSamplingMode.SAMPLE,
+    "Peak detect": MsoSamplingMode.PEAK_DETECT,
+}
+COUPLING_ENUMS: dict[str, MsoCoupling] = {"AC": MsoCoupling.AC, "DC": MsoCoupling.DC}
+
+CHANNEL_RANGES = [5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]
+
+# samples the acquisition memory holds, and the lowest sample rate of the oscilloscope
+MEMORY_DEPTH = 838860.0
+MINIMUM_SAMPLE_RATE = 15260.0
+DEFAULT_SAMPLE_RATE = 1e5
+PRETRIGGER_TIME = 1e-9  # in s
+
+LIBRARY_HINT = (
+    "Install the NI VirtualBench driver software from ni.com, which provides nilcicapi.dll, and restart SweepMe!."
+)
+
 
 class Device(EmptyDevice):
+    """Driver for the mixed-signal oscilloscope of an NI VirtualBench (VB-8012, VB-8034)."""
 
-    def __init__(self):
-        
-        EmptyDevice.__init__(self)
-        
+    def __init__(self) -> None:
+        """Define the returned variables and the attributes used later."""
+        super().__init__()
+
         self.shortname = "VirtualBench"
 
-        self.commands = {}
+        self.variables = ["Time", "Ch1"]
+        self.units = ["s", "V"]
+        self.plottype = [True, True]
+        self.savetype = [True, True]
 
-        self.trigger_sources = {
-                                "Channel 1": "mso/1",
-                                "Channel 2": "mso/2",
-                                }
+        self.gui_parameters: dict[str, Any] = {}
+        self.device_name: str = ""
 
-    
-        self.trigger_slopes = {
-                                "Rising":  EdgeWithEither.RISING,
-                                "Falling": EdgeWithEither.FALLING,
-                                "Both":    EdgeWithEither.EITHER,
-                                }
-       
+        self.virtualbench: PyVirtualBench | None = None
+        self.scope: Any = None  # the oscilloscope session of the library
 
-    def find_ports(self):
-    
-        class USBdevice(object):
-            # created in order to collect all properties in one object
-            
-            props = [  
-                            'Availability',
-                            'Caption',
-                            'ClassGuid', 
-                            'ConfigManagerUserConfig', 
-                            'CreationClassName', 
-                            'Description',
-                            'DeviceID', 
-                            'ErrorCleared', 
-                            'ErrorDescription',
-                            'InstallDate', 
-                            'LastErrorCode', 
-                            'Manufacturer', 
-                            'Name', 
-                            'PNPDeviceID', 
-                            'PowerManagementCapabilities ',
-                            'PowerManagementSupported',
-                            'Service', 
-                            'Status', 
-                            'StatusInfo', 
-                            'SystemCreationClassName', 
-                            'SystemName',
-                            ]
-            
-            def __init__(self):
-            
-                self.properties = {}
-        
-        
-        # VirtualBenchPorts
-        dev_list = []
-        resources = []
-        
-        try:
-        
-            objSWbemServices = win32com.client.Dispatch("WbemScripting.SWbemLocator").ConnectServer(".","root\cimv2")
-            
-            for item in objSWbemServices.ExecQuery("SELECT * FROM Win32_PnPEntity"):
-                                
-                dev = USBdevice()
-                
-                for name in dev.props:
-                    
-                    a = getattr(item, name, None)
-                                   
-                    if a is not None:
-                        try:                    
-                            dev.properties[name] = str(a)
-                        except:
-                            pass
-                            
-                dev_list.append(dev)      
+        self.channels_enabled: dict[int, bool] = {1: True, 2: False}  # as last sent with set_analog_channel
+        self.returned_channels: list[int] = [1]  # the channels whose traces call returns, as selected in the GUI
+        self.sample_rate: float = DEFAULT_SAMPLE_RATE  # in 1/s
+        self.time_range: float = 1e-3  # in s
+        self.traces: dict[int, list[float]] = {}  # of the last acquisition, per channel
+        self.traces_time_range: float = 0.0  # acquisition time of the last acquisition, in s
 
-            VirtualBenchController = {}
-            VirtualBenchModels = {}              
-                                          
-            for dev in dev_list:
-            
-                if "VID" in dev.properties["DeviceID"] and "PID" in dev.properties["DeviceID"]:
-                                      
-                    if "VID_3923" in dev.properties["DeviceID"] and dev.properties["Service"] == "usbccgp":
+    def find_ports(self) -> list[str]:
+        """Return the names of the connected VirtualBench devices, e.g. 'VB8012-30A1C2D'."""
+        return find_virtualbench_devices()
 
-                        VID = dev.properties["DeviceID"].split("\\")[1].split("&")[0].split("_")[1]
-                        PID = dev.properties["DeviceID"].split("\\")[1].split("&")[1].split("_")[1]
-                        ControllerID = dev.properties["DeviceID"].split("\\")[2]
-                        
-                        # print("VID:", VID)
-                        # print("PID:", PID)
-                        # print("ControllerID:", ControllerID)
-                        
-                        VirtualBenchController[VID+PID] = ControllerID
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
+            "TriggerSource": list(TRIGGER_SOURCES),
+            "TriggerSlope": list(TRIGGER_SLOPES),
+            "TriggerLevel": 0.0,
+            "TriggerHysteresis": 0.0,
+            "TriggerDelay": 0.0,
+            "TimeRange": list(TIME_RANGE_FACTORS),
+            "TimeRangeValue": 1e-3,
+            "Channel1": True,
+            "Channel2": False,
+            "Channel1_Name": "Ch1",
+            "Channel2_Name": "Ch2",
+            "Channel1_Range": list(CHANNEL_RANGES),
+            "Channel2_Range": list(CHANNEL_RANGES),
+            "Channel1_Offset": 0.0,
+            "Channel2_Offset": 0.0,
+            "Channel1_Coupling": list(COUPLINGS),
+            "Channel2_Coupling": list(COUPLINGS),
+            "Channel1_Probe": list(PROBES),
+            "Channel2_Probe": list(PROBES),
+        }
 
-                    if dev.properties["Name"] != None and "NI VB-" in dev.properties["Name"]:  
-                    
-                        if "Interface 1 of 4" in dev.properties["Name"]:   
-                        
-                            VID = dev.properties["DeviceID"].split("\\")[1].split("&")[0].split("_")[1]
-                            PID = dev.properties["DeviceID"].split("\\")[1].split("&")[1].split("_")[1]
-                            Model = dev.properties["Name"].split(" ")[1].replace("-", "")
-                            
-                            # print("VID:", VID)
-                            # print("PID:", PID)
-                            # print("Model:", Model)
-                            
-                            VirtualBenchModels[VID+PID] = Model
-
-            
-            for controller in VirtualBenchController:
-                for model in VirtualBenchModels:
-                    if controller == model:
-                    
-                        ID = VirtualBenchModels[model] + "-" + VirtualBenchController[controller]
-                        
-                        resources.append(ID)
-                                                    
-        except:
-            error("Problems with finding NI Virtual Bench. Please contact support@sweep-me.net")
-            
-        finally:
-            return resources
-            
-            
-    def set_GUIparameter(self):
-    
-        GUIparameter = {    
-                        
-                        #Trigger:
-                        "TriggerSource": list(self.trigger_sources.keys()),
-                        "TriggerSlope": list(self.trigger_slopes.keys()) ,
-                        "TriggerLevel": 0.0,
-                        "TriggerHysteresis": 0.0,
-                        "TriggerDelay": 0.0,
-                         
-                        #Timing:
-                        "TimeRange": ["Time range in s", "Time scale in s/div"],
-                        "TimeRangeValue": 1e-3,
-
-                        #Channels:
-                        "Channel1": True,
-                        "Channel2": False,
-                        "Channel1_Name": "Ch1",
-                        "Channel2_Name": "Ch2",
-                        "Channel1_Range": [5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01],
-                        "Channel2_Range": [5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01],
-                        "Channel1_Offset": 0.0,
-                        "Channel2_Offset": 0.0,
-                        "Channel1_Coupling": ["DC", "AC"],
-                        "Channel2_Coupling": ["DC", "AC"],
-                        "Channel1_Probe": ["1x", "10x"],
-                        "Channel2_Probe": ["1x", "10x"],                        
-                        #"Average": ["Not supported"],
-                        # "Slope": ["Rising", "Falling"],
-                        # "Acquisition": ["Continuous", "Single"],
-                        }
-    
-        return GUIparameter
-        
-    def get_GUIparameter(self, parameter={}):
-
-        # print(parameter)
-        
-        self.port = parameter["Port"]
-        
-        try:
-            self.sampling_rate = float(parameter["SamplingRate"])
-        except:
-            self.sampling_rate = 1e5
-
-        self.trigger_source = parameter["TriggerSource"]
-        self.trigger_slope = parameter["TriggerSlope"]
-        self.trigger_level = float(parameter["TriggerLevel"])
-        self.trigger_hysteresis = float(parameter["TriggerHysteresis"])
-        self.trigger_delay = float(parameter["TriggerDelay"])
-
-        self.channel1 = parameter["Channel1"]
-        self.channel2 = parameter["Channel2"]
-
-        if parameter["TimeRange"] == "Time range in s":
-            self.time_range = float(parameter["TimeRangeValue"])
-        elif parameter["TimeRange"] == "Time scale in s/div":
-            self.time_range = float(parameter["TimeRangeValue"])*8.0 # because there are 8 divisions
-
-        self.channel1_range = float(parameter["Channel1_Range"])
-        self.channel2_range = float(parameter["Channel2_Range"])
-
-        # it is unclear whether the number is here the range or the voltage per division
-        # We must multiply or divide by 8 for one or the other selected voltage range mode
-        if parameter["VoltageRange"] == "Voltage range in V:":
-            self.channel1_range = self.channel1_range/2.0
-            self.channel2_range = self.channel2_range/2.0
-        if parameter["VoltageRange"] == "Voltage scale in V/div:":
-            self.channel1_range = self.channel1_range*4.0
-            self.channel2_range = self.channel2_range*4.0
-
-
-        self.channel1_offset = -float(parameter["Channel1_Offset"]) # minus because of definition 
-        self.channel2_offset = -float(parameter["Channel2_Offset"])
-
-        self.channel1_coupling = parameter["Channel1_Coupling"]
-        self.channel2_coupling = parameter["Channel2_Coupling"]
-        
-        self.channel1_probe = parameter["Channel1_Probe"]
-        self.channel2_probe = parameter["Channel2_Probe"]
-        
-        
-        if self.sampling_rate == "":
-            self.sampling_rate = 10000000
-            
-            
-        # self.source = parameter["Trigger"]            
-        # self.input = parameter["Slope"]            
-        # self.frequency = parameter["Average"]
-
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the user's selections and set the returned variables of the selected channels."""
+        self.gui_parameters = parameters
+        self.device_name = str(parameters.get("Port", ""))
 
         self.variables = ["Time"]
         self.units = ["s"]
-        self.plottype = [True] # True to plot data
-        self.savetype = [True]  # True to save data
-        
-        if self.channel1:
-            self.variables += [parameter["Channel1_Name"]]
-            self.units += ["V"]
-            self.plottype += [True] # True to plot data
-            self.savetype += [True]  # True to save data
-            
-        if self.channel2:
-            self.variables += [parameter["Channel2_Name"]]
-            self.units += ["V"]
-            self.plottype += [True] # True to plot data
-            self.savetype += [True]  # True to save data    
-            
-              
-    def connect(self):
-    
-        self.VB = PyVirtualBench(self.port)
-        
+        self.plottype = [True]
+        self.savetype = [True]
+        self.returned_channels = []
+        for channel in (1, 2):
+            if to_bool(parameters.get(f"Channel{channel}", channel == 1)):
+                self.returned_channels.append(channel)
+                self.variables.append(str(parameters.get(f"Channel{channel}_Name", f"Ch{channel}")))
+                self.units.append("V")
+                self.plottype.append(True)
+                self.savetype.append(True)
+
+    def connect(self) -> None:
+        """Load the VirtualBench library and open the oscilloscope of the selected device."""
+        if not self.device_name:
+            msg = "No NI VirtualBench is selected. Click 'Find ports' and select the device, e.g. 'VB8012-30A1C2D'."
+            raise ValueError(msg)
+
+        self.virtualbench = open_virtualbench(self.device_name)
         try:
-            self.scope = self.VB.acquire_mixed_signal_oscilloscope(reset=False)
-        except:
-            self.stop_measurement("VirtualBench with port %s cannot be found." % self.port)
-            return False
-        
-        
-    def disconnect(self):
-        self.scope.release()
-               
-    def initialize(self): 
-        self.scope.reset_instrument()
-        
-    def deinitialize(self): 
-        self.scope.stop()
+            self.scope = self.virtualbench.acquire_mixed_signal_oscilloscope(reset=False)
+        except PyVirtualBenchException as e:
+            # read the error text before the release, as it is looked up with the library handle
+            details = library_error_text(e)
+            self.virtualbench.release()
+            self.virtualbench = None
+            msg = (
+                f"No NI VirtualBench named '{self.device_name}' was found. Check the USB connection and select "
+                f"the device with 'Find ports'. The library reports: {details}"
+            )
+            raise ConnectionError(msg) from None
 
-    def configure(self):
-        
-        memory_depth = 838860.0
-      
-        if self.time_range*self.sampling_rate > memory_depth:
-            self.sampling_rate = memory_depth/self.time_range/1.01
-            self.messageBox("Due to depth of memory, sampling rate has been reduced to %1.2e samples/s." % self.sampling_rate)
-            
-        
-        if self.sampling_rate <= 15259:
-            self.sampling_rate = 15260
-            self.messageBox("Minimum sampling rate is %0.0f samples/s." % self.sampling_rate)
+    def disconnect(self) -> None:
+        """Close the oscilloscope session and release the library."""
+        if self.scope is not None:
+            self.scope.release()
+            self.scope = None
+        if self.virtualbench is not None:
+            self.virtualbench.release()
+            self.virtualbench = None
 
-        pretrigger_time = 1e-9
-        sampling_mode = MsoSamplingMode.SAMPLE #  SAMPLE = 0, PEAK_DETECT = 1
-        self.scope.configure_timing(self.sampling_rate, self.time_range, pretrigger_time, sampling_mode)
-       
-        #self.scope.configure_analog_channel(channel, enable_channel, vertical_range, vertical_offset, probe_attenuation, vertical_coupling)
-        # vertical coupling 0 = AC, 1 = DC
-        # probe attenuation 1 = 1x, 10 = 10x
-       
-        vertical_coupling1 = 1 if self.channel1_coupling == "DC" else 0 
-        vertical_coupling2 = 1 if self.channel2_coupling == "DC" else 0
-        probe_attenuation1 = 1 if self.channel1_probe == "1x" else 10
-        probe_attenuation2 = 1 if self.channel2_probe == "1x" else 10
-       
-        self.scope.configure_analog_channel("mso/1", self.channel1, self.channel1_range, self.channel1_offset, probe_attenuation1, vertical_coupling1)
-        self.scope.configure_analog_channel("mso/2", self.channel2, self.channel2_range, self.channel2_offset, probe_attenuation2, vertical_coupling2)
+    def initialize(self) -> None:
+        """Reset the oscilloscope to its default configuration."""
+        self.reset_instrument()
 
-        #def configure_analog_edge_trigger(self, trigger_source, trigger_slope, trigger_level, trigger_hysteresis, trigger_instance):
-        self.scope.configure_analog_edge_trigger(   self.trigger_sources[self.trigger_source],
-                                                    self.trigger_slopes[self.trigger_slope],
-                                                    self.trigger_level,
-                                                    self.trigger_hysteresis,
-                                                    MsoTriggerInstance.A, # we just use the A trigger
-                                                    )
-        
-        # def configure_trigger_delay(self, trigger_delay)
-        # self.scope.configure_trigger_delay(self.trigger_delay)
-        
-        # def configure_analog_channel_characteristics(self, channel, input_impedance, bandwidth_limit):
-        #MsoInputImpedance.ONE_MEGA_OHM = 0 # FIFTY_OHMS = 1
+    def deinitialize(self) -> None:
+        """Stop the acquisition."""
+        if self.scope is not None:
+            self.stop_acquisition()
 
-        
-        
-        
-        # channels = self.scope.query_enabled_analog_channels()
-        # print("channels", channels)
-        #print self.scope.query_analog_channel()
-        
-        
+    def configure(self) -> None:
+        """Convert and check the GUI values and write timing, channels and trigger to the oscilloscope."""
+        self._convert_timing()
+        channel_settings = self._convert_channels()
+        trigger_channel, trigger_slope, trigger_level, trigger_hysteresis = self._convert_trigger()
 
+        self.set_timing(self.sample_rate, self.time_range, PRETRIGGER_TIME, "Sample")
+        for channel, settings in channel_settings.items():
+            self.set_analog_channel(channel, *settings)
+        self.set_analog_edge_trigger(trigger_channel, trigger_slope, trigger_level, trigger_hysteresis)
 
-    def apply(self):
-        pass
-                           
-    def start(self):
-        pass
-        
-    def adapt(self):
-        
-        # status = self.scope.query_acquisition_status()
-        # print(status)
-        
-        # We have to run the scope for each measurement point as long as it is is in single run mode
-        self.scope.run()
-        
-        
-    def measure(self):
-        pass
-        """
-        while True:
-        
-            # STOPPED = 0
-            # RUNNING = 1
-            # TRIGGERED = 2
-            # ACQUISITION_COMPLETE = 3
-        
-            status = self.scope.query_acquisition_status()
-            if status == MsoAcquisitionStatus.ACQUISITION_COMPLETE:
-                break
-        """
-        
-        # self.scope.force_trigger()
-        
-       
-       
-    def read_result(self):
-    
-        analog_data, analog_data_stride, analog_t0, digital_data, digital_timestamps, digital_t0, trigger_timestamp, trigger_reason = self.scope.read_analog_digital_u64()
+    def adapt(self) -> None:
+        """Start an acquisition; the oscilloscope runs in single mode, so once per measurement point."""
+        self.start_acquisition()
 
-        # print("Trigger reasons:", trigger_reason)
-        # print("Trigger timestamp:", self.VB.convert_timestamp_to_values(trigger_timestamp))
-        # print("Analog t0", self.VB.convert_timestamp_to_values(analog_t0))
+    def read_result(self) -> None:
+        """Read the traces of the acquisition, assign them to the enabled channels and keep its acquisition time."""
+        traces = self.fetch_analog_traces()
+        enabled = sorted(channel for channel, channel_enabled in self.channels_enabled.items() if channel_enabled)
+        if len(traces) != len(enabled):
+            msg = f"The oscilloscope returned {len(traces)} traces for {len(enabled)} enabled channels."
+            raise RuntimeError(msg)
+        self.traces = dict(zip(enabled, traces, strict=True))
+        # the timing the oscilloscope uses, also after set_timing was called by a script
+        _, self.traces_time_range, _, _ = self.get_timing()
 
-        self.Ch1 = analog_data[0::analog_data_stride]
-        self.Ch2 = analog_data[1::analog_data_stride]
-        self.Ch3 = analog_data[2::analog_data_stride]
-        self.Ch4 = analog_data[3::analog_data_stride]
-
-        timing = self.scope.query_timing()
-        print("timing", timing)
-        
-    def call(self):
-        
-        result = [1.0*np.array(np.arange(len(self.Ch1)))/len(self.Ch1)*self.time_range]
-        
-        if self.channel1:
-            result += [np.array(self.Ch1)]
-    
-        if self.channel2:
-            result += [np.array(self.Ch2)]
-    
+    def call(self) -> list[np.ndarray]:
+        """Return the time axis and the trace of each channel selected in the GUI."""
+        for channel in self.returned_channels:
+            if channel not in self.traces:
+                msg = f"Channel {channel} was disabled with set_analog_channel; its trace cannot be returned."
+                raise RuntimeError(msg)
+        number_of_samples = len(next(iter(self.traces.values()), []))
+        result = [np.arange(number_of_samples) / max(number_of_samples, 1) * self.traces_time_range]
+        result += [np.array(self.traces[channel]) for channel in self.returned_channels]
         return result
 
-        
+    # ----------------------------------------------------------------------------------------------------------------
+    # Communication commands
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the device name and the version of the VirtualBench library."""
+        return f"NI VirtualBench {self.device_name}, library version {self.virtualbench.get_library_version()}"
+
+    @command
+    def reset_instrument(self) -> None:
+        """Reset the oscilloscope to its default configuration."""
+        self.scope.reset_instrument()
+
+    @command
+    def set_timing(
+        self,
+        sample_rate: SampleRate,
+        acquisition_time: Seconds,
+        pretrigger_time: Seconds,
+        sampling_mode: SamplingMode,
+    ) -> None:
+        """Set sample rate, acquisition time, pretrigger time and sampling mode."""
+        self.scope.configure_timing(sample_rate, acquisition_time, pretrigger_time, SAMPLING_MODE_ENUMS[sampling_mode])
+
+    @command(returns=("sample_rate", "acquisition_time", "pretrigger_time", "sampling_mode"), reads="setpoint")
+    def get_timing(self) -> tuple[SampleRate, Seconds, Seconds, str]:
+        """Return sample rate, acquisition time, pretrigger time and sampling mode."""
+        sample_rate, acquisition_time, pretrigger_time, sampling_mode = self.scope.query_timing()
+        modes = {enum: name for name, enum in SAMPLING_MODE_ENUMS.items()}
+        return sample_rate, acquisition_time, pretrigger_time, modes.get(sampling_mode, str(sampling_mode))
+
+    @command
+    def set_analog_channel(  # noqa: PLR0913 - one library call takes all of them
+        self,
+        channel: Channel,
+        channel_enabled: bool,
+        vertical_range: Volts,
+        vertical_offset: Volts,
+        probe_attenuation: ProbeAttenuation,
+        coupling: Coupling,
+    ) -> None:
+        """Enable or disable an analog channel and set its range, offset, probe attenuation and coupling."""
+        self.scope.configure_analog_channel(
+            f"mso/{channel}",
+            channel_enabled,
+            vertical_range,
+            vertical_offset,
+            probe_attenuation,
+            COUPLING_ENUMS[coupling],
+        )
+        self.channels_enabled[channel] = channel_enabled  # which channel each fetched trace belongs to
+
+    @command
+    def set_analog_edge_trigger(
+        self,
+        trigger_channel: int,
+        trigger_slope: TriggerSlope,
+        trigger_level: Volts,
+        trigger_hysteresis: Volts,
+    ) -> None:
+        """Trigger on an edge of an analog channel; uses trigger instance A."""
+        self.scope.configure_analog_edge_trigger(
+            f"mso/{trigger_channel}",
+            TRIGGER_SLOPE_ENUMS[trigger_slope],
+            trigger_level,
+            trigger_hysteresis,
+            MsoTriggerInstance.A,
+        )
+
+    @command
+    def start_acquisition(self) -> None:
+        """Start a single acquisition, triggered automatically if no trigger event occurs."""
+        self.scope.run()
+
+    @command
+    def stop_acquisition(self) -> None:
+        """Stop the acquisition."""
+        self.scope.stop()
+
+    @command(returns=("voltage",), reads="last")
+    def fetch_analog_traces(self) -> list[list[Volts]]:
+        """Wait for the acquisition to complete and return one trace per enabled analog channel, in channel order."""
+        analog_data, stride, *_ = self.scope.read_analog_digital_u64()
+        if stride == 0:
+            return []
+        # the samples of the enabled channels are interleaved: stride is the number of enabled channels
+        return [list(analog_data[index::stride]) for index in range(stride)]
+
+    # ----------------------------------------------------------------------------------------------------------------
+    # Conversion of the GUI values, called from configure
+
+    def _convert_timing(self) -> None:
+        """Convert sampling rate and time range; reduce the sampling rate to what memory and instrument allow."""
+        parameters = self.gui_parameters
+        sample_rate = parameters.get("SamplingRate", "")
+        if sample_rate in ("", None):
+            self.sample_rate = DEFAULT_SAMPLE_RATE
+        else:
+            self.sample_rate = to_float(sample_rate, "The sampling rate", "1/s")
+
+        time_range_factor = lookup(
+            TIME_RANGE_FACTORS,
+            parameters.get("TimeRange", "Time range in s"),
+            "time range mode",
+        )
+        self.time_range = to_float(parameters.get("TimeRangeValue", 1e-3), "The time range", "s") * time_range_factor
+        if self.time_range <= 0:
+            msg = f"The time range must be greater than 0 s, not {self.time_range} s."
+            raise ValueError(msg)
+
+        if self.time_range * self.sample_rate > MEMORY_DEPTH:
+            self.sample_rate = MEMORY_DEPTH / self.time_range / 1.01
+            msg = f"Due to the depth of the memory, the sampling rate is reduced to {self.sample_rate:1.2e} 1/s."
+            self.message_box(msg)
+        if self.sample_rate < MINIMUM_SAMPLE_RATE:
+            self.sample_rate = MINIMUM_SAMPLE_RATE
+            self.message_box(f"The minimum sampling rate of {self.sample_rate:.0f} 1/s is used.")
+
+    def _convert_channels(self) -> dict[int, tuple[bool, float, float, ProbeAttenuation, Coupling]]:
+        """Return enabled, vertical range, offset, probe attenuation and coupling per channel, as the commands take."""
+        parameters = self.gui_parameters
+        enabled = {channel: to_bool(parameters.get(f"Channel{channel}", channel == 1)) for channel in (1, 2)}
+        if not any(enabled.values()):
+            msg = "Select at least one channel of the oscilloscope."
+            raise ValueError(msg)
+
+        voltage_range_factor = VOLTAGE_RANGE_FACTORS.get(parameters.get("VoltageRange", "Voltage range in V:"), 1.0)
+        channel_settings = {}
+        for channel in (1, 2):
+            channel_range = to_float(
+                parameters.get(f"Channel{channel}_Range", 5.0),
+                f"The range of channel {channel}",
+                "V",
+            )
+            offset = to_float(parameters.get(f"Channel{channel}_Offset", 0.0), f"The offset of channel {channel}", "V")
+            coupling = lookup(
+                COUPLINGS,
+                parameters.get(f"Channel{channel}_Coupling", "DC"),
+                f"coupling of channel {channel}",
+            )
+            probe = lookup(PROBES, parameters.get(f"Channel{channel}_Probe", "1x"), f"probe of channel {channel}")
+            vertical_range = channel_range * voltage_range_factor
+            # the offset of the library has the opposite sign of the offset shown in the GUI
+            channel_settings[channel] = (enabled[channel], vertical_range, -offset, probe, coupling)
+        return channel_settings
+
+    def _convert_trigger(self) -> tuple[int, TriggerSlope, float, float]:
+        """Return trigger channel, slope, level and hysteresis, as the commands take them."""
+        parameters = self.gui_parameters
+        return (
+            lookup(TRIGGER_SOURCES, parameters.get("TriggerSource", "Channel 1"), "trigger source"),
+            lookup(TRIGGER_SLOPES, parameters.get("TriggerSlope", "Rising"), "trigger slope"),
+            to_float(parameters.get("TriggerLevel", 0.0), "The trigger level", "V"),
+            to_float(parameters.get("TriggerHysteresis", 0.0), "The trigger hysteresis", "V"),
+        )
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Helpers
+
+
+def to_float(value: Any, name: str, unit: str) -> float:  # noqa: ANN401 - a GUI value of any type
+    """Convert a GUI value to a float or raise an error naming the field."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        msg = f"{name} must be a number in {unit}, not '{value}'."
+        raise ValueError(msg) from None
+
+
+def lookup(options: dict[str, Any], label: Any, name: str) -> Any:  # noqa: ANN401 - a GUI value of any type
+    """Return the value of a GUI option or raise an error naming the allowed options."""
+    if label not in options:
+        msg = f"Unknown {name} '{label}'. Allowed: {', '.join(options)}."
+        raise ValueError(msg)
+    return options[label]
+
+
+def to_bool(value: Any) -> bool:  # noqa: ANN401 - a GUI value of any type
+    """Convert a check box value, which an old sequence may hold as text, to a bool."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "on")
+    return bool(value)
+
+
+def library_error_text(exception: PyVirtualBenchException) -> str:
+    """Return the description of a library error, or its status code if the library cannot describe it."""
+    try:
+        return str(exception).strip()
+    except OSError:
+        return f"status code {exception.status}"
+
+
+def open_virtualbench(device_name: str) -> PyVirtualBench:
+    """Load the VirtualBench library for the given device or raise an error naming the missing library."""
+    try:
+        return PyVirtualBench(device_name)
+    except OSError:
+        msg = f"The NI VirtualBench library nilcicapi.dll cannot be loaded. {LIBRARY_HINT}"
+        raise ImportError(msg) from None
+
+
+def find_virtualbench_devices() -> list[str]:
+    """Return the names of the VirtualBench devices connected via USB, as '<model>-<serial number>'."""
+    controllers: dict[str, str] = {}  # vendor and product id -> serial number of the USB device
+    models: dict[str, str] = {}  # vendor and product id -> model, e.g. 'VB8012'
+    try:
+        services = win32com.client.Dispatch("WbemScripting.SWbemLocator").ConnectServer(".", r"root\cimv2")
+        for item in services.ExecQuery("SELECT * FROM Win32_PnPEntity"):
+            device_id = str(getattr(item, "DeviceID", None) or "")
+            name = str(getattr(item, "Name", None) or "")
+            service = str(getattr(item, "Service", None) or "")
+            if "VID" not in device_id or "PID" not in device_id:
+                continue
+            parts = device_id.split("\\")
+            if len(parts) < 3:  # noqa: PLR2004 - bus, ids and serial number
+                continue
+            ids = parts[1].split("&")
+            try:
+                vendor_and_product = ids[0].split("_")[1] + ids[1].split("_")[1]
+            except IndexError:
+                continue
+            if "VID_3923" in device_id and service == "usbccgp":
+                controllers[vendor_and_product] = parts[2]
+            if "NI VB-" in name and "Interface 1 of 4" in name:
+                models[vendor_and_product] = name.split(" ")[1].replace("-", "")
+    except Exception:  # the search must not stop SweepMe!
+        error("The search for NI VirtualBench devices failed.")
+        return []
+    return [f"{models[key]}-{serial}" for key, serial in controllers.items() if key in models]

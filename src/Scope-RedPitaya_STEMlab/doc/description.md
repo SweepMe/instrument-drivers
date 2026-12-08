@@ -32,7 +32,9 @@ SCPI server over Ethernet.
   the trace is only recorded after the trigger event. On older OS versions the driver waits for
   the calculated fill time instead.
 - **Time range**: choose a range that covers at least one period of the signal. I.e. a 1 Hz signal
-  needs `1.07 s` or more; at `131 µs` the trace would be a flat line.
+  needs `1.07 s` or more; at `131 µs` the trace would be a flat line. A range shorter than the
+  selected samples at the full rate of 125 MHz (e.g. `50 µs` with 16384 samples) is acquired
+  without decimation and returns fewer samples.
 - **Trigger timeout** should be larger than the time range, otherwise the acquisition times out
   before the buffer is full. The driver prints a note if it is too short.
 - **Input range**: the range is set by the jumper behind each input SMA connector, independently

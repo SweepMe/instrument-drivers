@@ -1,0 +1,46 @@
+# driver: Signal-NI_VirtualBench
+# parameter: SweepMode = 'Frequency in Hz'
+# parameter: Waveform = 'Sine'
+# parameter: PeriodFrequency = 'Period in s'
+# parameter: AmplitudeHiLevel = 'Amplitude in V'
+# parameter: OffsetLoLevel = 'Offset in V'
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: PeriodFrequencyValue = 1000
+# parameter: AmplitudeHiLevelValue = 1.0
+# parameter: OffsetLoLevelValue = 0.0
+# parameter: DutyCyclePulseWidthValue = 50
+# parameter: ArbitraryWaveformFile = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: DelayPhase = 'Phase in deg'
+# parameter: DelayPhaseValue = '0'
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Impedance = 'Not supported'
+# parameter: Trigger = 'Not supported'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'VB8012-30A1C2D'
+# parameter: Device = 'Signal-NI_VirtualBench'
+parameters	O	variables=['Frequency']
+parameters	O	units=['Hz']
+connect	C	PyVirtualBench('VB8012-30A1C2D')
+connect	C	PyVirtualBench().acquire_function_generator(reset=False)
+configure	C	acquire_function_generator().configure_standard_waveform(Waveform.SINE, 1, 0, 0.001, 50)
+configure	C	acquire_function_generator().run()
+p1.call	V	[None]
+unconfigure	C	acquire_function_generator().configure_standard_waveform(Waveform.SINE, 0, 0, 1000, 50)
+disconnect	C	acquire_function_generator().release()
+disconnect	C	PyVirtualBench().release()

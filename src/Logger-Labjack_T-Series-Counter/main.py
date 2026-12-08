@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2023 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2023-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -24,97 +24,104 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# SweepMe! device class
-# Type: Switch
-# Device: Labjack T-series
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: LabJack T-series (high speed counters)
 
-import os
+from __future__ import annotations
 
-# adding the libs folder to path is needed so that the BaseClass can find the labjack ljm package
+from pathlib import Path
+from typing import Any
+
+import numpy as np
 from pysweepme import load_source
-from pysweepme.FolderManager import addFolderToPATH
-addFolderToPATH()
 
-main_path = os.path.dirname(os.path.abspath(__file__))
-driver_name = os.path.basename(main_path)
+main_path = Path(__file__).resolve().parent
+driver_name = main_path.name
 
-# We assign a module name that depends on the driver name to make sure each driver imports its own version
-# of the Base class as this reduces friction when SweepMe! labjack drivers use different versions of the base class.
-Labjack_T_Series_BaseClass = load_source(driver_name + ".BaseClass",
-                                         main_path + os.sep + "Labjack_T_Series_BaseClass.py")
+# Each driver gets a module name that depends on the driver name, so that every LabJack driver imports its own copy
+# of the base class, which reduces friction when the drivers carry different versions of it.
+Labjack_T_Series_BaseClass = load_source(
+    driver_name + ".BaseClass",
+    str(main_path / "Labjack_T_Series_BaseClass.py"),
+)
 
-html_docu = load_source(driver_name + ".html_docu", main_path + os.sep + "html_docu.py")
+
+def split_pins(pins: str) -> list[str]:
+    """Return the pin names of a comma separated text, without spaces and empty entries."""
+    names = pins.replace(" ", "").split(",")
+    return [name for name in names if name]
 
 
 class Device(Labjack_T_Series_BaseClass.LabjackBaseClass):
-    """ the Class that will be used by the switch module to control the instrument.
-        Only semantic functions are called by SweepMe!"""
+    """Driver to count pulses with the high speed counters of a LabJack T4 or T7 with LJM."""
 
-    description = html_docu.html_driver_descript
-
-    def __init__(self):
+    def __init__(self) -> None:
+        """Define the variables and the attributes that are set by the GUI or during the run."""
         super().__init__()
 
         self.shortname = "Labjack Tx Counter"  # short name will be shown in the sequencer
-        self.variables = []
-        self.units = []
-        self.plottype = []
-        self.savetype = []
+        self.variables: list[str] = []
+        self.units: list[str] = []
+        self.plottype: list[bool] = []
+        self.savetype: list[bool] = []
 
-        self.parameters = {}
-        self.output_highs = []
-        self.output_lows = []
+        self.parameters: dict[str, Any] = {}
+        self.gui_parameters: dict[str, Any] = {}
+        self.count_time: float = 1.0
+        self.bus_correction: float = 0.0
+        self.override_clock: bool = True
+        self.results = np.array([])
 
-    def set_GUIparameter(self):
-
-        GUIparameter = {
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults."""
+        return {
             "Counter read pins": "CIO1, CIO2",
             "Count time s": 1.0,
             "": None,
             "Bus time correction in s": 30e-6,
-            "Override clock": True
+            "Override clock": True,
         }
-        # "Prevent overwrite of Output by read/analogue"
-        return GUIparameter
 
-    def get_GUIparameter(self, parameter):
-        """ parse and store GUI options"""
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI values and set the returned variables, which are named after the counter pins."""
+        self.gui_parameters = parameters
 
-        port_string: str = parameter["Port"]  # "TX:SN"
+        port_string: str = parameters.get("Port", "")  # "T7:SN123456789"
         try:
-            serial_number = int(port_string.split(":SN")[-1])
+            serial_number = int(port_string.rsplit(":SN", maxsplit=1)[-1])
         except ValueError:
             serial_number = None
         self.parameters["serial number"] = serial_number
 
-        counter_pins: str = parameter["Counter read pins"]
-        self.counter_pins = counter_pins.replace(" ", "").split(",")
-        if self.counter_pins == [""]:
-            self.counter_pins = []
-        if not self.counter_pins:
-            raise ValueError("Please specify counter pins or disable logger")
-
-        self.variables = self.counter_pins
+        # SweepMe! reads the variables right after a GUI change, so they are set here
+        self.variables = split_pins(parameters.get("Counter read pins", ""))
         self.units = [""] * len(self.variables)
+        self.plottype = [True] * len(self.variables)
+        self.savetype = [True] * len(self.variables)
 
-        self.count_time = float(parameter["Count time s"])
-        self.bus_correction = float(parameter["Bus time correction in s"])
-        self.override_clock = bool(parameter['Override clock'])
+    def configure(self) -> None:
+        """Convert and check the GUI values, then switch the pins to high speed counters."""
+        parameters = self.gui_parameters
 
-    def configure(self):
+        pin_names = split_pins(parameters.get("Counter read pins", ""))
+        if not pin_names:
+            msg = "Please specify at least one counter pin, or disable the logger."
+            raise ValueError(msg)
+
+        self.count_time = float(parameters.get("Count time s", 1.0))
+        self.bus_correction = float(parameters.get("Bus time correction in s", 30e-6))
+        self.override_clock = bool(parameters.get("Override clock", True))
+
         # CIOxxx not accepted by counter & EF pin set commands. Translate
         translation = Labjack_T_Series_BaseClass.ljm_constants.EF_DIO_NAMES[self.dev_type]  # CIO-->DIO
-        self.counter_pins = [
-            pin if pin not in translation else translation[pin] for pin in self.counter_pins
-        ]
-        self.set_pins_to_hs_counter(self.counter_pins, override_clock=self.override_clock)
+        counter_pins = [translation.get(pin, pin) for pin in pin_names]
+        self.set_pins_to_hs_counter(counter_pins, override_clock=self.override_clock)
 
-    def call(self):
-        """
-        """
+    def measure(self) -> None:
+        """Count the pulses of all counter pins during the count time."""
+        self.results = self.read_counter_pins(count_time=self.count_time, bus_correction=self.bus_correction)
+
+    def call(self) -> list:
+        """Return the counts of the counter pins in the order of the variables."""
         return list(self.results)
-
-    def measure(self):
-
-        self.results = self.read_counter_pins(count_time=self.count_time,
-                                              bus_correction=self.bus_correction)
