@@ -1,0 +1,60 @@
+# driver: Switch-Keysight_819xxA
+# parameter: SweepMode = 'Wavelength'
+# parameter: Slot = '2'
+# parameter: Wavelength unit = 'nm'
+# parameter: Wavelength = '1550'
+# parameter: Power unit = 'dBm'
+# parameter: Power = '0.0'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::20::INSTR'
+# parameter: Device = 'Switch-Keysight_819xxA'
+parameters	O	variables=['Wavelength', 'Power']
+parameters	O	units=['nm', 'dBm']
+port	P	timeout=5
+initialize	W	*RST
+initialize	W	*CLS
+configure	W	SOUR2:CHAN1:POW:UNIT DBM
+configure	W	SOUR2:CHAN1:POW:UNIT?
+configure	R	+0
+configure	W	SOUR2:CHAN1:WAV? MIN
+configure	R	1.49E-06
+configure	W	SOUR2:CHAN1:WAV? MAX
+configure	R	1.64E-06
+configure	W	SOUR2:CHAN1:POW? MIN
+configure	R	-10.0
+configure	W	SOUR2:CHAN1:POW? MAX
+configure	R	+10.0
+configure	W	SOUR2:CHAN1:POW 0.000
+configure	W	SYST:ERR?
+configure	R	+0,"No error"
+poweron	W	SOUR2:CHAN1:POW:STATE 1
+p1.apply	W	SOUR2:CHAN1:WAV 1520.000NM
+p1.apply	W	SYST:ERR?
+p1.apply	R	+0,"No error"
+p1.reach	W	*OPC?
+p1.reach	R	1
+p1.measure	W	SOUR2:CHAN1:WAV?
+p1.measure	R	1.5205E-06
+p1.measure	W	SOUR2:CHAN1:POW?
+p1.measure	R	+0.000E+00
+p1.call	V	[1520.5, 0]
+p2.apply	W	SOUR2:CHAN1:WAV 1530.500NM
+p2.apply	W	SYST:ERR?
+p2.apply	R	+0,"No error"
+p2.reach	W	*OPC?
+p2.reach	R	1
+p2.measure	W	SOUR2:CHAN1:WAV?
+p2.measure	R	1.5205E-06
+p2.measure	W	SOUR2:CHAN1:POW?
+p2.measure	R	+0.000E+00
+p2.call	V	[1520.5, 0]
+poweroff	W	SOUR2:CHAN1:POW:STATE 0
+unconfigure	W	SYST:ERR?
+unconfigure	R	+0,"No error"

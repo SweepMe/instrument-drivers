@@ -1,0 +1,47 @@
+# driver: Logger-Keithley_6487
+# parameter: Use voltage source = True
+# parameter: Source voltage in V = '1.0'
+# parameter: Source voltage range = '10 V'
+# parameter: Source current limit = '25 µA'
+# parameter:  = None
+# parameter: Rate = 'Fast'
+# parameter: Current range = 'Auto'
+# parameter: Average = 10
+# parameter:   = None
+# parameter: Autozero = True
+# parameter: Perform zero check = True
+# parameter: Use zero correction = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'GPIB0::22::INSTR'
+# parameter: Device = 'Logger-Keithley_6487'
+parameters	O	variables=['Current']
+parameters	O	units=['A']
+port	P	EOL='\\r'
+port	P	timeout=10.0
+initialize	W	*RST
+configure	W	:SENS:MED:STAT OFF
+configure	W	:SENS:AVER:ADV:STAT OFF
+configure	W	:SENS:AVER:STAT ON
+configure	W	:SENS:AVER:TCON REP
+configure	W	:SENS:AVER:COUN 10
+configure	W	CURR:NPLC 0.1
+configure	W	CURR:RANG:AUTO OFF
+configure	W	CURR:RANG 2e-09
+configure	W	:SYST:ZCH:STAT ON
+configure	W	INIT
+configure	W	:SYST:ZCOR:ACQ
+configure	W	:SYST:ZCH:STAT OFF
+configure	W	:SYST:ZCOR ON
+configure	W	SYST:AZER ON
+configure	W	CURR:RANG:AUTO ON
+configure	W	SOUR:VOLT:RANG 10
+configure	W	SOUR:VOLT:ILIM 2.5e-05
+configure	W	SOUR:VOLT 1.000000
+poweron	W	SOUR:VOLT:STAT ON
+p1.measure	W	READ?
+p1.read_result	R	+1.234567E-09A,+1.0E+00,+0.0E+00
+p1.call	V	[1.23457e-09]
+poweroff	W	SOUR:VOLT:STAT OFF

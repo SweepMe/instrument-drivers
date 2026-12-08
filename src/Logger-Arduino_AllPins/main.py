@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2024 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2024-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -25,52 +25,39 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Arduino AllPins
 
-# SweepMe! device class
-# Device: Arduino AllPins
+from __future__ import annotations
 
+from typing import Any
 
+from pysweepme.commands import command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# GUI analog unit -> unit of the returned values
+UNITS = {
+    "Volt": "V",
+    "Numerical": "",
+}
 
 
 class Device(EmptyDevice):
-    """Base class to read out Arduino pins."""
-    description = """
-        <h3>Arduino AllPins</h3>
-        <p>This driver allows to read out given digital and analog pins.</p>
-        <p>&nbsp;</p>
-        <p><strong>Usage:</strong></p>
-        <ul>
-        <li>Before the first start, please upload the .ino file that comes with this driver to the Arduino using the
-         Arduino IDE.</li>
-        <li>Type in the digital channels and analog channels as analog channels. For example "A0, A1, A4" for analog
-        inputs.</li>
-        <li>If you select "Volt" as unit, the values will be returned between 0-5 V assuming the given
-        resolution in Bit. Most Arduino boards come with a resolution of 10 bit (1024 steps)</li>
-        <li>If you select "Numerical", an integer value will be returned independent from the resolution or the
-        voltage range of the Arduino board.</li>
-        </ul>
-        <p>&nbsp;</p>
-        <p><strong>Known issues:</strong></p>
-        <ul>
-        <li>If you select analog or digital pins that do no exist at your Arduino board, the driver still reads out
-        a value and returns it. So please check yourself whether the requested pins exist.</li>
-        <li>The .ino script skips the digital pins D0 and D1, as on most boards these pins are reserved for </li>
-        </ul>
-    """
+    """Driver to read out digital and analog pins of an Arduino running the AllPins sketch."""
 
     def __init__(self) -> None:
         """Initialize the device class."""
-        EmptyDevice.__init__(self)
+        super().__init__()
 
         self.instance_key: str = ""
         self.shortname = "Arduino AllPins"
 
-        self.variables = []
-        self.units = []
-
-        self.plottype = [True for x in self.variables]  # True to plot data
-        self.savetype = [True for x in self.variables]  # True to save data
+        # the variables of the default pins; apply_gui_parameters() sets those of the selected pins
+        self.variables = [f"Digital {pin}" for pin in range(2, 14)] + [f"Analog {pin}" for pin in range(8)]
+        self.units = [""] * 12 + ["V"] * 8
+        self.plottype = [True] * len(self.variables)
+        self.savetype = [True] * len(self.variables)
 
         # Communication Parameter
         self.port_manager = True
@@ -84,51 +71,34 @@ class Device(EmptyDevice):
         self.driver_name: str = ""
 
         # Device Parameter
+        self.gui_parameters: dict[str, Any] = {}
         self.max_voltage = 5.0
         self.resolution: int = 1023  # 10 bit resolution: 0-1023
-        self.unit_dict = {
-            "Volt": "V",
-            "Numerical": "",
-        }
+        self.unit_dict = UNITS
+        self.pin_request: str = ""
 
-    def set_GUIparameter(self) -> dict:  # noqa: N802
-        """Set standard GUI parameter."""
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
         return {
             "Digital channels": "2,3,4,5,6,7,8,9,10,11,12,13",
             "Analog channels": "0,1,2,3,4,5,6,7",
-            "Analog unit": ["Volt", "Numerical"],
+            "Analog unit": list(UNITS),
             "Resolution in Bit": 10,
         }
 
-    def get_GUIparameter(self, parameter: dict) -> None:  # noqa: N802
-        """Handle input from GUI."""
-        self.variables = []
-        self.units = []
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Set one variable per pin; configure() validates the pins."""
+        self.gui_parameters = parameters
+        self.port_str = parameters.get("Port", "")
+        self.driver_name = parameters.get("Device", "")
 
-        if parameter["Digital channels"] != "":
-            # Remove whitespace and enable input as D1,D2 or 1D, 2D,...
-            digital_channels = parameter["Digital channels"].replace(" ", "")
-            digital_channels = digital_channels.replace("D", "")
+        digital_pins, analog_pins = parse_pins(parameters, strict=False)
+        analog_unit = UNITS.get(parameters.get("Analog unit", "Volt"), "")
 
-            for pin in digital_channels.split(","):
-                if pin != "":
-                    self.variables.append("Digital %i" % int(pin))
-                    self.units.append("")
-
-        if parameter["Analog channels"] != "":
-            # Remove whitespace and enable input as A1,A2 or 1A, 2A,...
-            analog_channels = parameter["Analog channels"].replace(" ", "")
-            analog_channels = analog_channels.replace("A", "")
-
-            for pin in analog_channels.split(","):
-                if pin != "":
-                    self.variables.append("Analog %i" % int(pin))
-                    self.units.append(self.unit_dict[parameter["Analog unit"]])
-
-        self.resolution = 2 ** int(parameter["Resolution in Bit"]) - 1
-
-        self.port_str = parameter["Port"]
-        self.driver_name = parameter["Device"]
+        self.variables = [f"Digital {pin}" for pin in digital_pins] + [f"Analog {pin}" for pin in analog_pins]
+        self.units = [""] * len(digital_pins) + [analog_unit] * len(analog_pins)
+        self.plottype = [True] * len(self.variables)
+        self.savetype = [True] * len(self.variables)
 
     def initialize(self) -> None:
         """Register device in the communication manager."""
@@ -137,7 +107,7 @@ class Device(EmptyDevice):
 
         if self.instance_key not in self.device_communication:
             # Wait for Arduino initialization
-            self.port.read()
+            self.read_startup_message()
             self.device_communication[self.instance_key] = "Connected"
 
     def deinitialize(self) -> None:
@@ -145,30 +115,67 @@ class Device(EmptyDevice):
         if self.instance_key in self.device_communication:
             self.device_communication.pop(self.instance_key)
 
+    def configure(self) -> None:
+        """Validate the pins and the resolution and build the read request."""
+        if self.gui_parameters.get("Analog unit", "Volt") not in UNITS:
+            msg = f"Analog unit '{self.gui_parameters.get('Analog unit')}' is not supported. Use one of {list(UNITS)}."
+            raise ValueError(msg)
+        self.resolution = 2 ** int(self.gui_parameters.get("Resolution in Bit", 10)) - 1
+
+        digital_pins, analog_pins = parse_pins(self.gui_parameters, strict=True)
+        self.pin_request = "".join(f"{pin}D," for pin in digital_pins) + "".join(f"{pin}A," for pin in analog_pins)
+
     def measure(self) -> None:
         """Send the command to read out the Arduino pins."""
-        command_string = "R"
-        for var in self.variables:
-            if "Digital" in var:
-                pin = int(var.replace("Digital ", ""))
-                command_string += f"{pin}D,"
-            elif "Analog" in var:
-                pin = int(var.replace("Analog ", ""))
-                command_string += f"{pin}A,"
+        self.request_pins(self.pin_request)
 
-        self.port.write(command_string)
-
-    def call(self) -> list:
+    def call(self) -> list[float]:
         """Read out Arduino response and calculate voltages."""
-        answer = self.port.read()[:-1]
-
         ret = []
-        for n, val in enumerate(answer.split(",")):
-            value = float(val)
-
+        for n, value in enumerate(self.read_pins()):
             if self.units[n] == "V":
-                value *= self.max_voltage / self.resolution
-
-            ret.append(value)
-
+                ret.append(value * self.max_voltage / self.resolution)
+            else:
+                ret.append(value)
         return ret
+
+    # --- Communication commands ---
+
+    @command(returns=("startup_message",), reads="state")
+    def read_startup_message(self) -> str:
+        """Read the message the Arduino sends when its setup has finished."""
+        return self.port.read()
+
+    @command
+    def request_pins(self, pin_request: str) -> None:
+        """Request the values of pins, e.g. '2D,3D,0A,' for the digital pins 2 and 3 and the analog pin 0."""
+        self.port.write("R" + pin_request)
+
+    @command(returns=("pin_values",), reads="last")
+    def read_pins(self) -> list[float]:
+        """Read the values of the requested pins: 0 or 1 for digital pins, the raw reading for analog pins."""
+        answer = self.port.read()[:-1]  # without the trailing comma
+        return [float(value) for value in answer.split(",")]
+
+
+def parse_pins(parameters: dict[str, Any], *, strict: bool) -> tuple[list[int], list[int]]:
+    """Return the digital and analog pins of the GUI, entered e.g. as '2,3' or 'D2, D3' and '0,1' or 'A0, A1'.
+
+    With strict=False, entries that are no number are skipped, so that the variables can be shown while typing.
+    """
+    pins: list[list[int]] = []
+    for key, letter in (("Digital channels", "D"), ("Analog channels", "A")):
+        # Remove whitespace and enable input as D1,D2 or 1D, 2D,...
+        text = str(parameters.get(key, "")).replace(" ", "").replace(letter, "")
+        numbers = []
+        for pin in text.split(","):
+            if pin == "":
+                continue
+            try:
+                numbers.append(int(pin))
+            except ValueError:
+                if strict:
+                    msg = f"'{pin}' in '{key}' is not a pin number. Enter the pins separated by commas, e.g. '2,3,4'."
+                    raise ValueError(msg) from None
+        pins.append(numbers)
+    return pins[0], pins[1]

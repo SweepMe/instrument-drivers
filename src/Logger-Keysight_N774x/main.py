@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2022-2023 SweepMe! GmbH (sweep-me.net)
-# 
+#
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -25,454 +25,343 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Keysight N774x
 
-# SweepMe! device class
-# Type: Switch
-# Device: Keysight N77xxA
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
 
 import numpy as np
+from pysweepme.commands import Selector, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
 
-from ErrorMessage import error, debug
+# GUI power unit -> power unit set at the instrument; mW is calculated by the driver from W
+POWER_UNITS = {
+    "dBm": "dBm",  # default
+    "W": "W",
+    "mW": "W",
+}
 
-from EmptyDeviceClass import EmptyDevice  # Class comes with SweepMe!
+# GUI wavelength unit -> unit of the programming commands
+WAVELENGTH_UNITS = {
+    "nm": "NM",
+    "µm": "UM",
+    "mm": "MM",
+    "m": "M",
+    "pm": "PM",
+}
+
+# GUI wavelength unit -> conversion factor to m
+WAVELENGTH_CONVERSION = {
+    "nm": 1e-9,
+    "µm": 1e-6,
+    "mm": 1e-3,
+    "m": 1e0,
+    "pm": 1e-12,
+}
+
+AUTO_GAIN = ["As is", "On", "Off"]  # only newer models have this feature
+
+# the channel (power meter head) of the instrument, e.g. 1 to 4
+Channel = Annotated[int, Selector()]
+PowerUnit = Literal["dBm", "W"]
+PowerReferenceUnit = Literal["Watt", "DBM"]
+WavelengthUnit = Literal["NM", "UM", "MM", "M", "PM"]
+Seconds = Annotated[float, Unit("s")]
+Meters = Annotated[float, Unit("m")]
 
 
 class Device(EmptyDevice):
+    """Driver for the Keysight N774x multiport optical power meters, one module per channel."""
 
-    description = """
-    <p><strong>Usage:</strong></p>
-    <ul>
-    <li>Add one module per channel that you like to use.</li>
-    <li>To change the operating wavelength, use the parameter syntax {...} and handover the value from another module.</li>
-    </ul>  
-                  """
+    def __init__(self) -> None:
+        """Define the port and the default parameters."""
+        super().__init__()
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
         self.shortname = "N774x"
-        
-        self.port_manager = True 
-           
+
+        # defaults of the GUI defaults; apply_gui_parameters sets the units after the selection of the user
+        self.variables = ["Power", "Operating wavelength"]
+        self.units = ["dBm", "nm"]
+        self.plottype = [True, True]
+        self.savetype = [True, True]
+
+        self.port_manager = True
         self.port_types = ["GPIB", "TCPIP"]
-        
         self.port_properties = {
             "timeout": 5,
         }
 
-        # conversion dictionary between user selection and programming command units
-        self.power_units = {
-            "dBm": "DBM",  # default
-            "W": "Watt",
-            "mW": "Watt"
-            # "µW": "UW",
-            # "mW": "MW",
-            # "nW": "NW",
-            # "pW": "PW",
-        }
+        self.power_units = POWER_UNITS
+        self.wavelength_units = WAVELENGTH_UNITS
+        self.wavelength_conversion = WAVELENGTH_CONVERSION
 
-        # conversion dictionary between user selection and programming command units
-        self.wavelength_units = {
-            "nm": "NM",
-            "µm": "UM",
-            "mm": "MM",
-            "m": "M",
-            "pm": "PM",
-        }
+        self.gui_parameters: dict[str, Any] = {}
+        self.channel: int = 1
+        self.power_unit: str = "dBm"
+        self.wavelength_unit: str = "nm"
+        self.wavelength_value: float = 1500.0
+        self.range_value: str = "Auto"
+        self.averaging_time_s: float = 0.02
+        self.autogain_value: str = "As is"
+        self.power_value: float = float("nan")
 
-        # conversion dictionary between user selection of wavelength units and conversion factors to m
-        self.wavelength_conversion = {
-            "nm": 1e-9,
-            "µm": 1e-6,
-            "mm": 1e-3,
-            "m": 1e0,
-            "pm": 1e-12,
-        }
+        self._wavelength_calibration = float("nan")
 
-        self._wavelength_calibration = float('nan')
-            
-    def set_GUIparameter(self):
-    
-        gui_parameter = {
-            "Channel": ["%i" % i for i in range(1, 5)],
-            "Power unit": list(self.power_units.keys()),
-            "Wavelength unit": list(self.wavelength_units.keys()),
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their defaults."""
+        return {
+            "Channel": [str(i) for i in range(1, 5)],
+            "Power unit": list(POWER_UNITS),
+            "Wavelength unit": list(WAVELENGTH_UNITS),
             "Operating wavelength": "1500",
             "Range": ["Auto"],
             "Averaging time in s": "0.02",
-            "Auto gain": ["As is", "On", "Off"],  # only newer models have this feature
+            "Auto gain": AUTO_GAIN,
         }
 
-        return gui_parameter
-
-    def get_GUIparameter(self, parameter):
-    
-        self.channel = int(parameter["Channel"])
-
-        self.power_unit = parameter["Power unit"]
-        self.wavelength_unit = parameter["Wavelength unit"]
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the GUI parameters and set the variables and units; configure() converts and validates them."""
+        self.gui_parameters = parameters
+        self.power_unit = parameters.get("Power unit", "dBm")
+        self.wavelength_unit = parameters.get("Wavelength unit", "nm")
+        self.range_value = parameters.get("Range", "Auto")
+        self.autogain_value = parameters.get("Auto gain", "As is")
 
         self.variables = ["Power", "Operating wavelength"]
         self.units = [self.power_unit, self.wavelength_unit]
         self.plottype = [True, True]
         self.savetype = [True, True]
-        
-        self.wavelength_value = float(parameter["Operating wavelength"])
-        self.range_value = parameter["Range"] 
-        self.averaging_time_s = float(parameter["Averaging time in s"])
-        self.autogain_value = parameter["Auto gain"]
 
-    """ here, semantic standard functions start that are called by SweepMe! during a measurement """
-
-    def initialize(self):
-
-        identification = self.get_identification()
-        # print("Identification:", identification)
-
+    def initialize(self) -> None:
+        """Ask for the identification and reset the instrument."""
+        self.get_identification()
         self.reset()
 
-    def deinitialize(self):
-        pass
-        
-    def reconfigure(self, parameters, keys):
-    
-        # print("N77xxA reconfigure:", keys)
-        
-        if "Operating wavelength" in keys:
-            value = float(parameters["Operating wavelength"])
-            # print("N77xxA new operating wavelength:", value)
-            self.set_wavelength_calibration(value, self.wavelength_units[self.wavelength_unit])
-                
-        else:
-            self.get_GUIparameter(parameters)
-            self.configure()
-                
-    def configure(self):
+    def configure(self) -> None:
+        """Validate the GUI parameters and set the reference, unit, wavelength, range, averaging and trigger."""
+        self.channel = int(self.gui_parameters.get("Channel", 1))
+        if self.power_unit not in POWER_UNITS:
+            msg = f"Power unit '{self.power_unit}' is not supported. Use one of {list(POWER_UNITS)}."
+            raise ValueError(msg)
+        if self.wavelength_unit not in WAVELENGTH_UNITS:
+            msg = f"Wavelength unit '{self.wavelength_unit}' is not supported. Use one of {list(WAVELENGTH_UNITS)}."
+            raise ValueError(msg)
+        if self.autogain_value not in AUTO_GAIN:
+            msg = f"Auto gain '{self.autogain_value}' is not supported. Use one of {AUTO_GAIN}."
+            raise ValueError(msg)
+        self.wavelength_value = float(self.gui_parameters.get("Operating wavelength", 1500))
+        self.averaging_time_s = float(self.gui_parameters.get("Averaging time in s", 0.02))
 
-        self.set_power_reference_state(0)  # absolute power reference state
-        # print("Power reference state N77xxA:", self.get_power_reference_state())
+        self.set_power_reference_state(self.channel, False)  # absolute power reference state
 
         # all results are returned without any offset or reference relation
-        self.set_power_reference(0.0, "Watt")
-        # print("Power reference N77xxA:", self.get_power_reference())
+        self.set_power_reference(self.channel, 0.0, "Watt")
 
-        self.set_power_unit(self.power_units[self.power_unit])
-
-        # print("Power unit N77xxA", self.get_power_unit())
+        self.set_power_unit(self.channel, POWER_UNITS[self.power_unit])
 
         # Operating wavelength
-        self.set_wavelength_calibration(self.wavelength_value, self.wavelength_units[self.wavelength_unit])
-        
+        self.set_wavelength_calibration(self.channel, self.wavelength_value, WAVELENGTH_UNITS[self.wavelength_unit])
+
         # Range
         if self.range_value == "Auto":
-            self.set_autorange(True)
+            self.set_autorange(self.channel, True)
         else:
-            self.set_autorange(False)
-            self.set_range(self.range_value)
-        
+            self.set_autorange(self.channel, False)
+            self.set_range(self.channel, float(self.range_value))
+
         # Averaging time
-        self.set_averaging_time(self.averaging_time_s)
-        
+        self.set_averaging_time(self.channel, self.averaging_time_s)
+
         # Auto gain
         if self.autogain_value == "On":
-            self.set_autogain(True)
+            self.set_autogain(self.channel, True)
         elif self.autogain_value == "Off":
-            self.set_autogain(False)
-        
+            self.set_autogain(self.channel, False)
+
         # Trigger
-        self.set_trigger_continuous(False)
+        self.set_trigger_continuous(self.channel, False)
 
-    def unconfigure(self):
-        self.set_trigger_continuous(True)            
+    def unconfigure(self) -> None:
+        """Switch the continuous trigger on again."""
+        self.set_trigger_continuous(self.channel, True)
 
-    def measure(self):
-        self.power_value = self.read_power()  # this value is in Watt independent from the set power unit, unclear why
+    def reconfigure(self, parameters: dict[str, Any], keys: list[str]) -> None:
+        """Set a new operating wavelength handed over by the parameter syntax; reconfigure for other changes."""
+        if "Operating wavelength" in keys:
+            value = float(parameters["Operating wavelength"])
+            self.set_wavelength_calibration(self.channel, value, WAVELENGTH_UNITS[self.wavelength_unit])
+        else:
+            self.apply_gui_parameters(parameters)
+            self.configure()
+
+    def measure(self) -> None:
+        """Read the power."""
+        # this value is in Watt independent from the set power unit, unclear why
+        self.power_value = self.read_power(self.channel)
 
         if self.power_unit == "mW":
-            self.power_value = self.power_value*1000.0
-            
-    def call(self):
+            self.power_value = self.power_value * 1000.0
+
+    def call(self) -> list[float]:
+        """Return the power and the operating wavelength."""
         return [self.power_value, self._wavelength_calibration]
 
-    """ here, convenience functions start """
+    # --- Convenience functions ---
 
     @staticmethod
-    def convert_W_to_dBm(power):
-    
-        return 10*np.log10(power*1e3)
+    def convert_W_to_dBm(power: float) -> float:  # noqa: N802 - the name is kept for scripts
+        """Convert a power in W to dBm."""
+        return float(10 * np.log10(power * 1e3))
 
-    """ here, functions start that wrap communication commands """
+    # --- Communication commands ---
 
-    def get_identification(self):
-        
-        self.port.write("*IDN?")
-        answer = self.port.read()
-        return answer
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the instrument (*IDN?)."""
+        return self.port.query("*IDN?")
 
-    def get_options(self):
+    @command(returns=("options",), reads="state")
+    def get_options(self) -> str:
+        """Return the installed options (*OPT?)."""
+        return self.port.query("*OPT?")
 
-        self.port.write("*OPT?")
-        answer = self.port.read()
-        return answer
-
-    def reset(self):
+    @command
+    def reset(self) -> None:
+        """Reset the instrument (*RST)."""
         self.port.write("*RST")
 
-    def read_power(self, channel=None):
-        """
-        This functions always returns Watt so far in absolute mode
-        It is unclear why
-        """
-    
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":READ%i:POW?" % int(channel))
-        answer = self.port.read()
-        return float(answer)
-        
-    def fetch_power(self, channel=None):
-        
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":FETCH%i:POW?" % int(channel))
-        answer = self.port.read()
-        return float(answer)
-       
-    def get_power_unit(self, channel=None):
-    
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":SENS%i:POW:UNIT?" % int(channel))
-        
-        answer = self.port.read()
-        # print(answer)
+    @command(returns=("error",), reads="state")
+    def get_error_message(self) -> str:
+        """Return the next entry of the error queue."""
+        return self.port.query("SYST:ERR?")
+
+    @command(returns=("power",))
+    def read_power(self, channel: Channel) -> float:
+        """Measure and return the power; so far, it is always returned in W in the absolute reference state."""
+        return float(self.port.query(f":READ{int(channel)}:POW?"))
+
+    @command(returns=("power",), reads="last")
+    def fetch_power(self, channel: Channel) -> float:
+        """Return the last measured power."""
+        return float(self.port.query(f":FETCH{int(channel)}:POW?"))
+
+    @command(returns=("power_unit",), reads="setpoint")
+    def get_power_unit(self, channel: Channel) -> PowerUnit:
+        """Return the power unit, 'dBm' or 'W'."""
+        answer = self.port.query(f":SENS{int(channel)}:POW:UNIT?")
         if answer == "+0":
             return "dBm"
-        elif answer == "+1":
+        if answer == "+1":
             return "W"
+        msg = f"Response ('{answer}') to 'get_power_unit' cannot be processed."
+        raise ValueError(msg)
 
-    def set_power_unit(self, unit, channel=None):
+    @command
+    def set_power_unit(self, channel: Channel, power_unit: PowerUnit) -> None:
+        """Set the power unit to dBm or W."""
+        unit = "DBM" if power_unit.upper() == "DBM" else "WATT"
+        self.port.write(f":SENS{int(channel)}:POW:UNIT {unit}")
 
-        """
+    @command(returns=("relative_reference",), reads="setpoint")
+    def get_power_reference_state(self, channel: Channel) -> bool:
+        """Return True if the power is measured relative to the reference, False if absolute."""
+        return bool(int(self.port.query(f":SENS{int(channel)}:POW:REF:STAT?")))
 
-        Args:
-            unit: 0 or DBM
-                  1 or Watt
-            channel:
+    @command
+    def set_power_reference_state(self, channel: Channel, relative_reference: bool) -> None:
+        """Measure the power relative to the reference (True) or absolute (False)."""
+        self.port.write(f":SENS{int(channel)}:POW:REF:STAT {int(relative_reference)}")
 
-        Returns:
+    @command(returns=("power_reference",), reads="setpoint")
+    def get_power_reference(self, channel: Channel) -> float:
+        """Return the power reference."""
+        return float(self.port.query(f":SENS{int(channel)}:POW:REF? TOREF"))
 
-        """
-    
-        if channel is None:
-            channel = self.channel
+    @command
+    def set_power_reference(self, channel: Channel, power_reference: float, unit: PowerReferenceUnit) -> None:
+        """Set the power reference in the given unit."""
+        self.port.write(f":SENS{int(channel)}:POW:REF TOREF,{float(power_reference):1.3f}{unit}")
 
-        if str(unit).upper() == "DBM":
-            unit = "DBM"
-            # unit = 0
+    @command(returns=("wavelength",), reads="setpoint")
+    def get_wavelength_calibration(self, channel: Channel) -> Meters:
+        """Return the wavelength the power meter is calibrated for, in m."""
+        return float(self.port.query(f":SENS{int(channel)}:POW:WAV?"))
 
-        elif str(unit).upper() == "W" or str(unit).upper() == "WATT":
-            unit = "WATT"
-            # unit = 1
-
-        self.port.write(":SENS%i:POW:UNIT %s" % (int(channel), str(unit)))
-        # self.port.write(":SENS%i:POW:UNIT %i" % (int(channel), int(unit)))
-
-    def get_power_reference_state(self, channel=None):
-        """
-
-        Args:
-            channel:
-
-        Returns:
-            int: power reference state
-                0 -> absolute
-                1 -> relative
-        """
-
-        if channel is None:
-            channel = self.channel
-
-        self.port.write(":SENS%i:POW:REF:STAT?" % int(channel))
-        return int(self.port.read())
-
-    def set_power_reference_state(self, state, channel=None):
-        """
-
-        Args:
-            state: OFF (0) absolute or ON (1) relative
-            channel:
-
-        Returns:
-            None
-        """
-
-        if channel is None:
-            channel = self.channel
-
-        if state == "ON":
-            state = 1
-        elif state == "OFF":
-            state = 0
-
-        self.port.write(":SENS%i:POW:REF:STAT %i" % (int(channel), int(state)))
-
-    def get_power_reference(self, channel=None):
-
-        if channel is None:
-            channel = self.channel
-
-        self.port.write(":SENS%i:POW:REF? TOREF" % (int(channel)))
-        return float(self.port.read())
-
-    def set_power_reference(self, value, unit, channel=None):
-
-        if channel is None:
-            channel = self.channel
-
-        self.port.write(":SENS%i:POW:REF TOREF,%1.3f%s" % (int(channel), float(value), str(unit)))
-
-    def get_wavelength_calibration(self, channel=None):
-
-        """
-        Args:
-            channel:
-
-        Returns:
-            Wavelength in m
-        """
-        
-        if channel is None:
-            channel = self.channel
-
-        self.port.write(":SENS%i:POW:WAV?" % int(channel))
-        return float(self.port.read())
-
-    def set_wavelength_calibration(self, wavelength, unit, channel=None):
-        
-        if channel is None:
-            channel = self.channel
-
+    @command
+    def set_wavelength_calibration(self, channel: Channel, wavelength: float, wavelength_unit: WavelengthUnit) -> None:
+        """Set the wavelength the power meter is calibrated for, in the given unit."""
         self._wavelength_calibration = float(wavelength)
-        self.port.write(":SENS%i:POW:WAV %1.3f%s" % (int(channel), self._wavelength_calibration, str(unit).upper()))
-        
-    def get_autorange(self, channel=None):
-    
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":SENS%i:POW:RANG:AUTO?" % int(channel))
-        answer = self.port.read()
-        
-        return int(answer)
-        
-    def set_autorange(self, state, channel=None):
-    
-        if channel is None:
-            channel = self.channel
-    
-        self.port.write(":SENS%i:POW:RANG:AUTO %i" % (int(channel), int(state)))
-        
-    def get_range(self, channel=None):
-        
-        if channel is None:
-            channel = self.channel
-            
-        self.port.write(":SENS%i:POW:RANG?" % int(channel))
-        
-    def set_range(self, measure_range, channel=None):
-        
-        if channel is None:
-            channel = self.channel
-            
-        self.port.write(":SENS%i:POW:RANG %1.3e" % (int(channel), float(measure_range)))
-        
-    def get_averaging_time(self, channel=None):
-    
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":SENS%i:POW:ATIME?" % int(channel))
-        answer = self.port.read()
-        return float(answer)
+        self.port.write(
+            f":SENS{int(channel)}:POW:WAV {self._wavelength_calibration:1.3f}{str(wavelength_unit).upper()}",
+        )
 
-    def set_averaging_time(self, averaging_time, channel=None):
-        """
+    @command(returns=("autorange",), reads="setpoint")
+    def get_autorange(self, channel: Channel) -> bool:
+        """Return whether the automatic power range is on."""
+        return bool(int(self.port.query(f":SENS{int(channel)}:POW:RANG:AUTO?")))
 
-        Args:
-            averaging_time: Float of time in seconds
-            channel: Integer of the channel number
+    @command
+    def set_autorange(self, channel: Channel, autorange: bool) -> None:
+        """Switch the automatic power range on or off."""
+        self.port.write(f":SENS{int(channel)}:POW:RANG:AUTO {int(autorange)}")
 
-        Returns:
+    @command(returns=("power_range",), reads="setpoint")
+    def get_range(self, channel: Channel) -> float:
+        """Return the power range."""
+        return float(self.port.query(f":SENS{int(channel)}:POW:RANG?"))
 
-        """
-    
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":SENS%i:POW:ATIME %1.3f" % (int(channel), float(averaging_time)))
-             
-    def get_trigger_continuous(self, channel=None):
-    
-        if channel is None:
-            channel = self.channel
-    
-        self.port.write(":INIT%i:CONT?" % int(channel))
-        answer = self.port.read()
-        if answer == "ON":
-            return True
-        elif answer == "OFF":
-            return False
-   
-    def set_trigger_continuous(self, state, channel=None):
-    
-        if channel is None:
-            channel = self.channel
-    
-        if state:
-            self.port.write(":INIT%i:CONT ON" % int(channel))
+    @command
+    def set_range(self, channel: Channel, power_range: float) -> None:
+        """Set the power range; switch the automatic power range off first."""
+        self.port.write(f":SENS{int(channel)}:POW:RANG {float(power_range):1.3e}")
+
+    @command(returns=("averaging_time",), reads="setpoint")
+    def get_averaging_time(self, channel: Channel) -> Seconds:
+        """Return the averaging time."""
+        return float(self.port.query(f":SENS{int(channel)}:POW:ATIME?"))
+
+    @command
+    def set_averaging_time(self, channel: Channel, averaging_time: Seconds) -> None:
+        """Set the averaging time."""
+        self.port.write(f":SENS{int(channel)}:POW:ATIME {float(averaging_time):1.3f}")
+
+    @command(returns=("trigger_continuous",), reads="setpoint")
+    def get_trigger_continuous(self, channel: Channel) -> bool:
+        """Return whether the measurements are triggered continuously."""
+        answer = self.port.query(f":INIT{int(channel)}:CONT?")
+        return answer.strip().upper() in ("ON", "1", "+1")
+
+    @command
+    def set_trigger_continuous(self, channel: Channel, trigger_continuous: bool) -> None:
+        """Switch the continuous triggering of measurements on or off."""
+        if trigger_continuous:
+            self.port.write(f":INIT{int(channel)}:CONT ON")
         else:
-            self.port.write(":INIT%i:CONT OFF" % int(channel))
-            
-    def trigger_immediate(self, channel=None):
-    
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":INIT%i:IMM" % int(channel))
-        
-    def get_autogain(self, channel=None):
-        
-        if channel is None:
-            channel = self.channel
-        
-        self.port.write(":SENS%i:POW:GAIN:AUTO?" % int(channel))
-        answer = self.port.read()
-        
+            self.port.write(f":INIT{int(channel)}:CONT OFF")
+
+    @command
+    def trigger_immediate(self, channel: Channel) -> None:
+        """Trigger one measurement."""
+        self.port.write(f":INIT{int(channel)}:IMM")
+
+    @command(returns=("autogain",), reads="setpoint")
+    def get_autogain(self, channel: Channel) -> bool:
+        """Return whether the automatic gain is on; only newer models have this feature."""
+        answer = self.port.query(f":SENS{int(channel)}:POW:GAIN:AUTO?")
         if "0" in answer:
             return False
-        elif "1" in answer:
+        if "1" in answer:
             return True
-        else:
-            raise Exception("Response ('%s') to 'get_autogain' cannot be processed." % answer)
-           
-    def set_autogain(self, state, channel=None):
-        
-        if channel is None:
-            channel = self.channel
+        msg = f"Response ('{answer}') to 'get_autogain' cannot be processed."
+        raise ValueError(msg)
 
-        if bool(state):
-            self.port.write(":SENS%i:POW:GAIN:AUTO 1" % int(channel))
+    @command
+    def set_autogain(self, channel: Channel, autogain: bool) -> None:
+        """Switch the automatic gain on or off; only newer models have this feature."""
+        if autogain:
+            self.port.write(f":SENS{int(channel)}:POW:GAIN:AUTO 1")
         else:
-            self.port.write(":SENS%i:POW:GAIN:AUTO 0" % int(channel))
-            
-    def get_error_message(self):
-    
-        self.port.write("SYST:ERR?")
-        return self.port.read()
-
-    
+            self.port.write(f":SENS{int(channel)}:POW:GAIN:AUTO 0")

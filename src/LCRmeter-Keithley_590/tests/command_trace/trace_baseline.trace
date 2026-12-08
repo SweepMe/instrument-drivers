@@ -1,0 +1,69 @@
+# driver: LCRmeter-Keithley_590
+# parameter: Address = '15'
+# parameter: SweepMode = 'Voltage bias in V'
+# parameter: ValueTypeBias = 'Voltage bias in V:'
+# parameter: ValueBias = '0.0'
+# parameter: Frequency = '1e8'
+# parameter: MyCrazyParameter = True
+# parameter: Integration = '18 /s'
+# parameter: Range = 'Auto'
+# parameter: Trigger = 'One-shot, talk'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: StepValue = ''
+# parameter: SweepEditor = None
+# parameter: ValueTypeRMS = ''
+# parameter: ValueRMS = '0.02'
+# parameter: OperatingMode = ''
+# parameter: Average = ''
+# parameter: TriggerDelay = ''
+# parameter: ALC = ''
+# parameter: ExternalBias = False
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = ''
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsType = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ModulusZ = True
+# parameter: PhaseDeg = True
+# parameter: PhaseRad = False
+# parameter: AngularFrequency = False
+# parameter: Cp = True
+# parameter: Rp = False
+# parameter: Gp = False
+# parameter: Lp = False
+# parameter: Cs = False
+# parameter: Rs = False
+# parameter: Gs = False
+# parameter: Ls = False
+# parameter: Port = 'GPIB0::15::INSTR'
+# parameter: Device = 'LCRmeter-Keithley_590'
+parameters	O	variables=['Capacitance', 'Conductance', 'Voltage bias']
+parameters	O	units=['F', 'S', 'V']
+initialize	W	RENX
+configure	W	F0X
+configure	W	R0X
+configure	W	Z1X
+configure	W	TT0,0X
+configure	W	SS2X
+configure	W	G0X
+p1.apply	W	V,,,0.5,1X
+p1.measure	W	T0,0X
+p1.measure	W	B0X
+p1.measure	R	NCPC+1.2345E-12,+2.3456E-09,+5.0000E-01
+p1.call	V	[1.2345e-12, 2.3456e-09, 0.5]
+p2.apply	W	V,,,-1.25,1X
+p2.measure	W	T0,0X
+p2.measure	W	B0X
+p2.measure	R	NCPC+1.2345E-12,+2.3456E-09,+5.0000E-01
+p2.call	V	[1.2345e-12, 2.3456e-09, 0.5]
+unconfigure	W	N0X
+unconfigure	W	Z0X

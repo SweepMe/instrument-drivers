@@ -2,21 +2,21 @@
 # Required Third Party Libraries, which are included in the Device Class
 # package for convenience purposes, may have a different license. You can
 # find those in the corresponding folders or contact the maintainer.
-
+#
 # MIT License
-
-# Copyright (c) 2021 SweepMe! GmbH
-
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -24,185 +24,265 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-
+#
 # Contribution: We like to thank Shayan Miri A. S. for providing the initial version of this driver.
 
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Keithley 6485
 
-# SweepMe! device class
-# Type: Logger
-# Device: Keithley 6485
+from __future__ import annotations
 
-from ErrorMessage import error, debug
+from typing import Annotated, Any, Literal
 
-from EmptyDeviceClass import EmptyDevice # Class comes with SweepMe!
-# If you like to see the source code of EmptyDevice, take a look at the pysweepme package that contains this file
+from pysweepme.commands import Range, Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Amperes = Annotated[float, Unit("A")]
+AverageCount = Annotated[int, Range(1, 100)]
+
+# Rate -> integration time in power line cycles
+RATES: dict[str, float] = {
+    "Fast": 0.1,
+    "Medium": 1,
+    "Slow": 5,
+}
+
+# Range label -> current range in A; "Auto" switches auto range on
+CURRENT_RANGES: dict[str, float | None] = {
+    "Auto": None,
+    "20 mA": 2e-2,
+    "2 mA": 2e-3,
+    "200 µA": 2e-4,
+    "20 µA": 2e-5,
+    "2 µA": 2e-6,
+    "200 nA": 2e-7,
+    "20 nA": 2e-8,
+    "2 nA": 2e-9,
+}
+
+# The range in which the zero check acquires the offset correction
+ZERO_CHECK_RANGE = 2e-9
+
 
 class Device(EmptyDevice):
+    """Driver for the Keithley 6485 picoammeter."""
 
-    description =   """
-                    <p><strong>Usage:</strong></p>
-                    <ul>
-                    <li>Autozero: Switches autozero on or off. Autozero leads to an internal correction regarding temperature shifts. However, it slows down readings.</li>
-                    <li>Perform zero check: If checked, a zero check is performed in the 2 nA range that sets the value for the offset correction that can be used checking "Use zero correction".</li>
-                    <li>Use zero correction: Must be checked, if the offset correction should be applied that was found using "Perform zero check".</li>
-                    </ul>
-                    <p><strong>Known issues:</strong></p>
-                    <ul>
-                    <li>A manually acquired correction value cannot be used in the measurement as the instrument is reset during initialization which overwrites the value.&nbsp;</li>
-                    </ul>
-                    <p><strong>Range Overflow:</strong></p>
-                    <ul>
-                    <li>If the measured current exceeds the manually selected range, the instrument will return a value of +9.91e37 and the message "OVERFLOW" will be shown on its display.&nbsp;</li>
-                    </ul>
-                    """
+    def __init__(self) -> None:
+        """Define the returned variable and the port."""
+        super().__init__()
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
-        
-        self.shortname = "Keithley 6485"  # short name will be shown in the sequencer
-        self.variables = ["Current"]  # define as many variables you need
-        self.units = ["A"]  # make sure that you have as many units as you have variables
-        
-        self.port_manager = True 
-           
+        self.shortname = "Keithley 6485"
+        self.variables = ["Current"]
+        self.units = ["A"]
+        self.plottype = [True]
+        self.savetype = [True]
+
+        self.port_manager = True
         self.port_types = ["COM", "GPIB"]
+        self.port_properties = {
+            "timeout": 10.0,
+            "baudrate": 9600,
+            "EOL": "\r",
+        }
 
-        self.port_properties = {'timeout':10.0,
-                                'baudrate':9600,
-                                'EOL':'\r',
-                                }
-            
-            
-    def set_GUIparameter(self):
-                
-        GUIparameter = {
-                        "Rate": ['Fast', 'Medium', 'Slow'],
-                        "Range": ['Auto', '20 mA', '2 mA', '200 µA', '20 µA', '2 µA', '200 nA', '20 nA', '2 nA'],
-                        "Average": 1,
-                        "": None,
-                        "Autozero": True,
-                        "Perform zero check": True,
-                        "Use zero correction": True,
-                        }
-        return GUIparameter
+        # GUI parameters, as given; they are converted and checked at run start
+        self.rate: str = "Fast"
+        self.range_label: str = "Auto"
+        self.average: Any = 1
+        self.use_autozero: bool = True
+        self.perform_zero_check: bool = True
+        self.use_zero_correction: bool = True
 
-    def get_GUIparameter(self, parameter = {}):
-        
-        self.rate = parameter['Rate']
-        self.Range = parameter['Range']
-        
-        self.average_count = int(parameter['Average'])
-        
-        self.use_autozero = parameter["Autozero"]
-        self.perform_zero_check = parameter["Perform zero check"]
-        self.use_zero_correction = parameter["Use zero correction"]
-        
+        # Converted values
+        self.average_count: int = 1
+        self.nplc: float = 0.1
+        self.current_range: float | None = None
 
-    def initialize(self):
-        # called only once at the start of the measurement
-        
-        # self.port.write('*IDN?')
-        # result = self.port.read()
-        # print(result)
-        
-        ## Parameter checking
-        if self.average_count > 100:
-            self.stop_Measurement("The number of averages must be equal or below 100.")
-            return False
-        
-        if self.average_count < 1:
-            self.stop_Measurement("The number of averages must be above 0.")
-            return False
+        self.current: float = float("nan")
 
-        self.port.write("*RST")
-        # self.port.write(':ARM:COUN 1')
-        
-    def configure(self):
-    
-        ## Filters
-        self.port.write(':SENS:MED:STAT OFF')
-        self.port.write(':SENS:AVER:ADV:STAT OFF')
-        
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields with their defaults; the empty key is a separator."""
+        return {
+            "Rate": list(RATES),
+            "Range": list(CURRENT_RANGES),
+            "Average": 1,
+            "": None,
+            "Autozero": True,
+            "Perform zero check": True,
+            "Use zero correction": True,
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the selections of the GUI; they are converted and checked at run start."""
+        self.rate = parameters.get("Rate", "Fast")
+        self.range_label = parameters.get("Range", "Auto")
+        self.average = parameters.get("Average", 1)
+        self.use_autozero = bool(parameters.get("Autozero", True))
+        self.perform_zero_check = bool(parameters.get("Perform zero check", True))
+        self.use_zero_correction = bool(parameters.get("Use zero correction", True))
+
+    def initialize(self) -> None:
+        """Check the GUI values, then reset the instrument."""
+        self._convert_gui_parameters()
+        self.reset()
+
+    def configure(self) -> None:
+        """Set filters, integration time, zero check and correction, autozero and range."""
+        self._convert_gui_parameters()
+
+        self.set_median_filter(False)
+        self.set_advanced_filter(False)
+
         if self.average_count == 1:
-            self.port.write(':SENS:AVER:STAT OFF')
+            self.set_average_filter(False)
         else:
-            self.port.write(':SENS:AVER:STAT ON')
-            self.port.write(':SENS:AVER:TCON REP')
-            self.port.write(':SENS:AVER:COUN %i' % self.average_count)
-     
-        ## Rate
-        if self.rate == 'Fast':
-            self.port.write('CURR:NPLC 0.1')
-        elif self.rate == 'Medium':
-            self.port.write('CURR:NPLC 1')
-        elif self.rate == 'Slow':
-            self.port.write('CURR:NPLC 5')
-        
-        
-        # Zero check
+            self.set_average_filter(True)
+            self.set_average_type("Repeat")
+            self.set_average_count(self.average_count)
+
+        self.set_nplc(self.nplc)
+
+        # The zero check acquires the offset correction in the 2 nA range
         if self.perform_zero_check:
-        
-            self.port.write("CURR:RANG:AUTO OFF")
-        
-            # step: change to 2nA range
-            self.port.write("CURR:RANG 2e-9")
-        
-            self.port.write(':SYST:ZCH:STAT ON') 
-            self.port.write('INIT')
-            self.port.write(':SYST:ZCOR:ACQ')  # Acquire zero correct value.
-        
-        self.port.write(':SYST:ZCH:STAT OFF')
-            
-        ## Zero correction      
-        # If user needs zero correction on we have to switch it on    
-        if self.use_zero_correction:    
-           self.port.write(':SYST:ZCOR ON')
+            self.set_auto_range(False)
+            self.set_current_range(ZERO_CHECK_RANGE)
+            self.set_zero_check(True)
+            self.initiate()
+            self.acquire_zero_correction()
+
+        self.set_zero_check(False)
+        self.set_zero_correction(self.use_zero_correction)
+        self.set_autozero(self.use_autozero)
+
+        if self.current_range is None:
+            self.set_auto_range(True)
         else:
-           self.port.write(':SYST:ZCOR OFF')
-           
-        ## Autozero
-        if self.use_autozero:
-            self.port.write("SYST:AZER ON")
-        else:
-            self.port.write("SYST:AZER OFF")
+            self.set_current_range(self.current_range)
 
-        ## Range
-        if self.Range == 'Auto':
-            self.port.write("CURR:RANG:AUTO ON")
-        elif self.Range.replace(" ", "") == '20mA':
-            self.port.write("CURR:RANG 2e-2")
-        elif self.Range.replace(" ", "") == '2mA':
-            self.port.write("CURR:RANG 2e-3")
-        elif self.Range.replace(" ", "") == '200µA':
-            self.port.write("CURR:RANG 2e-4")
-        elif self.Range.replace(" ", "") == '20µA':
-            self.port.write("CURR:RANG 2e-5")
-        elif self.Range.replace(" ", "") == '2µA':
-            self.port.write("CURR:RANG 2e-6")
-        elif self.Range.replace(" ", "") == '200nA':
-            self.port.write("CURR:RANG 2e-7")
-        elif self.Range.replace(" ", "") == '20nA':
-            self.port.write("CURR:RANG 2e-8")
-        elif self.Range.replace(" ", "") == '2nA':
-            self.port.write("CURR:RANG 2e-9")
+    def measure(self) -> None:
+        """Trigger a measurement; the reading is read in read_result()."""
+        self.trigger_reading()
 
-    def measure(self):
-        # self.port.write('INITiate')
-        # self.port.write('ABORt')
-        
-        # self.port.write(':ARM:COUNt?')
-        
-        
-        # self.port.write(':CONFigure:CURRent:DC')
-        # self.port.write(':SENSe:DATA:LATest')
-        
-        self.port.write('READ?')
-        
-    def read_result(self):
-        
-        result = self.port.read()
-        self.current = float(result[:result.find(',')-1])
+    def read_result(self) -> None:
+        """Read the current of the measurement triggered in measure()."""
+        self.current = self.read_current()
 
-    def call(self):
-      
+    def call(self) -> list[float]:
+        """Return the current."""
         return [self.current]
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Helpers
+
+    def _convert_gui_parameters(self) -> None:
+        """Convert the GUI values and refuse invalid ones."""
+        try:
+            self.average_count = int(self.average)
+        except (TypeError, ValueError) as e:
+            msg = f"Average '{self.average}' is not an integer."
+            raise ValueError(msg) from e
+        if self.average_count > 100:  # noqa: PLR2004
+            msg = "The number of averages must be equal or below 100."
+            raise ValueError(msg)
+        if self.average_count < 1:
+            msg = "The number of averages must be above 0."
+            raise ValueError(msg)
+
+        if self.rate not in RATES:
+            msg = f"Rate '{self.rate}' is not supported. Choose one of {', '.join(RATES)}."
+            raise ValueError(msg)
+        self.nplc = RATES[self.rate]
+
+        # The range is matched without spaces, as in earlier versions
+        ranges = {label.replace(" ", ""): value for label, value in CURRENT_RANGES.items()}
+        range_key = str(self.range_label).replace(" ", "")
+        if range_key not in ranges:
+            msg = f"Range '{self.range_label}' is not supported. Choose one of {', '.join(CURRENT_RANGES)}."
+            raise ValueError(msg)
+        self.current_range = ranges[range_key]
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Communication commands
+
+    @command
+    def reset(self) -> None:
+        """Reset the instrument (*RST); this also clears a zero correction value acquired by hand."""
+        self.port.write("*RST")
+
+    @command
+    def set_median_filter(self, median_filter: bool) -> None:
+        """Switch the median filter on or off."""
+        self.port.write(f":SENS:MED:STAT {'ON' if median_filter else 'OFF'}")
+
+    @command
+    def set_advanced_filter(self, advanced_filter: bool) -> None:
+        """Switch the advanced filter of the averaging on or off."""
+        self.port.write(f":SENS:AVER:ADV:STAT {'ON' if advanced_filter else 'OFF'}")
+
+    @command
+    def set_average_filter(self, average_filter: bool) -> None:
+        """Switch the averaging filter on or off."""
+        self.port.write(f":SENS:AVER:STAT {'ON' if average_filter else 'OFF'}")
+
+    @command
+    def set_average_type(self, average_type: Literal["Repeat"]) -> None:
+        """Set the type of the averaging filter: repeating."""
+        self.port.write(f":SENS:AVER:TCON {average_type[:3].upper()}")
+
+    @command
+    def set_average_count(self, average_count: AverageCount) -> None:
+        """Set the number of readings that the averaging filter averages."""
+        self.port.write(f":SENS:AVER:COUN {average_count}")
+
+    @command
+    def set_nplc(self, nplc: Annotated[float, Range(0.01, 60)]) -> None:
+        """Set the integration time in power line cycles."""
+        self.port.write(f"CURR:NPLC {nplc:g}")
+
+    @command
+    def set_auto_range(self, auto_range: bool) -> None:
+        """Switch the auto range on or off."""
+        self.port.write(f"CURR:RANG:AUTO {'ON' if auto_range else 'OFF'}")
+
+    @command
+    def set_current_range(self, current_range: Amperes) -> None:
+        """Set the current range: 2 nA to 20 mA in decades."""
+        self.port.write(f"CURR:RANG {current_range:g}")
+
+    @command
+    def set_zero_check(self, zero_check: bool) -> None:
+        """Switch the zero check on or off."""
+        self.port.write(f":SYST:ZCH:STAT {'ON' if zero_check else 'OFF'}")
+
+    @command
+    def initiate(self) -> None:
+        """Initiate the trigger model (INIT)."""
+        self.port.write("INIT")
+
+    @command
+    def acquire_zero_correction(self) -> None:
+        """Acquire the zero correction value."""
+        self.port.write(":SYST:ZCOR:ACQ")
+
+    @command
+    def set_zero_correction(self, zero_correction: bool) -> None:
+        """Switch the zero correction on or off."""
+        self.port.write(f":SYST:ZCOR {'ON' if zero_correction else 'OFF'}")
+
+    @command
+    def set_autozero(self, autozero: bool) -> None:
+        """Switch autozero on or off; it corrects temperature drifts but slows down the readings."""
+        self.port.write(f"SYST:AZER {'ON' if autozero else 'OFF'}")
+
+    @command
+    def trigger_reading(self) -> None:
+        """Trigger a measurement with READ?; read_current() reads its reading."""
+        self.port.write("READ?")
+
+    @command(returns=("current",), reads="last")
+    def read_current(self) -> Amperes:
+        """Read the current of the measurement triggered by trigger_reading(); 9.91e37 is a range overflow."""
+        result = self.port.read()
+        # The reading is "<current>A,<timestamp>,<status>": the unit character before the first comma is cut off
+        return float(result[: result.find(",") - 1])

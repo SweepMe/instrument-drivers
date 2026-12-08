@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2018, 2020 Axel Fischer (sweep-me.net)
-# 
+#
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,25 +26,31 @@
 # SOFTWARE.
 
 
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Keithley 740
 
-# SweepMe! device class
-# Type: Logger
-# Device: Keithley 740
+"""SweepMe! Logger driver for the Keithley 740 system scanning thermometer."""
 
-from EmptyDeviceClass import EmptyDevice
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from pysweepme.commands import Unit, command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+Kelvin = Annotated[float, Unit("K")]
+
 
 class Device(EmptyDevice):
+    """Driver for the Keithley 740 system scanning thermometer."""
 
-    description =   """
-                    This device class reads out the temperature from one selected channel. Further improvements are needed to select the type of the temperature sensor or to change the unit. Please feel free to implement and contribute further features.
-                    """
-
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Set up device parameters."""
+        super().__init__()
 
         self.shortname = "Keithley740"
-        
+
         self.variables = ["Temperature"]
         self.units = ["K"]
         self.plottype = [True]
@@ -52,40 +58,64 @@ class Device(EmptyDevice):
 
         self.port_manager = True
         self.port_types = ["GPIB"]
-        
-        
-    def set_GUIparameter(self):
-        
-        GUIparameter = {
-                        "Channel" : "1",
-                        # "Type" : ["K", "J"],
-                        "Unit" : ["K"],
-                        }
-                      
-        return GUIparameter
-                        
-        
-    def get_GUIparameter(self, parameter):
-    
-        # uncomment the next line to see all parameters which are arriving here
-        # print parameter
-    
-        self.channel = int(parameter["Channel"])
-        # self.channel_type = parameter["Type"]
 
-        self.variables = ["Temperature CH%i" % self.channel]
+        # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        self.channel: int = 1
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI parameters with their default values."""
+        return {
+            "Channel": "1",
+            "Unit": ["K"],
+        }
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+        self.gui_parameters = parameters
+
+        channel = str(parameters.get("Channel", "1")).strip()
+        # The variable carries the channel number; an invalid channel is refused in configure()
+        if channel.isdigit():
+            channel = str(int(channel))
+        self.variables = [f"Temperature CH{channel}"]
         self.units = ["K"]
         self.plottype = [True]
         self.savetype = [True]
-        
-    def initialize(self):
-        self.port.write("C%iX" % self.channel)
-        
-    def measure(self):
-        self.port.write("C%iX" % self.channel)
-        
-    def call(self):
-        self.port.write("C%iX" % self.channel)
-        Temperature = float(self.port.read()[4:14])    
-        # print(Temperature)
-        return Temperature
+
+    def initialize(self) -> None:
+        """Convert the channel and select it; the channel is needed here already, before configure()."""
+        self.convert_channel()
+        self.select_channel(self.channel)
+
+    def measure(self) -> None:
+        """Select the channel."""
+        self.select_channel(self.channel)
+
+    def call(self) -> float:
+        """Return the temperature of the channel."""
+        return self.get_temperature(self.channel)
+
+    # --- Helpers ---
+
+    def convert_channel(self) -> None:
+        """Convert the channel of the GUI to a number."""
+        channel = self.gui_parameters.get("Channel", "1")
+        try:
+            self.channel = int(channel)
+        except (TypeError, ValueError):
+            msg = f"Channel must be a whole number, not '{channel}'."
+            raise ValueError(msg) from None
+
+    # --- Communication commands, used e.g. by the SweepMe! Instrument Control ---
+
+    @command
+    def select_channel(self, channel: int) -> None:
+        """Select the channel that is measured."""
+        self.port.write(f"C{int(channel)}X")
+
+    @command(returns=("temperature",), reads="last")
+    def get_temperature(self, channel: int) -> Kelvin:
+        """Select the channel and return its temperature in K."""
+        self.port.write(f"C{int(channel)}X")
+        return float(self.port.read()[4:14])

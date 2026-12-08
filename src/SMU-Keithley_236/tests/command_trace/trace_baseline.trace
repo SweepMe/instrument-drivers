@@ -1,0 +1,79 @@
+# driver: SMU-Keithley_236
+# parameter: SweepMode = 'Voltage in V'
+# parameter: RouteOut = 'Rear'
+# parameter: Speed = 'Fast'
+# parameter: Average = 1
+# parameter: 4wire = False
+# parameter: Compliance = 0.001
+# parameter: Sourcing Range = 'Auto'
+# parameter: Measuring Range = 'Auto'
+# parameter: Range Validity Check = 'Enabled'
+# parameter: Pulse Timing Check = 'Enabled'
+# parameter: CheckPulse = False
+# parameter: PulseOnTime = 0.1
+# parameter: PulseOffTime = 0.1
+# parameter: PulseOffLevel = 0.0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: Range = ''
+# parameter: RangeVoltage = ''
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'GPIB0::16::INSTR'
+# parameter: Device = 'SMU-Keithley_236'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	GPIB_EOLwrite='X'
+port	P	delay=0.1
+initialize	W	U0
+initialize	R	236A01
+initialize	W	J0
+configure	W	F0,0
+configure	W	G5,2,0
+configure	W	T4,0,0,0
+configure	W	L0.001,0
+configure	W	S0
+configure	W	O0
+configure	W	P0
+configure	W	R1
+poweron	W	N1
+p1.apply	W	B0.5,0,0
+p1.measure	W	H0
+p1.call	R	1.0000E-06,2.5000E+00
+p1.call	W	U9
+p1.call	R	WRS0000000000
+p1.call	V	[1e-06, 2.5]
+p2.apply	W	B1.0,0,0
+p2.measure	W	H0
+p2.call	R	1.0000E-06,2.5000E+00
+p2.call	W	U9
+p2.call	R	WRS0000000000
+p2.call	V	[1e-06, 2.5]
+poweroff	W	N0
+deinitialize	W	O0
