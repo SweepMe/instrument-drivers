@@ -1,17 +1,22 @@
+# This Device Class is published under the terms of the MIT License.
+# Required Third Party Libraries, which are included in the Device Class
+# package for convenience purposes, may have a different license. You can
+# find those in the corresponding folders or contact the maintainer.
+#
 # MIT License
-# 
-# Copyright (c) 2022 SweepMe! GmbH (sweep-me.net)
-# 
+#
+# Copyright (c) 2022-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -21,102 +26,92 @@
 # SOFTWARE.
 
 
-# SweepMe! device class
-# Type: Logger
-# Device: Gamepad
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: PC Gamepad
 
+from __future__ import annotations
 
-import sys
-import win32api
-import os
-
-import FolderManager
-FolderManager.addFolderToPATH()
+from typing import Any
 
 import XInput
-  
-from EmptyDeviceClass import EmptyDevice
-  
+from pysweepme.commands import command
+from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# Variable name -> button name of XInput
+BUTTONS: dict[str, str] = {
+    "A": "A",
+    "B": "B",
+    "X": "X",
+    "Y": "Y",
+    "LB": "LEFT_SHOULDER",
+    "RB": "RIGHT_SHOULDER",
+    "UP": "DPAD_UP",
+    "DOWN": "DPAD_DOWN",
+    "LEFT": "DPAD_LEFT",
+    "RIGHT": "DPAD_RIGHT",
+}
+TRIGGERS = ["LT", "RT"]
+STICKS = ["SL x", "SL y", "SR x", "SR y"]
+
+
 class Device(EmptyDevice):
+    """Driver that reads buttons, triggers and sticks of an XInput gamepad, e.g. an Xbox controller."""
 
-    description = """
-                    <p>This driver retrieves values from a gamepad.</p>
-                    <p>&nbsp;</p>
-                    <p><strong>Returned values:</strong></p>
-                    <ul>
-                    <li>Buttons A, B, X, Y, LB, RB, UP, DOWN, LEFT, RIGHT being bool, True if pressed</li>
-                    <li>Triggers: LT, and RT being a float between 0 and 1</li>
-                    <li>Sticks:&nbsp;SL x, SL y, SR x, SR y being a float between -1 and 1</li>
-                    </ul>
-                    <p>&nbsp;</p>
-                    <p><strong>Usage:</strong></p>
-                    <ul>
-                    <li>Just select a port index and start measuring.</li>
-                    </ul>
-                  """
-
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Define the returned variables; the gamepad is chosen by its index in the Port field."""
+        super().__init__()
 
         self.shortname = "Gamepad"
-        
-        self.button_names = {
-                            "A": "A",
-                            "B": "B",
-                            "X": "X",
-                            "Y": "Y",
-                            "LB": "LEFT_SHOULDER",
-                            "RB": "RIGHT_SHOULDER",
-                            "UP": "DPAD_UP",
-                            "DOWN": "DPAD_DOWN",
-                            "LEFT": "DPAD_LEFT",
-                            "RIGHT": "DPAD_RIGHT",
-                            }
-        
-        self.variables = list(self.button_names.keys())  + ["LT", "RT"] + ["SL x", "SL y", "SR x", "SR y"]
-        self.units = ["" for i in self.variables]
-        self.plottype = [True for i in self.variables] # define if it can be plotted
-        self.savetype = [True for i in self.variables] # define if it can be plotted
-        
 
-    def get_GUIparameter(self, parameter = {}):
-        self.port_string = parameter["Port"]
-                
-    def find_ports(self):
-    
-        connected = XInput.get_connected()
+        self.variables = [*BUTTONS, *TRIGGERS, *STICKS]
+        self.units = ["" for _ in self.variables]
+        self.plottype = [True for _ in self.variables]
+        self.savetype = [True for _ in self.variables]
 
-        ports = []
-        for i, x in enumerate(connected):
-            if x:
-                ports.append(str(i))
-        
-        return ports
-        
-    def connect(self):
-    
-        self.port_index = int(self.port_string)
-        
-    def call(self):
-    
+        # Index of the gamepad, 0 to 3, as listed by find_ports
+        self.port_string: str = ""
+        self.port_index: int = 0
+
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the GUI fields; the driver has none besides the port."""
+        return {}
+
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Store the gamepad index of the Port field."""
+        self.port_string = parameters.get("Port", "")
+
+    def find_ports(self) -> list[str]:
+        """Return the indices of the connected gamepads."""
+        return [str(index) for index, connected in enumerate(XInput.get_connected()) if connected]
+
+    def connect(self) -> None:
+        """Check the gamepad index."""
+        try:
+            self.port_index = int(self.port_string)
+        except ValueError as e:
+            msg = f"Port '{self.port_string}' is not a gamepad index. Press 'Find ports' and choose one."
+            raise ValueError(msg) from e
+
+    def call(self) -> list[Any]:
+        """Return the buttons, the triggers and the sticks."""
+        buttons, triggers, sticks = self.get_gamepad_state()
+        return [*buttons, *triggers, *sticks]
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Communication commands
+
+    @command(returns=("buttons", "triggers", "sticks"), reads="measurement")
+    def get_gamepad_state(self) -> tuple[list[bool], tuple[float, float], tuple[float, float, float, float]]:
+        """Return the gamepad state of one moment.
+
+        Returns:
+            The buttons A, B, X, Y, LB, RB, UP, DOWN, LEFT, RIGHT, True if pressed; the triggers LT and RT from 0 to 1;
+            the sticks as left x, left y, right x, right y from -1 to 1.
+        """
         state = XInput.get_state(self.port_index)
-
-        # get_button_values(state) -> dict
-        button_state = XInput.get_button_values(state)
-        # print("Button state:", button_state)
-        
-        # get_trigger_values(state) -> (LT, RT) Returns a tuple with the values of the left and right triggers in range 0.0 to 1.0
-        trigger_values = XInput.get_trigger_values(state)
-        # print("Trigger values:", trigger_values)
-        
-        # get_thumb_values(state) -> ((LX, LY), (RX, RY))
-        thumb_values = XInput.get_thumb_values(state)
-        # print("Thumb values:", thumb_values)
-
-        buttons = []
-        for x in self.button_names.keys():
-            buttons.append(button_state[self.button_names[x]])
-
-        return buttons + list(trigger_values) + list(sum(thumb_values, ()))
-       
+        button_values = XInput.get_button_values(state)
+        buttons = [button_values[button_name] for button_name in BUTTONS.values()]
+        left_trigger, right_trigger = XInput.get_trigger_values(state)
+        (left_x, left_y), (right_x, right_y) = XInput.get_thumb_values(state)
+        return buttons, (left_trigger, right_trigger), (left_x, left_y, right_x, right_y)

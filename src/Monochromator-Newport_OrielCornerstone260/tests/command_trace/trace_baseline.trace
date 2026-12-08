@@ -1,0 +1,73 @@
+# driver: Monochromator-Newport_OrielCornerstone260
+# parameter: SweepMode = 'Wavelength [nm]'
+# parameter: Output = 'Axial'
+# parameter: Filter = '2'
+# parameter: Grating = '1'
+# parameter: SlitOutput = '1500'
+# parameter: SlitInput = 'As is'
+# parameter: Wavelength = ''
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: EndPosition = ''
+# parameter: Input = ''
+# parameter: Lamp = ''
+# parameter: BiasLight = ''
+# parameter: MotorPosition = ''
+# parameter: Configuration = ''
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Port = 'GPIB0::4::INSTR'
+# parameter: Device = 'Monochromator-Newport_OrielCornerstone260'
+parameters	O	variables=['Wavelength (set)', 'Wavelength (real)', 'Filter', 'Grating']
+parameters	O	units=['nm', 'nm', '#', '#']
+port	P	EOL='\\r\\n'
+port	P	GPIB_EOLread='\\r\\n'
+port	P	GPIB_EOLwrite='\\r\\n'
+port	P	delay=0.05
+port	P	timeout=30
+initialize	W	STB?
+initialize	R	00
+initialize	W	UNITS NM
+configure	W	OUTPORT 2
+configure	W	OUTPORT?
+configure	R	2
+configure	W	SLIT2MICRONS 1500
+configure	W	SLIT2MICRONS?
+configure	R	1500
+configure	W	SHUTTER O
+configure	W	SHUTTER?
+configure	R	O
+p1.apply	W	FILTER 2
+p1.apply	W	FILTER?
+p1.apply	R	2
+p1.apply	W	GRAT 1
+p1.apply	W	GRAT?
+p1.apply	R	1,1200,BLUE
+p1.apply	W	GOWAVE 450.123
+p1.reach	W	WAVE?
+p1.reach	R	450.123
+p1.reach	W	GRAT?
+p1.reach	R	1,1200,BLUE
+p1.reach	W	FILTER?
+p1.reach	R	2
+p1.call	V	[450.123, 450.123, 2, 1]
+p2.apply	W	FILTER 2
+p2.apply	W	FILTER?
+p2.apply	R	2
+p2.apply	W	GRAT 1
+p2.apply	W	GRAT?
+p2.apply	R	1,1200,BLUE
+p2.apply	W	GOWAVE 1234.5
+p2.reach	W	WAVE?
+p2.reach	R	450.123
+p2.reach	W	GRAT?
+p2.reach	R	1,1200,BLUE
+p2.reach	W	FILTER?
+p2.reach	R	2
+p2.call	V	[1234.5, 450.123, 2, 1]
+unconfigure	W	SHUTTER C
+unconfigure	W	SHUTTER?
+unconfigure	R	C
+deinitialize	W	ABORT
