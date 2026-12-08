@@ -1,0 +1,53 @@
+# driver: SpectrumAnalyzer-Rohde&Schwarz_FPCseries
+# parameter: Frequency label 1 = 'Center frequency in Hz:'
+# parameter: Frequency value 1 = 5000
+# parameter: Frequency label 2 = 'Frequency span in Hz:'
+# parameter: Frequency value 2 = 1000
+# parameter: Resolution bandwidth = '10 kHz'
+# parameter: Video bandwidth = 'Auto'
+# parameter: Trace mode integration type = 'Sweep count:'
+# parameter: Trace mode integration = 1
+# parameter: Attenuation = '10 dB'
+# parameter: Preamplifier = 'Off'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Reference level in dBm = ''
+# parameter: Trace mode = 'None'
+# parameter: Video averaging = False
+# parameter: Port = 'GPIB0::20::INSTR'
+# parameter: Device = 'SpectrumAnalyzer-Rohde&Schwarz_FPCseries'
+parameters	O	variables=['Frequency', 'Power']
+parameters	O	units=['Hz', 'dbm']
+port	P	timeout=5
+initialize	W	*CLS
+initialize	W	FORMAT:DATA REAL,32
+configure	W	SYST:DISP:UPD ON
+configure	W	DET SAMP
+configure	W	INST SAN
+configure	W	INIT:CONT OFF
+configure	W	ABORT
+configure	W	*OPC?
+configure	R	1
+configure	W	FREQ:CENT 850000000.0HZ
+configure	W	FREQ:SPAN 20000000.0HZ
+configure	W	SENS:FREQ:START?
+configure	R	840000000
+configure	W	SENS:FREQ:STOP?
+configure	R	860000000
+configure	W	BAND 10000.0HZ
+configure	W	BAND:VID:AUTO ON
+configure	W	INP:ATT 10dB
+configure	W	INP:GAIN:STAT OFF
+p1.measure	W	SWE:TIME?
+p1.measure	R	0.1
+p1.measure	W	INIT:IMM
+p1.request_result	W	*OPC?
+p1.request_result	R	1
+p1.read_result	W	TRAC:DATA? TRACE1
+p1.read_result	RB	b'#2'
+p1.read_result	RB	b'20'
+p1.read_result	RB	b'\\x00\\x00\\xa1\\xc2\\x00\\x80\\x96\\xc2\\x00\\x00\\xa0\\xc1\\x00\\x00\\x96\\xc2\\x00\\x00\\xa2\\xc2'
+p1.read_result	RB	b'\\n'
+p1.call	V	[array(shape=(5,), [840000000, 845000000, 850000000, 855000000, ... 5 items, sha256 ee6818507a81]), array(shape=(5,), [-80.5, -75.25, -20, -75, ... 5 items, sha256 2dd9fe238924])]
+unconfigure	W	SYST:DISP:UPD ON

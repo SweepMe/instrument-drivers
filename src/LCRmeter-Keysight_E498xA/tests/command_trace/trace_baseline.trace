@@ -1,0 +1,108 @@
+# driver: LCRmeter-Keysight_E498xA
+# parameter: Average = '4'
+# parameter: SweepMode = 'Voltage bias in V'
+# parameter: StepMode = 'None'
+# parameter: ValueTypeRMS = 'Voltage RMS in V:'
+# parameter: ValueRMS = '0.05'
+# parameter: ValueTypeBias = 'Voltage bias in V:'
+# parameter: ValueBias = '0.0'
+# parameter: Frequency = '10000'
+# parameter: OperatingMode = 'Cp-D'
+# parameter: ALC = 'On'
+# parameter: Integration = 'Medium'
+# parameter: Trigger = 'Software'
+# parameter: ListSweepCheck = True
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepStart = 0.0
+# parameter: ListSweepEnd = 1.0
+# parameter: ListSweepStepPointsType = 'Step width:'
+# parameter: ListSweepStepPointsValue = 0.1
+# parameter: ListSweepDual = False
+# parameter: ListSweepDelaytime = 0.0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: StepValue = ''
+# parameter: SweepEditor = None
+# parameter: Range = ''
+# parameter: TriggerDelay = ''
+# parameter: ExternalBias = False
+# parameter: ListSweepHoldtime = ''
+# parameter: ModulusZ = True
+# parameter: PhaseDeg = True
+# parameter: PhaseRad = False
+# parameter: AngularFrequency = False
+# parameter: Cp = True
+# parameter: Rp = False
+# parameter: Gp = False
+# parameter: Lp = False
+# parameter: Cs = False
+# parameter: Rs = False
+# parameter: Gs = False
+# parameter: Ls = False
+# parameter: Port = 'GPIB0::17::INSTR'
+# parameter: Device = 'LCRmeter-Keysight_E498xA'
+parameters	O	variables=['Cp', 'D', 'Frequency', 'Voltage bias']
+parameters	O	units=['F', '', 'Hz', 'V']
+port	P	timeout=200
+initialize	W	FUNC:IMP?
+initialize	R	CPD
+initialize	W	FUNC:IMP:RANG:AUTO?
+initialize	R	1
+initialize	W	DISP:LINE?
+initialize	R	"MEAS"
+initialize	W	APER?
+initialize	R	MED,1
+initialize	W	FREQ?
+initialize	R	+1.00000E+03
+initialize	W	AMPL:ALC?
+initialize	R	0
+initialize	W	CORR:LENG?
+initialize	R	0
+initialize	W	FUNC:IMP:RANG?
+initialize	R	+0.00000E+00
+initialize	W	*CLS
+configure	W	APER MED,4
+configure	W	CORR:LENG 0M
+configure	W	AMPL:ALC ON
+configure	W	FUNC:IMP CPD
+configure	W	FUNC:IMP:RANG:AUTO ON
+configure	W	FREQ 1.00000e+04HZ
+configure	W	BIAS:VOLT 0.00000e+00V
+configure	W	VOLT 50.0 MV
+configure	W	TRIG:SOUR BUS
+configure	W	DISP:PAGE MEAS
+configure	W	INIT:CONT ON
+poweron	W	BIAS:STAT 1
+p1.apply	W	BIAS:VOLT 1.00000e-01V
+p1.measure	W	TRIG:IMM
+p1.measure	W	*OPC?
+p1.measure	R	1
+p1.request_result	W	FETC?;FREQ?;BIAS:VOLT?
+p1.read_result	R	+1.00000E-12,+1.00000E-03,+0,+0;+1.00000E+04;+1.00000E-01
+p1.call	V	[1e-12, 0.001, 10000, 0.1]
+p2.apply	W	BIAS:VOLT 2.00000e-01V
+p2.measure	W	TRIG:IMM
+p2.measure	W	*OPC?
+p2.measure	R	1
+p2.request_result	W	FETC?;FREQ?;BIAS:VOLT?
+p2.read_result	R	+1.00000E-12,+1.00000E-03,+0,+0;+1.00000E+04;+1.00000E-01
+p2.call	V	[1e-12, 0.001, 10000, 0.1]
+poweroff	W	BIAS:STAT 0
+unconfigure	W	ABOR
+unconfigure	W	BIAS:VOLT 0.00000e+00V
+unconfigure	W	AMPL:ALC OFF
+unconfigure	W	VOLT 20.0 MV
+unconfigure	W	TRIG:SOUR INT
+unconfigure	W	INIT:CONT ON
+deinitialize	W	FUNC:IMP CPD
+deinitialize	W	FUNC:IMP:RANG:AUTO 1
+deinitialize	W	DISP:LINE "MEAS"
+deinitialize	W	APER MED,1
+deinitialize	W	FREQ +1.00000E+03
+deinitialize	W	AMPL:ALC 0
+deinitialize	W	CORR:LENG 0
+deinitialize	W	FUNC:IMP:RANG +0.00000E+00

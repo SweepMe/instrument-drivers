@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
-# Copyright (c) 2023 SweepMe! GmbH (sweep-me.net)
-# 
+#
+# Copyright (c) 2023-2026 SweepMe! GmbH (sweep-me.net)
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -26,176 +26,124 @@
 # SOFTWARE.
 
 
-# SweepMe! device class
-# Type: Logger
-# Device: Yoctopuce Yocto-Volt
+# SweepMe! driver
+# * Module: Logger
+# * Instrument: Yoctopuce Yocto-Volt
 
-from pysweepme.FolderManager import addFolderToPATH
-addFolderToPATH()
+from __future__ import annotations
 
-from pysweepme.ErrorMessage import error, debug
+from typing import Annotated, Any
 
-from yoctopuce.yocto_api import *
-from yoctopuce.yocto_voltage import *
-
+from pysweepme.commands import Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+from yoctopuce.yocto_api import YAPI, YRefParam
+from yoctopuce.yocto_voltage import YVoltage
+
+# the input of the module: 1 or 2
+Input = Annotated[int, Selector()]
+Volts = Annotated[float, Unit("V")]
+
+INPUTS = [1, 2]
 
 
 class Device(EmptyDevice):
+    """Driver for the Yoctopuce Yocto-Volt isolated voltmeter, using the Yoctopuce Python library over USB."""
 
-    description =   """
-                    https://www.yoctopuce.com/EN/doc/reference/yoctolib-python-EN.html
-                    """
+    def __init__(self) -> None:
+        """Define the returned variables; the module is chosen by its name in the Port field."""
+        super().__init__()
 
-    def __init__(self):
-    
-        EmptyDevice.__init__(self)
-        
-        self.shortname = "Yocto-Volt" # short name will be shown in the sequencer
+        self.shortname = "Yocto-Volt"  # short name will be shown in the sequencer
 
+        self.variables = ["Voltage1", "Voltage2"]
+        self.units = ["V", "V"]
+        self.plottype = [True, True]
+        self.savetype = [True, True]
 
-    def set_GUIparameter(self):
-    
-        # add keys and values to generate GUI elements in the Parameters-Box
-        GUIparameter = {
-                        "Sensor1": True,
-                        "Sensor2": True,
-                        }
+        # Module name as listed by find_ports, e.g. the serial number or the logical name
+        self.port_serial: str = ""
+        self.inputs: list[int] = [1, 2]
+        self.sensors: dict[int, Any] = {}
 
-        return GUIparameter
-        
-       
-    def get_GUIparameter(self, parameter):
-        
-        self.use_sensor1 = parameter["Sensor1"]
-        self.use_sensor2 = parameter["Sensor2"]
-        
-        self.variables = []
-        self.units = []
-        self.plottype = []
-        self.savetype = []
-        
-        if self.use_sensor1:
-            self.variables.append("Voltage1")
-            self.units.append("V")
-            self.plottype.append(True)
-            self.savetype.append(True)
-            
-        if self.use_sensor2:
-            self.variables.append("Voltage2")
-            self.units.append("V")
-            self.plottype.append(True)
-            self.savetype.append(True)
-            
-            
-        self.port_serial = parameter["Port"]
-      
-    def find_Ports(self):
-    
-        errmsg = YRefParam()
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
+        """Return one check box per input."""
+        return {
+            "Sensor1": True,
+            "Sensor2": True,
+        }
 
-        # print(YAPI)
-        # print(errmsg)
-        
-        # Setup the API to use local USB devices
-        if YAPI.RegisterHub("usb", errmsg) != YAPI.SUCCESS:
-            self.stop_Measurement("Error in connecting to Yoctopuce %s" % self.shortname + errmsg.value)
+    def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
+        """Set one variable per selected input."""
+        self.port_serial = parameters.get("Port", "")
+        self.inputs = [i for i in INPUTS if parameters.get(f"Sensor{i}", True)]
+
+        self.variables = [f"Voltage{i}" for i in self.inputs]
+        self.units = ["V"] * len(self.inputs)
+        self.plottype = [True] * len(self.inputs)
+        self.savetype = [True] * len(self.inputs)
+
+    def find_ports(self) -> list[str]:
+        """Return the names of the connected Yocto-Volt modules."""
+        error_message = YRefParam()
+        if YAPI.RegisterHub("usb", error_message) != YAPI.SUCCESS:
+            debug(f"Yoctopuce {self.shortname}: USB access failed: {error_message.value}")
             return []
-        
-        ports = []
-        
-        YAPI.UpdateDeviceList()
-        
-        # retreive all genericSensor sensor
-        sensor = YVoltage.FirstVoltage()
-        
-        if sensor is None:
-            self.stop_Measurement("No Yocto-Volt connected.")
-            return ports
-        else:
-            # retreive module serial
-            # serial = sensor.get_module().get_serialNumber()     
-            serial = sensor.get_module().get_friendlyName()    
-            ports.append(serial)
-        
-            sensor = sensor.nextVoltage()
-            
-            while not sensor is None:
-                
-                # retreive module serial
-                # serial = sensor.get_module().get_serialNumber()     
-                serial = sensor.get_module().get_friendlyName() 
 
-                if not serial in ports:
-                    ports.append(serial)
+        ports: list[str] = []
+        try:
+            YAPI.UpdateDeviceList()
+            sensor = YVoltage.FirstVoltage()
+            while sensor is not None:
+                module_name = sensor.get_module().get_friendlyName()
+                if module_name not in ports:
+                    ports.append(module_name)
                 sensor = sensor.nextVoltage()
+        finally:
+            YAPI.UnregisterHub("usb")
+            # frees memory, but no further functions can be used until the next RegisterHub
+            YAPI.FreeAPI()
 
-        YAPI.UnregisterHub("usb")
-        
-        ## frees memory, but no further functions can be used
-        YAPI.FreeAPI()
-        
+        if not ports:
+            debug(f"No Yoctopuce {self.shortname} connected.")
         return ports
-            
 
-        
-    def connect(self):
+    def connect(self) -> None:
+        """Open the USB access of the Yoctopuce library and find the selected inputs of the module."""
+        error_message = YRefParam()
+        if YAPI.RegisterHub("usb", error_message) != YAPI.SUCCESS:
+            msg = f"Yoctopuce {self.shortname}: USB access failed: {error_message.value}"
+            raise ConnectionError(msg)
 
-        
-        ## initialize the API. However, it is anyway done during 'RegisterHub'
-        # YAPI.InitAPI("usb")
-        
-        errmsg=YRefParam()
-        if YAPI.RegisterHub("usb", errmsg)!= YAPI.SUCCESS:
-            self.stop_Measurement("Error during connection:" + errmsg.value)
-            return False
+        self.sensors = {i: YVoltage.FindVoltage(f"{self.port_serial}.voltage{i}") for i in self.inputs}
+        for i, sensor in self.sensors.items():
+            if not sensor.isOnline():
+                self.disconnect()
+                msg = f"Yoctopuce {self.shortname} '{self.port_serial}': input {i} is not online."
+                raise ConnectionError(msg)
 
-        if self.use_sensor1:
-            self.sensor1 = YVoltage.FindVoltage(self.port_serial + '.voltage1')
-            # print(self.sensor1.get_resolution())
-            # self.sensor1.set_resolution(0.0001)
-            
-            if not (self.sensor1.isOnline()): 
-                self.stop_Measurement("Yocto-Volt is not connected.")
-                return False
-
-            
-            
-        if self.use_sensor2:
-            self.sensor2 = YVoltage.FindVoltage(self.port_serial + '.voltage2')
-        
-            if not (self.sensor1.isOnline()): 
-                self.stop_Measurement("Yocto-Volt is not connected.")
-                return False
-
-        
-        
-    def disconnect(self):
-        
+    def disconnect(self) -> None:
+        """Close the USB access and free the Yoctopuce library."""
         YAPI.UnregisterHub("usb")
-        
-        ## frees memory, but no further functions can be used
+        # frees memory, but no further functions can be used until the next RegisterHub
         YAPI.FreeAPI()
-    
-          
-    def call(self):
-    
-        values = []
-    
-        if self.use_sensor1:
-            if self.sensor1.isOnline():
-                val1 = self.sensor1.get_currentValue()
-                values.append(val1)
-                # print("channel 1:  %f %s" % (self.sensor1.get_currentValue(), self.sensor1.get_unit()))
-            else:
-                values.append(float('nan'))
 
-        if self.use_sensor2:    
-            if self.sensor2.isOnline():
-                val2 = self.sensor2.get_currentValue()
-                values.append(val2)
-                # print("channel 2:  %f %s" % (self.sensor2.get_currentValue(), self.sensor2.get_unit()))
-            else:
-                values.append(float('nan'))
+    def call(self) -> list[float]:
+        """Return the voltages of the selected inputs."""
+        return [self.get_voltage(i) for i in self.inputs]
 
-        return values
+    # --- Communication commands ---
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return product name, serial number and firmware of the module."""
+        module = self.sensors[self.inputs[0]].get_module()
+        return f"{module.get_productName()},{module.get_serialNumber()},{module.get_firmwareRelease()}"
+
+    @command(returns=("voltage",), reads="measurement")
+    def get_voltage(self, sensor_input: Input) -> Volts:
+        """Return the voltage of an input in V, or NaN if the input is not online."""
+        sensor = self.sensors[sensor_input]
+        if not sensor.isOnline():
+            return float("nan")
+        return sensor.get_currentValue()
