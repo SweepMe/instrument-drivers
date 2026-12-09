@@ -1,0 +1,54 @@
+# driver: Signal-AimTTi_TGP3122
+# parameter: SweepMode = 'Delay in s'
+# parameter: Channel = '2'
+# parameter: Waveform = 'Square'
+# parameter: PeriodFrequency = 'Frequency in Hz'
+# parameter: AmplitudeHiLevel = 'HiLevel in V'
+# parameter: OffsetLoLevel = 'LoLevel in V'
+# parameter: DelayPhase = 'Delay in s'
+# parameter: PeriodFrequencyValue = 1000
+# parameter: AmplitudeHiLevelValue = 2.5
+# parameter: OffsetLoLevelValue = -0.5
+# parameter: DelayPhaseValue = 0.0001
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OperationMode = ''
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = '50'
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Impedance = 'Not supported'
+# parameter: Trigger = 'Not supported'
+# parameter: ArbitraryWaveformFile = '.'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'COM99'
+# parameter: Device = 'Signal-AimTTi_TGP3122'
+parameters	O	variables=['Delay']
+parameters	O	units=['s']
+port	P	Baudrate=9600
+port	P	timeout=1
+initialize	W	BEEPMODE OFF
+configure	W	CHN 2
+configure	W	WAVE SQUARE
+configure	W	ALIGN
+configure	W	FREQ 1000.0
+configure	W	HILVL 2.5
+configure	W	LOLVL -0.5
+configure	W	PHASE 36.00000000000001
+poweron	W	OUTPUT ON
+p1.apply	W	PHASE 90.0
+p1.call	V	[0.00025]
+p2.apply	W	PHASE 180.0
+p2.call	V	[0.0005]
+poweroff	W	OUTPUT OFF

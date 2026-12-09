@@ -4,19 +4,19 @@
 # find those in the corresponding folders or contact the maintainer.
 #
 # MIT License
-# 
+#
 # Copyright (c) 2026 SweepMe! GmbH (sweep-me.net)
-# 
+#
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-# 
+#
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-# 
+#
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -29,17 +29,51 @@
 # * Module: Signal
 # * Instrument: AIM-TTi TGP3122
 
-from collections import OrderedDict
-from typing import Any
+"""SweepMe! driver for the AIM-TTi TGP3122 pulse and function generator."""
 
+# ruff: noqa: ARG002  # a command does not send the channel: @command selects it through apply_selectors
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pysweepme.commands import Label, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# What the communication commands take. The instrument keeps the channel selected with CHN.
+Channel = Annotated[int, Selector(stateful=True), Range(1, 2)]
+Waveform = Literal["SINE", "SQUARE", "RAMP", "PULSE", "DOUBLEPULSE", "NOISE", "ARB", "TRIANG"]
+Seconds = Annotated[float, Unit("s")]
+Hertz = Annotated[float, Unit("Hz")]
+Volts = Annotated[float, Unit("V")]
+Degrees = Annotated[float, Unit("deg")]
+HighLevel = Annotated[float, Unit("V"), Label("High level")]
+LowLevel = Annotated[float, Unit("V"), Label("Low level")]
+
+# GUI label -> instrument spelling of the waveform
+WAVEFORMS = {
+    "Sine": "SINE",
+    "Square": "SQUARE",
+    "Ramp": "RAMP",
+    "Pulse": "PULSE",
+    "Doublepulse": "DOUBLEPULSE",
+    "Noise": "NOISE",
+    "Arb": "ARB",
+    "Triangle": "TRIANG",
+}
 
 
 class Device(EmptyDevice):
+    """Driver for the AIM-TTi TGP3122.
 
-    def __init__(self):
+    The user documentation is in doc/description.md.
+    """
 
-        EmptyDevice.__init__(self)
+    def __init__(self) -> None:
+        """Initialize the driver and the port configuration."""
+        super().__init__()
+
+        self.shortname = "TGP3122"
 
         self.idlevalue = None
 
@@ -50,32 +84,7 @@ class Device(EmptyDevice):
             "EOL": "\n",
             "Baudrate": 9600,
             "timeout": 1,
-            # "query": "*IDN?",
         }
-        # self.port_identifications = [""]
-
-        # to be defined by user
-        self.commands = {
-            "Period in s": "PER",
-            "Frequency in Hz": "FREQ",
-            "HiLevel in V": "HILVL",
-            "LoLevel in V": "LOLVL",
-            "Amplitude in V": "AMPL",
-            "Offset in V": "DCOFFS",
-            "Phase in deg": "PHASE",
-            "Delay in s": "PHASE",
-        }
-
-        self.waveforms = OrderedDict([
-            ("Sine", "SINE"),
-            ("Square", "SQUARE"),
-            ("Ramp", "RAMP"),
-            ("Pulse", "PULSE"),
-            ("Doublepulse", "DOUBLEPULSE"),
-            ("Noise", "NOISE"),
-            ("Arb", "ARB"),
-            ("Triangle", "TRIANG")
-        ])
 
         # Measurement Parameters
         self.sweep_mode: str = "None"
@@ -92,35 +101,44 @@ class Device(EmptyDevice):
         self.delay_phase: str = "Phase in deg"
         self.delay_phase_value: float = 0
 
-        self.plottype = [True]  # True to plot data
-        self.savetype = [True]  # True to save data
+        self.variables = []
+        self.units = []
+        self.plottype = []  # True to plot data
+        self.savetype = []  # True to save data
 
     def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
         """Returns a dictionary with keys and values to generate GUI elements in the SweepMe! GUI."""
+        del parameters
         return {
-            "SweepMode": ["Frequency in Hz", "Period in s", "Amplitude in V", "Offset in V", "HiLevel in V",
-                          "LoLevel in V", "Phase in deg", "Delay in s", "None"],
+            "SweepMode": [
+                "Frequency in Hz",
+                "Period in s",
+                "Amplitude in V",
+                "Offset in V",
+                "HiLevel in V",
+                "LoLevel in V",
+                "Phase in deg",
+                "Delay in s",
+                "None",
+            ],
             "Channel": ["1", "2"],
-            "Waveform": list(self.waveforms.keys()),
+            "Waveform": list(WAVEFORMS),
             "PeriodFrequency": ["Period in s", "Frequency in Hz"],
             "AmplitudeHiLevel": ["Amplitude in V", "HiLevel in V"],
             "OffsetLoLevel": ["Offset in V", "LoLevel in V"],
             "DelayPhase": ["Phase in deg", "Delay in s"],
-            # "DutyCyclePulseWidth": ["Duty cycle in %"],
             "PeriodFrequencyValue": 1000,
             "AmplitudeHiLevelValue": 1.0,
             "OffsetLoLevelValue": 0.0,
             "DelayPhaseValue": 0,
-            # "DutyCyclePulseWidthValue": 50,
         }
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
-        self.device = parameters.get("Device", "")  # e.g. "COM3"
-        self.shortname = "TGP3122" + self.device[-4:]
-        self.channel = int(parameters.get("Channel", "1")[-1])
+        port = parameters.get("Port", "")  # e.g. "COM3"
+        self.shortname = "TGP3122" + port[-4:]
+        self.channel = int(str(parameters.get("Channel", "1"))[-1])
 
-        # could be part of the MeasClass
         self.sweep_mode = parameters.get("SweepMode", "None")
         self.waveform = parameters.get("Waveform", "Sine")
         self.period_frequency = parameters.get("PeriodFrequency", "Frequency in Hz")
@@ -137,70 +155,148 @@ class Device(EmptyDevice):
         if self.sweep_mode == "None":
             self.variables = []
             self.units = []
-            self.plottype = []  # True to plot data
-            self.savetype = []  # True to save data
-
+            self.plottype = []
+            self.savetype = []
         else:
-            self.variables = [self.sweep_mode.split(" ")[0]]
-            self.units = [self.sweep_mode.split(" ")[1][1:-1]]
+            # The variable is the first word of the sweep mode, e.g. "Frequency" for "Frequency in Hz"
+            quantity, _, unit = self.sweep_mode.partition(" in ")
+            self.variables = [quantity]
+            self.units = [unit]
+            self.plottype = [True]
+            self.savetype = [True]
 
     def initialize(self) -> None:
-        """Initialize the device, e.g. set the initial state of the device."""
-        self.port.write("BEEPMODE OFF")
+        """Switch off the beeper."""
+        self.set_beep(False)
 
-        self.port.write("CHN %i" % self.channel)
+    def configure(self) -> None:
+        """Set waveform, period or frequency, amplitude or high level, offset or low level, and phase."""
+        if self.waveform not in WAVEFORMS:
+            msg = f"Waveform '{self.waveform}' is not supported. Use one of {', '.join(WAVEFORMS)}."
+            raise ValueError(msg)
 
-        self.port.write("WAVE %s" % self.waveforms[self.waveform])
+        self.set_waveform(self.channel, WAVEFORMS[self.waveform])
+        self.align_channels()
 
-        self.port.write("ALIGN")  # aligns the two channel to the same phase
-
-        # set period/frequency
-        self.port.write("%s %s" % (self.commands[self.period_frequency], self.period_frequency_value))
-        self.port.write("%s %s" % (self.commands[self.amplitude_hi_level], self.amplitude_hi_level_value))
-        self.port.write("%s %s" % (self.commands[self.offset_lo_level], self.offset_lo_level_value))
-
-        if self.delay_phase == "Delay in s":
-            if self.period_frequency == "Period in s":
-                self.delay_phase_value = 360.0 * float(self.delay_phase_value) / float(self.period_frequency_value)
-            else:
-                self.delay_phase_value = 360.0 * float(self.delay_phase_value) * float(self.period_frequency_value)
-
-        self.port.write("%s %s" % (self.commands[self.delay_phase], self.delay_phase_value))
-
-        # VOLT 3.0 Set amplitude to 3 Vpp
-        # VOLT:OFFS -2.5 Set offset to -2.5 Vdc
+        self.apply_quantity(self.period_frequency, float(self.period_frequency_value))
+        self.apply_quantity(self.amplitude_hi_level, float(self.amplitude_hi_level_value))
+        self.apply_quantity(self.offset_lo_level, float(self.offset_lo_level_value))
+        self.apply_quantity(self.delay_phase, float(self.delay_phase_value))
 
     def poweron(self) -> None:
-        """Turn on the output and activate the channel."""
-        self.port.write("CHN %i" % self.channel)
-        self.port.write("OUTPUT ON")
+        """Turn on the output of the channel."""
+        self.set_output(self.channel, True)
 
     def poweroff(self) -> None:
-        """Turn off the output and deactivate the channel."""
-        self.port.write("CHN %i" % self.channel)
-        self.port.write("OUTPUT OFF")
+        """Turn off the output of the channel."""
+        self.set_output(self.channel, False)
 
     def apply(self) -> None:
         """Apply the sweep value."""
         if self.sweep_mode == "None":
             return
 
-        self.port.write("CHN %i" % self.channel)
-        if self.sweep_mode == "Delay in s":
-            if self.period_frequency == "Period in s":
-
-                self.phasevalue = 360.0 * self.value / float(self.period_frequency_value)
-            else:
-                self.phasevalue = 360.0 * self.value * float(self.period_frequency_value)
-
-            self.port.write("%s %s" % (self.commands[self.sweep_mode], self.phasevalue))
-
-        else:
-            self.port.write("%s %s" % (self.commands[self.sweep_mode], self.value))
+        self.apply_quantity(self.sweep_mode, float(self.value))
 
     def call(self) -> list[float]:
-        """Return the current sweep value as a 1-element list."""
-        if self.sweep_mode != "None":
+        """Return the current sweep value as a 1-element list, or nothing without a sweep mode."""
+        if self.sweep_mode == "None":
             return []
 
         return [float(self.value)]
+
+    # Functions that are used by the semantic functions start here
+
+    def apply_quantity(self, label: str, value: float) -> None:
+        """Set the quantity named by a GUI label, e.g. 'Frequency in Hz'; a delay is set as phase."""
+        if label == "Period in s":
+            self.set_period(self.channel, value)
+        elif label == "Frequency in Hz":
+            self.set_frequency(self.channel, value)
+        elif label == "Amplitude in V":
+            self.set_amplitude(self.channel, value)
+        elif label == "HiLevel in V":
+            self.set_high_level(self.channel, value)
+        elif label == "Offset in V":
+            self.set_offset(self.channel, value)
+        elif label == "LoLevel in V":
+            self.set_low_level(self.channel, value)
+        elif label == "Phase in deg":
+            self.set_phase(self.channel, value)
+        elif label == "Delay in s":
+            self.set_phase(self.channel, self.delay_to_phase(value))
+        else:
+            msg = f"'{label}' cannot be set by this driver."
+            raise ValueError(msg)
+
+    def delay_to_phase(self, delay: float) -> float:
+        """Convert a delay in s into a phase in deg, using the period or frequency of the GUI."""
+        if self.period_frequency == "Period in s":
+            return 360.0 * delay / float(self.period_frequency_value)
+        return 360.0 * delay * float(self.period_frequency_value)
+
+    def apply_selectors(self, channel: Channel) -> None:
+        """Select the channel the following commands act on."""
+        self.port.write(f"CHN {channel}")
+
+    # Communication commands start here
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the instrument."""
+        return self.port.query("*IDN?")
+
+    @command
+    def set_beep(self, beep: bool) -> None:
+        """Switch the beeper on or off."""
+        self.port.write(f"BEEPMODE {'ON' if beep else 'OFF'}")
+
+    @command
+    def align_channels(self) -> None:
+        """Align the phase of the two channels."""
+        self.port.write("ALIGN")
+
+    @command
+    def set_waveform(self, channel: Channel, waveform: Waveform) -> None:
+        """Set the waveform of the channel."""
+        self.port.write(f"WAVE {waveform}")
+
+    @command
+    def set_period(self, channel: Channel, period: Seconds) -> None:
+        """Set the period of the waveform."""
+        self.port.write(f"PER {period}")
+
+    @command
+    def set_frequency(self, channel: Channel, frequency: Hertz) -> None:
+        """Set the frequency of the waveform."""
+        self.port.write(f"FREQ {frequency}")
+
+    @command
+    def set_amplitude(self, channel: Channel, amplitude: Volts) -> None:
+        """Set the peak-to-peak amplitude of the waveform."""
+        self.port.write(f"AMPL {amplitude}")
+
+    @command
+    def set_high_level(self, channel: Channel, high_level: HighLevel) -> None:
+        """Set the high level of the waveform."""
+        self.port.write(f"HILVL {high_level}")
+
+    @command
+    def set_offset(self, channel: Channel, offset: Volts) -> None:
+        """Set the DC offset of the waveform."""
+        self.port.write(f"DCOFFS {offset}")
+
+    @command
+    def set_low_level(self, channel: Channel, low_level: LowLevel) -> None:
+        """Set the low level of the waveform."""
+        self.port.write(f"LOLVL {low_level}")
+
+    @command
+    def set_phase(self, channel: Channel, phase: Degrees) -> None:
+        """Set the phase of the waveform."""
+        self.port.write(f"PHASE {phase}")
+
+    @command
+    def set_output(self, channel: Channel, output: bool) -> None:
+        """Switch the output of the channel on or off."""
+        self.port.write(f"OUTPUT {'ON' if output else 'OFF'}")
