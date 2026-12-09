@@ -20,7 +20,7 @@ run, e.g. to source voltage and measure current (SVMI) for high-resistance measu
 - At the start of the run, the instrument is reset with `*RST`, and line sync is set.
 - When the sequencer enters the branch, the current function, filters, integration time, zero correction, and range
   are set. If **Use voltage source** is checked, range, voltage, limit, and LO connection of the voltage source are
-  set as well. Errors reported by the instrument afterwards are printed to the Debug widget (F2).
+  set as well. Errors reported by the instrument afterwards are written to the debug log.
 - If **Use voltage source** is checked, the output is switched on after the configuration and switched off at the
   end of the run. If it is not checked, the output of the voltage source is not touched and stays off after `*RST`.
 - For each measurement point, one reading is triggered and read back in the same step.
@@ -56,6 +56,18 @@ run, e.g. to source voltage and measure current (SVMI) for high-resistance measu
 
 - **Current**: Measured current in A. An overflow reading is returned as `9.9e37`, a reading during zero check as
   `9.91e37`.
+
+---
+
+### Communication commands:
+
+Scripts and Instrument Control can call these commands directly: `get_identification`, `reset`, `clear_status`,
+`read_error`, `set_line_sync`, `set_function`, `set_data_elements`, `set_median_filter`, `set_averaging`,
+`set_averaging_control`, `set_average_count` (1 to 100), `set_nplc` (0.01 to 10), `set_current_autorange`,
+`set_current_range`, `set_zero_check`, `acquire_zero_correction`, `set_zero_correction`, the voltage source
+commands `set_source_voltage_range`, `set_source_voltage_limit`, `set_source_voltage_limit_state`,
+`set_source_voltage` (up to ±1000 V), `set_meter_connect`, `set_output`, and `read_value`, which triggers one
+current reading with `READ?`.
 
 ---
 
