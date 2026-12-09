@@ -101,6 +101,11 @@ MIN_FREQUENCY_LABEL = "Min frequency in Hz:"
 SPAN_LABEL = "Frequency span in Hz:"
 MAX_FREQUENCY_LABEL = "Max frequency in Hz:"
 
+LEGACY_FIELD_VALUES = (5000.0, 1000.0)
+"""Defaults of the frequency fields before 2026-12; those versions ignored the fields and sent the values below."""
+LEGACY_CENTER_FREQUENCY = 850e6
+LEGACY_SPAN = 20e6
+
 MAX_SWEEP_COUNT = 999
 # Longest sweep in s the driver waits for
 MAX_SWEEP_TIME = 15
@@ -130,12 +135,7 @@ class Device(EmptyDevice):
         # GUI parameters, as given; configure() converts and checks them
         self.gui_parameters: dict[str, Any] = {}
 
-        # Frequencies sent to the instrument. The GUI frequencies are calculated into frequency_center etc., but as in
-        # earlier versions these fixed values are sent (see Known limitations in the description).
-        self.center_frequency: float = 850e6
-        self.span: float = 20e6
-
-        # Calculated from the GUI frequencies
+        # Calculated from the GUI frequencies and sent to the instrument as center frequency and span
         self.frequency_center: float = 0.0
         self.frequency_span: float = 0.0
         self.frequency_min: float = 0.0
@@ -161,9 +161,9 @@ class Device(EmptyDevice):
         """Return the GUI fields with their defaults."""
         return {
             "Frequency label 1": [CENTER_FREQUENCY_LABEL, MIN_FREQUENCY_LABEL],
-            "Frequency value 1": 5000,
+            "Frequency value 1": LEGACY_CENTER_FREQUENCY,
             "Frequency label 2": [SPAN_LABEL, MAX_FREQUENCY_LABEL],
-            "Frequency value 2": 1000,
+            "Frequency value 2": LEGACY_SPAN,
             "Resolution bandwidth": list(BANDWIDTHS),
             "Video bandwidth": [bandwidth for bandwidth in BANDWIDTHS if bandwidth != "200 kHz"],
             "Trace mode integration type": ["Sweep count:"],
@@ -194,10 +194,10 @@ class Device(EmptyDevice):
         self.abort_sweep()
         self.wait_until_complete(self.port_timeout)
 
-        self.set_center_frequency(self.center_frequency)
-        if self.span == 0:
+        self.set_center_frequency(self.frequency_center)
+        if self.frequency_span == 0:
             debug("Span is 0, device will measure in time domain!")
-        self.set_span(self.span)
+        self.set_span(self.frequency_span)
 
         self.frequency_start = self.get_start_frequency()
         self.frequency_stop = self.get_stop_frequency()
@@ -298,11 +298,24 @@ class Device(EmptyDevice):
         input_1_type = parameters.get("Frequency label 1", CENTER_FREQUENCY_LABEL)
         input_2_type = parameters.get("Frequency label 2", SPAN_LABEL)
         try:
-            input_1_value = float(parameters.get("Frequency value 1", 5000))
-            input_2_value = float(parameters.get("Frequency value 2", 1000))
+            input_1_value = float(parameters.get("Frequency value 1", LEGACY_CENTER_FREQUENCY))
+            input_2_value = float(parameters.get("Frequency value 2", LEGACY_SPAN))
         except (TypeError, ValueError) as e:
             msg = "Frequency value 1 and Frequency value 2 must be numbers."
             raise ValueError(msg) from e
+
+        # A sequence saved with the untouched fields of earlier versions keeps measuring what it measured then. 5 kHz
+        # center with 1 kHz span is below the frequency range of the FPC, so no one can have meant these values.
+        if (
+            input_1_type == CENTER_FREQUENCY_LABEL
+            and input_2_type == SPAN_LABEL
+            and (input_1_value, input_2_value) == LEGACY_FIELD_VALUES
+        ):
+            debug(
+                "FPC: the frequency fields hold the defaults of earlier driver versions, which always measured at "
+                "850 MHz with 20 MHz span; these values are used. Enter the frequencies to measure elsewhere.",
+            )
+            input_1_value, input_2_value = LEGACY_CENTER_FREQUENCY, LEGACY_SPAN
 
         if input_1_type == CENTER_FREQUENCY_LABEL:
             self.frequency_center = input_1_value
