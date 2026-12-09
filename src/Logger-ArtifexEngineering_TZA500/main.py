@@ -69,6 +69,8 @@ class Device(EmptyDevice):
         self.shortname = "TZA500"
         self.variables = ["Current"]
         self.units = ["nA"]
+        self.plottype = [True]
+        self.savetype = [True]
         self.port_manager = False
 
         self.port: str = ""
