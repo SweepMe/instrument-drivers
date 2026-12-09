@@ -5,8 +5,8 @@
 #
 # MIT License
 #
-# Copyright (c) 2022-2026 Gennaro Tortone
-# (Istituto Nazionale di Fisica Nucleare - Sezione di Napoli - tortone@na.infn.it)
+# Copyright (c) 2022 Gennaro Tortone (Istituto Nazionale di Fisica Nucleare - Sezione di Napoli - tortone@na.infn.it)
+# Copyright (c) 2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
