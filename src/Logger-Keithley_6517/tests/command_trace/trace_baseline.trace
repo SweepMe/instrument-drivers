@@ -1,0 +1,51 @@
+# driver: Logger-Keithley_6517
+# parameter: Range = '2 nA'
+# parameter: Rate = 'Medium'
+# parameter: Average = 5
+# parameter: Line sync = True
+# parameter: Perform zero check = True
+# parameter: Use zero correction = True
+# parameter: Use voltage source = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Source voltage in V = 150.0
+# parameter: Source voltage range = '1000 V'
+# parameter: Source voltage limit in V = 200.0
+# parameter: Port = 'GPIB0::27::INSTR'
+# parameter: Device = 'Logger-Keithley_6517'
+# parameter: Source voltage connection = 'V-SOURCE HI and INPUT HI'
+parameters	O	variables=['Current']
+parameters	O	units=['A']
+port	P	EOL='\\r'
+port	P	timeout=10.0
+initialize	W	*RST
+initialize	W	*CLS
+initialize	W	:SYST:LSYN:STAT ON
+configure	W	:SYST:ZCH ON
+configure	W	:CONF:CURR
+configure	W	:FORM:ELEM READ
+configure	W	:SENS:CURR:MED:STAT OFF
+configure	W	:SENS:CURR:AVER:STAT ON
+configure	W	:SENS:CURR:AVER:TCON REP
+configure	W	:SENS:CURR:AVER:COUN 5
+configure	W	:SENS:CURR:NPLC 1.0
+configure	W	:SENS:CURR:RANG 20e-12
+configure	W	:SYST:ZCOR:ACQ
+configure	W	:SYST:ZCOR ON
+configure	W	:SENS:CURR:RANG 2e-9
+configure	W	:SYST:ZCH OFF
+configure	W	:SOUR:VOLT:LIM:STAT OFF
+configure	W	:SOUR:VOLT:RANG 1000
+configure	W	:SOUR:VOLT 150.000000
+configure	W	:SOUR:VOLT:LIM 200.000000
+configure	W	:SOUR:VOLT:LIM:STAT ON
+configure	W	:SOUR:VOLT:MCON ON
+configure	W	:SYST:ERR?
+configure	R	0,"No error"
+poweron	W	:OUTP:STAT ON
+p1.measure	W	:READ?
+p1.measure	R	+1.234567E-09
+p1.call	V	[1.23457e-09]
+poweroff	W	:OUTP:STAT OFF
