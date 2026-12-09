@@ -1,0 +1,60 @@
+# driver: Switch-Thorlabs_StepperMotor
+# parameter: Channel = '1'
+# parameter: SweepMode = 'Position'
+# parameter: Max Velocity in mm/s = '2.0'
+# parameter: Acceleration in mm/s² = '1.0'
+# parameter: Timeout in s = '60'
+# parameter: Simulation Mode = False
+# parameter: Home at start = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = '70000001'
+# parameter: Device = 'Switch-Thorlabs_StepperMotor'
+# parameter: Home velocity = '1.0'
+load	C	AddReference('Thorlabs.MotionControl.DeviceManagerCLI')
+load	C	AddReference('Thorlabs.MotionControl.ModularRackCLI')
+load	C	AddReference('Thorlabs.MotionControl.GenericMotorCLI')
+parameters	O	variables=['Position']
+parameters	O	units=['mm']
+connect	C	DeviceManagerCLI.DeviceManagerCLI.BuildDeviceList()
+connect	C	DeviceManagerCLI.DeviceManagerCLI.GetDeviceList()
+connect	C	DeviceManagerCLI.DeviceFactory.GetDeviceInfo('70000001')
+connect	C	GetDeviceInfo().GetTypeID()
+connect	C	ModularRackCLI.Rack.ModularRack.CreateModularRack(GetTypeID(), '70000001')
+connect	G	ModularRack().IsConnected -> False
+connect	C	ModularRack().Connect('70000001')
+connect	G	ModularRack().IsConnected -> True
+connect	C	ModularRack()[1].IsSettingsInitialized()
+connect	C	ModularRack()[1].StartPolling(250)
+connect	C	ModularRack()[1].EnableDevice()
+connect	C	ModularRack().GetStepperChannel(1)
+configure	C	GetStepperChannel().LoadMotorConfiguration(ModularRack()[1].DeviceID)
+configure	C	GetStepperChannel().GetVelocityParams()
+configure	S	GetVelocityParams().Acceleration = Decimal(1)
+configure	S	GetVelocityParams().MaxVelocity = Decimal(2)
+configure	C	GetStepperChannel().SetVelocityParams(GetVelocityParams())
+configure	C	GetStepperChannel().MotorDeviceSettings.Home.set_HomeVel(Decimal(1))
+configure	C	GetStepperChannel().SetSettings(GetStepperChannel().MotorDeviceSettings, False)
+configure	C	GetStepperChannel().Home(60000)
+p1.apply	G	GetStepperChannel().Position -> Decimal(0)
+p1.apply	C	GetStepperChannel().MoveTo(Decimal(1), Action[UInt64](callback))
+p1.apply	G	GetStepperChannel().Status.IsInMotion -> True
+p1.reach	G	GetStepperChannel().Status.IsInMotion -> False
+p1.reach	G	GetStepperChannel().Status.IsMoving -> False
+p1.call	G	GetStepperChannel().Position -> Decimal(1)
+p1.call	V	[1]
+p2.apply	G	GetStepperChannel().Position -> Decimal(1)
+p2.apply	C	GetStepperChannel().MoveTo(Decimal(2), Action[UInt64](callback))
+p2.apply	G	GetStepperChannel().Status.IsInMotion -> True
+p2.reach	G	GetStepperChannel().Status.IsInMotion -> False
+p2.reach	G	GetStepperChannel().Status.IsMoving -> False
+p2.call	G	GetStepperChannel().Position -> Decimal(2)
+p2.call	V	[2]
+disconnect	C	ModularRack()[1].StopPolling()
+disconnect	C	ModularRack().Disconnect(True)
+disconnect	C	GetStepperChannel().Disconnect(True)

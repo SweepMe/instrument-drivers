@@ -43,12 +43,12 @@ If no device is found, the port list shows `No devices found!`. Starting a run w
   - **Relative Position** — the sweep value is a distance in mm relative to the current position. A positive value moves
     forward, a negative value moves backward.
   - **None** — no movement is performed. The driver only reads back the current position.
-- **Max Velocity in mm/s**: maximum travel velocity. This value is also used to estimate the movement timeout, so it
-  must be set (see *Known issues*).
+- **Max Velocity in mm/s**: maximum travel velocity. This value is also used to estimate the movement timeout (see
+  *Timeouts*). Leave empty to keep the value currently stored in the device.
 - **Acceleration in mm/s²**: acceleration used for the moves. Leave empty to keep the value currently stored in the
   device.
-- **Timeout in s**: timeout for the **homing** operation (default `60`). It does **not** limit normal moves — those use
-  an automatically calculated timeout (see *Timeouts*).
+- **Timeout in s**: timeout for the **homing** operation (default `60`). Moves use an automatically calculated timeout
+  instead, unless *Max Velocity* is empty (see *Timeouts*).
 - **Simulation Mode**: starts the Kinesis simulation manager so that virtual devices created in the *Kinesis Simulator*
   can be used without hardware. Enable the checkbox first, then press **Find Ports** so that the simulated devices show
   up in the port list.
@@ -94,8 +94,7 @@ There are two independent timeouts:
   timeout = max(60 s, 2 × distance / max_velocity)
   ```
 
-  The result overwrites the *Timeout in s* value for the remainder of the run. There is therefore no way to shorten the
-  movement timeout below 60 s via the GUI.
+  If *Max Velocity* is empty, the travel time is unknown and moves use the *Timeout in s* parameter as well.
 
 If the target position is not reached in time, the driver raises a `TimeoutError` and the measurement stops.
 
@@ -110,10 +109,17 @@ further instances reuse it, and the connection is closed once at the end of the 
 
 ---
 
+## Commands
+
+In Instrument Control and scripts the driver offers `get_identification` (description and serial number reported by
+Kinesis), `set_simulation_mode`, `set_velocity_parameters`, `set_homing_velocity`, `home`, `move_to`, `move_relative`,
+`is_moving` and `get_position_mm`. `move_to` and `move_relative` return at once; poll `is_moving` to know when the motor
+has stopped. `home` waits until homing is done, at most *Timeout in s*.
+
+---
+
 ## Known issues
 
-- **Max Velocity must not be empty.** Although *Acceleration* may be left empty to keep the device setting, an empty
-  *Max Velocity* makes the timeout calculation fail with a `ValueError` at the first move. Always enter a value.
 - **Kinesis running in parallel.** If Kinesis is open, connecting fails or the device behaves erratically. Close Kinesis
   completely, including any tray icon, before starting a run.
 - **Simulation mode leaks into the device list.** Once simulation mode has been switched on, the Kinesis device list
