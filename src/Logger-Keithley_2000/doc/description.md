@@ -57,6 +57,15 @@ An overflow reading is returned as `9.9e37`.
 
 ---
 
+### Communication commands:
+
+Scripts and Instrument Control can call these commands directly: `get_identification`, `reset`, `clear_status`,
+`set_beeper`, `set_display`, `set_function` (SCPI function such as `VOLT:DC`), `set_temperature_unit` (`C`, `K`,
+`F`), `set_nplc` (0.01 to 10), `set_autorange`, `set_continuous_initiation`, and `read_value`, which triggers one
+reading with `READ?`.
+
+---
+
 ### Known limitations:
 
 - Manual ranges, resolution (digits), filters, and the AC bandwidth are not set by the driver.
