@@ -54,7 +54,18 @@ This driver can be used to control the **horizontal** and **vertical** position 
 
 ### Caution:
 
-- Positions outside the range **0-10 NT units** will be clipped to the nearest boundary, and the home position will not be updated. This can be used to maintain the optimal position after tracking.
+- An axis value outside the range **0-10 NT units**, an empty value or NaN keeps the current position of that axis, and the home position is not updated. This can be used to maintain the optimal position after tracking.
+- The returned positions are in NT units, although the variables show the unit `m`.
+
+---
+
+### Commands:
+
+In Instrument Control and scripts the driver offers `get_identification` (serial number), `get_current_position`,
+`get_reading`, `set_home`, `home_circle`, `set_home_and_go_home`, `latch`, `track`, `set_circle_diameter`,
+`set_horizontal_phase_compensation`, `set_vertical_phase_compensation`, `set_frequency`, `set_gain`, `enable_channel`,
+`set_control_mode`, `set_feedback_source` and `set_simulation_mode`. Phase compensation, frequency, gain, channels and
+control mode change the device settings that `configure()` sends to the NanoTrak with `SetSettings`.
 
 ---
 
