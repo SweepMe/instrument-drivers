@@ -29,11 +29,19 @@
 # * Module: Logger
 # * Instrument: Ossila X200
 
+"""SweepMe! driver for the voltage sense channels of the Ossila X200."""
+
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
+from pysweepme.commands import Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# What the communication commands take and answer
+Channel = Annotated[Literal["vsense1", "vsense2"], Selector()]
+Volts = Annotated[float, Unit("V")]
+OversampleRateIndex = Annotated[int, Range(0, 19)]
 
 
 class Device(EmptyDevice):
@@ -93,32 +101,48 @@ class Device(EmptyDevice):
     def configure(self) -> None:
         """Configure the device. This function is called every time the device is used in the sequencer."""
         if self.channel not in ["vsense1", "vsense2"]:
-            raise ValueError(f"Invalid channel: {self.channel}. Must be 'VSense1' or 'VSense2'.")
-
-        # Validate OSR index (0-19 according to manual)
-        if not (0 <= self.speed <= 19):
-            msg = f"Invalid OSR index: {self.speed}. Must be between 0 and 19."
+            msg = f"Invalid channel: {self.channel}. Must be 'VSense1' or 'VSense2'."
             raise ValueError(msg)
 
-        self.port.write(f"{self.channel} set osr {self.speed}")
+        # The OSR index (0-19 according to the manual) is checked by the command
+        self.set_oversample_rate(self.channel, self.speed)
 
     def poweron(self) -> None:
         """Enable the device."""
-        self.port.write(f"{self.channel} set enabled 1")
+        self.set_output(self.channel, True)
 
     def poweroff(self) -> None:
         """Disable the device."""
-        self.port.write(f"{self.channel} set enabled 0")
+        self.set_output(self.channel, False)
 
     def call(self) -> float:
         """Return the measurement results. Must return as many values as defined in self.variables."""
-        response = self.port.query(f"{self.channel} measure 1")
+        return self.get_voltage(self.channel)
+
+    # Communication commands start here
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Get the device identification."""
+        return self.port.query("version")
+
+    @command
+    def set_oversample_rate(self, channel: Channel, oversample_rate_index: OversampleRateIndex) -> None:
+        """Set the oversample rate index of the measurement: 0-9, or 10-19 in ADC 2x mode, see manual 5.2.2."""
+        self.port.write(f"{channel} set osr {oversample_rate_index}")
+
+    @command
+    def set_output(self, channel: Channel, output: bool) -> None:
+        """Enable or disable the channel."""
+        self.port.write(f"{channel} set enabled {int(output)}")
+
+    @command(returns=("voltage",))
+    def get_voltage(self, channel: Channel) -> Volts:
+        """Measure the voltage of the channel."""
+        response = self.port.query(f"{channel} measure 1")
 
         try:
-            voltage = float(response.strip("[]"))
+            return float(response.strip("[]"))
         except ValueError as e:
             msg = f"Invalid response from the device: {response}. Expected format: '[voltage]'. Error: {e}"
-            raise ValueError(msg)
-
-        return voltage
-
+            raise ValueError(msg) from e
