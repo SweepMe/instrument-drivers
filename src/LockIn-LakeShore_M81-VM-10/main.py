@@ -703,6 +703,7 @@ class Device(EmptyDevice):
     def set_digital_highpass_filter(self, digital_highpass_filter: bool) -> None:
         """Switch the digital high pass filter on or off; the Lock-In DC value needs it on."""
         self.port.write(f"SENSe{self.slot}:DIGital:FILTer:HPASs {'1' if digital_highpass_filter else '0'}")
+        self.digital_highpass = digital_highpass_filter  # read_result() fetches the Lock-In DC value only with it on
 
     @command
     def set_dark_mode(self, dark_mode: bool) -> None:

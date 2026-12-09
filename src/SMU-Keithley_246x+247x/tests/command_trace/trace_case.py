@@ -4,7 +4,19 @@ The command trace harness (tests/command_trace in the repository) runs the drive
 answers with the patterns below, and compares what the driver sends with trace_baseline.trace in this folder.
 """
 
+from itertools import count
+
 from case import Case
+
+_readings = count(1)
+
+
+def _measurement(_command: str) -> str:
+    """Return a new reading for every measurement, so that a reading kept from an earlier point shows in the trace."""
+    point = next(_readings)
+    # reading, source value, event code, event node, event message: tab separated
+    return f"{point}.000000E-04\t{0.5 * point:.6E}\t0\t0\t"
+
 
 CASE = Case(
     port="GPIB0::18::INSTR",
@@ -17,7 +29,6 @@ CASE = Case(
         # empty event log
         (r"^print\(eventlog\.getcount\(\d+\)\)$", "0"),
         (r"^print\(smu\.source\.ilimit\.level\)$", "0.001"),
-        # reading, source value, event code, event node, event message: tab separated
-        (r"smu\.measure\.read\(\)", "1.000000E-04\t5.000000E-01\t0\t0\t"),
+        (r"smu\.measure\.read\(\)", _measurement),
     ],
 )

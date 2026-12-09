@@ -83,7 +83,7 @@ p1.measure	R	1.000000E-04\t5.000000E-01\t0\t0\t
 p1.call	V	[0.5, 0.0001]
 p2.apply	W	smu.source.level = 1.0
 p2.measure	W	defbuffer1.clear() local reading = smu.measure.read() local code, message, severity, origin = 0, "", 0, 0 if eventlog.getcount(1) > 0 then code, message, severity, origin = eventlog.next(1) end print(reading, defbuffer1.sourcevalues[1], code, origin, message)
-p2.measure	R	1.000000E-04\t5.000000E-01\t0\t0\t
-p2.call	V	[0.5, 0.0001]
+p2.measure	R	2.000000E-04\t1.000000E+00\t0\t0\t
+p2.call	V	[1, 0.0002]
 poweroff	W	smu.source.output = smu.OFF
 deinitialize	W	smu.measure.sense = smu.SENSE_2WIRE
