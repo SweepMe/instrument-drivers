@@ -48,8 +48,8 @@ If no device is found, the port list shows `No devices found!`. Starting a run w
   In both modes, a target position outside the travel range of the stage, as reported by Kinesis, is rejected with an
   error. If Kinesis reports no travel range, as for a simulated stage, target positions are not checked and a note is
   written to the logbook.
-- **Velocity in mm/s**: maximum travel velocity (default `10.0`). It must be larger than 0. This value is also used to
-  estimate the movement timeout.
+- **Velocity in mm/s**: maximum travel velocity (default `10.0`). It must be larger than 0 and at most `20` mm/s. This
+  value is also used to estimate the movement timeout.
 - **Home at start**: performs a homing move when the sequencer branch is entered, before the first position is applied.
   Enabled by default.
 - **Home velocity in mm/s**: velocity of the homing move (default `10.0`). It must be larger than 0 and at most
@@ -121,10 +121,17 @@ If homing or a move is not completed within its timeout, the run stops with an e
 
 ---
 
+## Commands
+
+In Instrument Control and scripts the driver offers `get_identification` (description and serial number reported by
+Kinesis), `get_position_mm`, `set_velocity`, `set_home_velocity`, `start_homing`, `is_homing_completed`, `move_to`,
+`is_move_completed` and `stop_immediately`. `start_homing` and `move_to` return at once; poll `is_homing_completed` or
+`is_move_completed` to know when the stage has arrived. Velocities are accepted from 0 to 20 mm/s.
+
+---
+
 ## Known issues
 
-- **No upper velocity limit.** The driver only checks that *Velocity* is larger than 0. A velocity above the
-  specification of the stage is passed on to Kinesis.
 - **One driver instance per stage.** Unlike the *Thorlabs Stepper Motor* driver, this driver does not share its
   connection between driver instances. Do not add the same stage twice to the sequencer.
 - **Kinesis running in parallel.** If Kinesis is open, connecting fails or the stage behaves erratically. Close Kinesis
