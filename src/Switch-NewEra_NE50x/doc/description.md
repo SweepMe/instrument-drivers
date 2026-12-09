@@ -32,3 +32,10 @@ branch.
   is returned to basic mode at the start of the run. Safe mode itself is not supported.
 - The driver has been tested with the NE-500 model; the NE-501 and the larger NE-500L and NE-501L use the same
   command set.
+
+## Commands
+
+In Instrument Control and scripts the driver offers `get_identification` (model and firmware version, `VER`),
+`get_status` (the status prompt character, e.g. `S` for stopped), `run`, `stop_pump`, `get_flowrate`,
+`set_flowrate`, `set_syringe_diameter`, `set_low_noise_mode`, `set_pump_direction` and `start_basic_mode`. A pump
+error answer (`?`, `?NA`, `?OOR`, `?COM`, `?IGN`) raises an error that names the token.
