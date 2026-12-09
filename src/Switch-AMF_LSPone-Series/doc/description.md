@@ -28,3 +28,11 @@ This driver communicates with AMF LSPone-Series pumps using the `amfTools` libra
 - The driver normalizes flow rates to `µl/min` internally and converts values for display and configuration according to the selected volume/time units.
 - You can use the `ParameterSyntax` (F3) to vary volume and flow rate parameters dynamically during a sequence.
 - The start of the pump is currently triggered in `signin` using the configured volume (see `pump_volume`). See the wiki (F1) for details on the sequencer procedure.
+
+## Commands
+
+In Instrument Control and scripts the driver offers `get_identification` (product family, serial number and firmware
+version), `is_homed`, `home`, `pump_volume`, `set_plunger_position`, `stop`, `is_pump_busy`, `wait_for_pump`,
+`set_flow_rate`, `get_flow_rate`, `set_valve`, `get_valve_position`, `get_plunger_current`,
+`set_microstep_resolution`, `set_syringe_volume` and `set_plunger_force`. `set_flow_rate` uses the speed mode and
+syringe volume of the GUI, `set_valve` its valve mode.
