@@ -35,7 +35,7 @@ import numpy as np  # noqa: E402
 from case import Case, load_case  # noqa: E402
 from fake_library import FakeLibrary, describe  # noqa: E402
 from module_parameters import module_parameters  # noqa: E402
-from pysweepme import Ports  # noqa: E402
+from pysweepme import EmptyDevice, Ports  # noqa: E402
 from pysweepme.DeviceManager import get_driver_instance  # noqa: E402
 from pysweepme.FolderManager import getFoMa  # noqa: E402
 from pysweepme.PortManager import PortManager  # noqa: E402
@@ -220,6 +220,13 @@ def record_error(exc: BaseException) -> None:
     TRACE.add("E", text)
 
 
+def set_value(driver: EmptyDevice, value: object) -> None:
+    """Hand the sweep value of a point to the driver; a dict also as sweepvalues, as WaferProber and Robot do."""
+    driver.value = value
+    if isinstance(value, dict):
+        driver.sweepvalues = value
+
+
 def run(src: Path, driver_name: str, case: Case, parameters: dict[str, Any] | None) -> dict[str, Any]:  # noqa: C901
     """Load a driver from src, run the lifecycle of the case and return the trace."""
     responder = Responder(
@@ -271,7 +278,7 @@ def run(src: Path, driver_name: str, case: Case, parameters: dict[str, Any] | No
     try:
         for step in steps:
             if step.startswith("p") and step.endswith(".start"):
-                driver.value = values[int(step[1:].split(".", 1)[0]) - 1]
+                set_value(driver, values[int(step[1:].split(".", 1)[0]) - 1])
             run_step(driver, step)
     except TraceLimitError as exc:
         record_error(exc)

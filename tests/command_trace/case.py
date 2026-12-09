@@ -29,6 +29,7 @@ class Case:
         port: The port resource handed to the driver, e.g. 'GPIB0::5::INSTR'. Empty for drivers without a port.
         parameters: GUI parameters set on top of the driver's defaults.
         values: Sweep values; one measurement point is run per value, with apply(). Empty: one point without apply.
+            A dict value is also set as `sweepvalues`, as the WaferProber and Robot modules hand them over.
         answers: (regular expression, answer) pairs for the fake instrument, see responder.Responder.
         idn: The answer to *IDN?.
         default: The answer to any other read.

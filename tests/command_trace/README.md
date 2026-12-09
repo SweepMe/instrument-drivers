@@ -101,5 +101,7 @@ A case and a baseline travel with their driver, so each tool reads them from the
   exactly `digits` bytes and its SOCKET port stops after `digits` bytes or the terminator. Drivers that read framed
   answers byte by byte (`port.read(1)` until a sync character) cannot be traced yet; their cases are `not_covered`.
   Byte reads through `port.read_bytes(n)` and the raw handle work.
-- Values a module hands to the driver outside the GUI parameters are not set. WaferProber drivers read
-  `self.sweepvalues` (`Wafer`, `Die`, `Subsite`) in `apply()`, so their cases run without sweep values (no apply).
+- Values a module hands to the driver outside the GUI parameters are not set, except `self.sweepvalues`: a sweep value
+  that is a dict is also set as `self.sweepvalues`, as the WaferProber module (`Wafer`, `Die`, `Subsite`) and the
+  Robot module (one key per axis) hand them over. A WaferProber case without such values runs one point without
+  apply.
