@@ -108,7 +108,7 @@ class Device(EmptyDevice):
         self.sweep_mode = parameters.get("SweepMode", "Voltage in V")
         self.protection = parameters.get("Compliance", 1)
         self.speed = parameters.get("Speed", "Fast")
-        self.channel = str(parameters.get("Channel", "CH1"))[-1]
+        self.channel = str(parameters.get("Channel") or "CH1")[-1]
         self.shortname = f"HP 4145 CH{self.channel}"
 
     def initialize(self) -> None:

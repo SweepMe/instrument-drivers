@@ -125,7 +125,7 @@ class Device(EmptyDevice):
         self.protection = parameters.get("Compliance", 100e-6)
         self.speed = parameters.get("Speed", "Fast")
         self.average_text = parameters.get("Average", 1)
-        self.channel = str(parameters.get("Channel", "CH1"))[-1]
+        self.channel = str(parameters.get("Channel") or "CH1")[-1]
         self.shortname = f"HP4141B CH{self.channel}"
 
     def initialize(self) -> None:
