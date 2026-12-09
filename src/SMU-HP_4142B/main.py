@@ -122,7 +122,7 @@ class Device(EmptyDevice):
         self.range_label = parameters.get("Range", "Auto")
         self.protection = parameters.get("Compliance", 100e-6)
         self.average_text = parameters.get("Average", 1)
-        self.channel = str(parameters.get("Channel", "CH1"))[-1]
+        self.channel = str(parameters.get("Channel") or "CH1")[-1]
         self.shortname = f"HP4142B CH{self.channel}"
 
     def initialize(self) -> None:
