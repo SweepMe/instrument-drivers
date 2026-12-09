@@ -7,6 +7,9 @@
 Reads the display of a UNI-T UT61E digital multimeter through its USB cable (HID). The driver uses `he2325u.dll`
 by H. Haftmann, which is shipped in the `libs` folder of the driver.
 
+**Needs the 32-bit SweepMe! 1.5.** `he2325u.dll` is a 32-bit library, and no 64-bit build of it is available, so the
+driver cannot run in the 64-bit SweepMe! 1.6; there it stops at the start of a run with a message saying so.
+
 ## Usage
 
 - Connect the multimeter with its USB cable and switch on its data output (RS232) on the multimeter.
@@ -26,7 +29,7 @@ by H. Haftmann, which is shipped in the `libs` folder of the driver.
 - The switch positions Diode, °C, Beep, ADP and the second A position are not supported: the run stops with a
   message naming the switch position.
 - If no complete data packet arrives within 1 s, the run stops with a message.
-- Windows only.
+- Windows only, 32-bit SweepMe! 1.5 only.
 
 ## Commands
 

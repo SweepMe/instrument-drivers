@@ -143,6 +143,12 @@ class Device(EmptyDevice):
 
     def connect(self) -> None:
         """Load he2325u.dll from the libs folder and open the first USB cable it finds."""
+        if ctypes.sizeof(ctypes.c_void_p) != 4:  # noqa: PLR2004 - pointer size of a 32-bit process
+            msg = (
+                "The UT61E driver needs the 32-bit SweepMe! 1.5: its he2325u.dll is a 32-bit library, which a "
+                "64-bit SweepMe! cannot load."
+            )
+            raise RuntimeError(msg)
         self.lib = ctypes.windll.LoadLibrary(str(Path(__file__).resolve().parent / "libs" / "he2325u.dll"))
         self.list_devices()
         self.open_device()
