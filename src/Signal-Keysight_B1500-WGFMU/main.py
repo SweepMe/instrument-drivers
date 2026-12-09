@@ -29,15 +29,29 @@
 # * Module: Signal
 # * Instrument: Keysight B1500
 
+"""SweepMe! driver for the WGFMU modules of the Keysight B1500, which generate arbitrary waveforms and measure."""
+
 from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import numpy as np
+from pysweepme.commands import Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 from pywgfmu import wgfmu
+
+# What the communication commands take and answer: a WGFMU channel id is 100 * slot + channel, e.g. 101
+Channel = Annotated[int, Selector()]
+Seconds = Annotated[float, Unit("s")]
+
+# Time in s that measure() waits at most for the sequence to start
+START_TIMEOUT = 3
+
+# Columns of a measure-event row of the waveform file: start, points and interval, then the optional averaging
+MEASURE_EVENT_COLUMNS = 3
+AVERAGING_COLUMN = 3
 
 
 class Device(EmptyDevice):
@@ -96,19 +110,7 @@ class Device(EmptyDevice):
             "PeriodFrequencyValue": 1.0,
             "AmplitudeHiLevel": ["Amplitude in V", "No scaling"],
             "AmplitudeHiLevelValue": 1.0,
-            # "OffsetLoLevel": ['Offset in V', 'Low level in V'],
-            # "OffsetLoLevelValue": 0.0,
-            # "DelayPhase": ['Delay in s', 'Phase in °'],
-            # "DelayPhaseValue": 0.0,
-            # "DutyCyclePulseWidth": ['Duty cycle in %', 'Pulse width in s'],
-            # "DutyCyclePulseWidthValue": 50.0,
-            # "NumberSteps": 1,
-            # "RiseTime": 1.0,
-            # "FallTime": 1.0,
-            # "TimeConstant": 1.0,
             "OperationMode": ["Measure Voltage", "Measure Current"],
-            # "Impedance": ['Auto', 'High-Z', '50 Ohm'],
-            # "Trigger": ['None', 'External', 'Internal'],
             "ArbitraryWaveformFile": "Path to file",
         }
 
@@ -116,25 +118,11 @@ class Device(EmptyDevice):
         """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
         self.port_string = parameters.get("Port", "")
         self.channel_string = parameters.get("Channel", "")
-        # self.sweepmode = parameters.get("SweepMode", "Frequency in Hz")
-        # self.waveform = parameters.get("Waveform", "Sine")
         self.end_condition = parameters.get("PeriodFrequency", "Repetitions")
         self.end_value = parameters.get("PeriodFrequencyValue", 1.0)
         self.scaling_mode = parameters.get("AmplitudeHiLevel", "No scaling")
         self.scaling_value = parameters.get("AmplitudeHiLevelValue", 1.0)
-        # self.offsetlolevel = parameters.get("OffsetLoLevel", "Offset in V")
-        # self.offsetlolevelvalue = parameters.get("OffsetLoLevelValue", 0.0)
-        # self.delayphase = parameters.get("DelayPhase", "Delay in s")
-        # self.delayphasevalue = parameters.get("DelayPhaseValue", 0.0)
-        # self.dutycyclepulsewidth = parameters.get("DutyCyclePulseWidth", "Duty cycle in %")
-        # self.dutycyclepulsewidthvalue = parameters.get("DutyCyclePulseWidthValue", 50.0)
-        # self.numbersteps = parameters.get("NumberSteps", 1)
-        # self.risetime = parameters.get("RiseTime", 1.0)
-        # self.falltime = parameters.get("FallTime", 1.0)
-        # self.timeconstant = parameters.get("TimeConstant", 1.0)
         self.measure_mode = parameters.get("OperationMode", "Measure Voltage")
-        # self.impedance = parameters.get("Impedance", "Auto")
-        # self.trigger = parameters.get("Trigger", "None")
         self.csv_file_path = parameters.get("ArbitraryWaveformFile", "Path to file")
 
         if "Voltage" in self.measure_mode:
@@ -144,15 +132,23 @@ class Device(EmptyDevice):
             self.variables = ["Timestamp", "Current"]
             self.units = ["s", "A"]
 
+    def disconnect(self) -> None:
+        """Disconnect from the device. This function is called only once at the end of the measurement."""
+        wgfmu.disconnect(self.channel)
+        if self.communication_dict and self.communication_dict.get("wgfmu_session_open", False):
+            wgfmu.close_session()
+            self.communication_dict["wgfmu_session_open"] = False
+
     def initialize(self) -> None:
         """Connect to the device. This function is called only once at the start of the measurement.
-        
+
         The SMU driver calls *RST in connect, therefore the initialization is done after in initialize.
         """
         # Share the key with SMU-Agilent_B1500 and PulseBuilder WGFMU CustomFunction
         self.device_communication_key = f"Keysight_B1500_{self.port_string}"
         if self.device_communication_key not in self.device_communication or not self.device_communication[
-            self.device_communication_key].get("wgfmu_session_open", False):
+            self.device_communication_key
+        ].get("wgfmu_session_open", False):
             wgfmu.load_dll()
             wgfmu.open_session(self.port_string)
             wgfmu.initialize()
@@ -161,8 +157,8 @@ class Device(EmptyDevice):
                 self.device_communication[self.device_communication_key] = {}
 
             self.device_communication[self.device_communication_key]["wgfmu_session_open"] = True
-            self.device_communication[self.device_communication_key][
-                "wgfmu_master_channel"] = -1  # updates in configure
+            # updated in measure
+            self.device_communication[self.device_communication_key]["wgfmu_master_channel"] = -1
 
         self.communication_dict = self.device_communication[self.device_communication_key]
 
@@ -173,18 +169,11 @@ class Device(EmptyDevice):
             slot = int(slot_str.strip().split(" ")[1])
             channel = int(channel_str.strip().split(" ")[1])
             self.channel = wgfmu.create_channel_id(slot, channel)
-        except Exception as e:
+        except (ValueError, IndexError) as e:
             msg = f"Expected channel format 'Slot X, Channel Y', got '{self.channel_string}'. Error: {e}"
-            raise ValueError(msg)
+            raise ValueError(msg) from e
 
         wgfmu.connect(self.channel)
-
-    def disconnect(self) -> None:
-        """Disconnect from the device. This function is called only once at the end of the measurement."""
-        wgfmu.disconnect(self.channel)
-        if self.communication_dict and self.communication_dict.get("wgfmu_session_open", False):
-            wgfmu.close_session()
-            self.communication_dict["wgfmu_session_open"] = False
 
     def configure(self) -> None:
         """Configure the device. This function is called every time the device is used in the sequencer."""
@@ -260,10 +249,10 @@ class Device(EmptyDevice):
             self.is_master = False
 
         if self.is_master:
-            wgfmu.execute()
+            self.execute()
             # ensure the measurement is started by waiting for the running state (max 3s)
             start_time = time.time()
-            while not self.is_run_stopped() and time.time() - start_time < 3:
+            while not self.is_run_stopped() and time.time() - start_time < START_TIMEOUT:
                 status, _, _ = wgfmu.get_channel_status(self.channel)
                 if status in (wgfmu.ChannelStatus.RUNNING, wgfmu.ChannelStatus.COMPLETED):
                     break
@@ -277,7 +266,10 @@ class Device(EmptyDevice):
                 break
 
             if elapsed_time > 2 * estimated_total_time:
-                msg = f"Measurement is taking much longer than estimated (elapsed: {elapsed_time:.2f}s, estimated total: {estimated_total_time:.2f}s). Stopping measurement."
+                msg = (
+                    f"Measurement is taking much longer than estimated (elapsed: {elapsed_time:.2f}s, estimated "
+                    f"total: {estimated_total_time:.2f}s). Stopping measurement."
+                )
                 raise RuntimeError(msg)
 
             time.sleep(0.5)
@@ -288,11 +280,11 @@ class Device(EmptyDevice):
             # No measurement events defined, so no results to read
             return
 
-        completed_points, total_points = wgfmu.get_measure_value_size(self.channel)
+        completed_points, _total_points = self.get_measure_value_size(self.channel)
         if completed_points < 1:
             msg = "No measurement points completed. Cannot read results."
             raise RuntimeError(msg)
-        self.measured_timestamps, self.measured_voltages = wgfmu.get_measure_values(self.channel, 0, completed_points)
+        self.measured_timestamps, self.measured_voltages = self.get_measure_values(self.channel, 0, completed_points)
 
     def call(self) -> list[list[float]]:
         """Return the measurement results. Must return as many values as defined in self.variables."""
@@ -300,7 +292,8 @@ class Device(EmptyDevice):
 
     # Helper functions
 
-    def read_csv(self) -> None:
+    # check_driver: ignore DC004 - reads the waveform file, not the instrument
+    def read_csv(self) -> None:  # noqa: C901 - one pass over the sections of the file
         """Read the csv file and extract measurement events, range events, time stamps and voltage values.
 
         The file is ``;``-delimited with up to three sections, identified by their
@@ -331,7 +324,7 @@ class Device(EmptyDevice):
             "10 mA": wgfmu.CurrentMeasurementRange.RANGE_10mA,
         }
 
-        with open(self.csv_file_path, "r", encoding="utf-8") as fh:
+        with Path(self.csv_file_path).open(encoding="utf-8") as fh:
             number_of_header_lines = 0
             section: str | None = None
 
@@ -357,11 +350,13 @@ class Device(EmptyDevice):
                     self.range_events.append((float(start_str), range_map[range_str]))
                 else:  # default to measure-events section for backwards compatibility
                     parts = [p.strip() for p in next_line.split(";")]
-                    if len(parts) < 3:
+                    if len(parts) < MEASURE_EVENT_COLUMNS:
                         msg = f"Measure-event row needs at least 3 columns, got: '{next_line}'."
                         raise ValueError(msg)
                     measure_start, points, interval = parts[0], parts[1], parts[2]
-                    average = parts[3] if len(parts) >= 4 and parts[3] else "0"
+                    average = (
+                        parts[AVERAGING_COLUMN] if len(parts) > AVERAGING_COLUMN and parts[AVERAGING_COLUMN] else "0"
+                    )
                     self.measure_events.append(
                         (float(measure_start), int(points), float(interval), float(average)),
                     )
@@ -375,16 +370,36 @@ class Device(EmptyDevice):
             raise ValueError(msg)
 
         if len(self.time_increments_s) != len(self.voltages):
-            msg = f"Number of time increments ({len(self.time_increments_s)}) does not match number of voltage values ({len(self.voltages)})."
+            msg = (
+                f"Number of time increments ({len(self.time_increments_s)}) does not match number of voltage values "
+                f"({len(self.voltages)})."
+            )
             raise ValueError(msg)
 
     def calculate_repetitions(self) -> int:
         """Calculate the number of repetitions based on the end condition and end value."""
         if self.end_condition == "Repetitions":
             return int(float(self.end_value))
-        elif self.end_condition == "Measurement time in s":  # "Measurement time in s"
+        if self.end_condition == "Measurement time in s":
             pattern_length_s = np.sum(self.time_increments_s)
             count = float(self.end_value) / pattern_length_s  # round up to next integer
             return int(np.ceil(count))
-        else:
-            return 1
+        return 1
+
+    # Communication commands start here. The waveform setup and the status poll call the WGFMU library directly, as
+    # its answers there are library enums.
+
+    @command
+    def execute(self) -> None:
+        """Start the sequences of all connected WGFMU channels."""
+        wgfmu.execute()
+
+    @command(returns=("completed_points", "total_points"), reads="state")
+    def get_measure_value_size(self, channel: Channel) -> tuple[int, int]:
+        """Return the number of completed measurement points and the total number of points of the channel."""
+        return wgfmu.get_measure_value_size(channel)
+
+    @command(returns=("timestamps", "values"), reads="last")
+    def get_measure_values(self, channel: Channel, start_index: int, count: int) -> tuple[list[Seconds], list[float]]:
+        """Return the time stamps and the measured voltages or currents of count points from start_index on."""
+        return wgfmu.get_measure_values(channel, start_index, count)
