@@ -46,16 +46,17 @@ FilterSlot = Literal[1, 2, 3, 4]
 FilterChoice = Literal["Auto", 1, 2, 3, 4]
 Slot = Annotated[FilterSlot, Selector()]
 
+FILTERS: dict[int, tuple[float, float]] = {
+    1: (200.0, 400.0),
+    2: (400.0, 700.0),
+    3: (700.0, 1100.0),
+    4: (1100.0, 1500.0),
+}
+"""Filter slot -> (lowest, highest) wavelength in nm it covers."""
+
 
 class Device(EmptyDevice):
-    """Driver for the Simulation Driver."""
-
-    FILTER: dict[int, tuple[float, float]] = {
-        1: (200.0, 400.0),  # Filter 1
-        2: (400.0, 700.0),  # Filter 2
-        3: (700.0, 1100.0), # Filter 3
-        4: (1100.0, 1500.0),# Filter
-    }
+    """Simulated monochromator with four filters."""
 
     def __init__(self) -> None:
         """Initialize the driver class and the instrument parameters."""
@@ -88,7 +89,7 @@ class Device(EmptyDevice):
         del parameters
         return {
             "SweepMode": list(self.sweep_mode_units.keys()),
-            "Filter": ["Auto"] + list(self.FILTER.keys()),
+            "Filter": ["Auto", *FILTERS],
         }
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
@@ -108,7 +109,8 @@ class Device(EmptyDevice):
             self.current_filter = int(self.filter_mode)
 
         if not self._wavelength_is_in_filter_range(wavelength_nm, self.current_filter):
-            raise ValueError(f"Wavelength {wavelength_nm:.2f} nm is out of range for filter {self.current_filter}.")
+            msg = f"Wavelength {wavelength_nm:.2f} nm is out of range for filter {self.current_filter}."
+            raise ValueError(msg)
 
     def call(self) -> list[float | int]:
         """Return the measurement results. Must return as many values as defined in self.variables."""
@@ -128,17 +130,19 @@ class Device(EmptyDevice):
 
     def _auto_select_filter(self, wavelength_nm: float) -> int:
         """Return the filter slot for *wavelength_nm* using the default switching wavelengths."""
-        for slot, (low, high) in self.FILTER.items():
+        for slot, (low, high) in FILTERS.items():
             if low <= wavelength_nm <= high:
                 return slot
 
-        raise ValueError(f"No filter available for wavelength {wavelength_nm:.2f} nm.")
+        msg = f"No filter available for wavelength {wavelength_nm:.2f} nm."
+        raise ValueError(msg)
 
     def _wavelength_is_in_filter_range(self, wavelength_nm: float, filter_slot: int) -> bool:
         """Check if the given wavelength is within the range of the given filter slot."""
-        if filter_slot not in self.FILTER:
-            raise ValueError(f"Invalid filter slot: {filter_slot}")
-        low, high = self.FILTER[filter_slot]
+        if filter_slot not in FILTERS:
+            msg = f"Invalid filter slot {filter_slot}. Must be one of {list(FILTERS)}."
+            raise ValueError(msg)
+        low, high = FILTERS[filter_slot]
         return low <= wavelength_nm <= high
 
     """Communication commands, used e.g. by the SweepMe! Instrument Control.
@@ -186,15 +190,15 @@ class Device(EmptyDevice):
         """Return the filter setting: "Auto" or the fixed filter slot."""
         if self.filter_mode == "Auto":
             return "Auto"
-        return int(self.filter_mode)  # type: ignore[return-value]  # one of the FILTER keys
+        return int(self.filter_mode)  # type: ignore[return-value]  # one of the FILTERS keys
 
     @command(returns=("active_filter",), reads="state")
     def get_active_filter(self) -> FilterSlot:
         """Return the filter slot that is in the beam."""
-        return self.current_filter  # type: ignore[return-value]  # one of the FILTER keys
+        return self.current_filter  # type: ignore[return-value]  # one of the FILTERS keys
 
     @command(returns=("lowest_wavelength", "highest_wavelength"), reads="state")
     def get_filter_range(self, slot: Slot) -> tuple[Nanometers, Nanometers]:
         """Return (lowest wavelength in nm, highest wavelength in nm) of a filter slot."""
-        low, high = self.FILTER[slot]
+        low, high = FILTERS[slot]
         return float(low), float(high)
