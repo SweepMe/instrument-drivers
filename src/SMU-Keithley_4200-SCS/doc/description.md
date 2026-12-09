@@ -39,7 +39,8 @@ with the differences listed under "List mode via KXCI".
 #### Compliance warning
 
 In KXCI mode, the driver writes a warning to the Debug widget at every measurement point at which the SMU channel is
-in compliance. To turn it off, set `WARN_ON_COMPLIANCE = False` at the top of `main.py`.
+in compliance. A list sweep does not report compliance. To turn the warning off, set `WARN_ON_COMPLIANCE = False` at
+the top of `main.py`.
 
 #### Pulse mode
 
@@ -66,6 +67,8 @@ and switches back to user mode for the next branch. The differences to the LPTli
 
 - At most 4096 points per list.
 - The delay is one value for all points, from 0 to 6.553 s. A list of delays is not supported.
+- The hold time of SweepMe! does not settle the list values, as they are sourced only when the list sweep starts. Use
+  the delay as the settling time of every point, including the first.
 - All installed SMUs take part in a KXCI test: SMUs that are not used in the branch of the list sweep are switched off.
 - At most 6 quantities are measured. With up to 3 channels, voltage and current of every channel are measured. With 4
   channels, the measured quantity of every channel (the current of a voltage source, the voltage of a current source)

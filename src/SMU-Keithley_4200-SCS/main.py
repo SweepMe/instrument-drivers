@@ -700,10 +700,11 @@ class Device(EmptyDevice):
         """Convert the GUI values and check them together with the selected channel and port."""
         self.check_test_parameter()
         self.compliance = float(self.protection)
-        self.average_count = int(float(self.averages))
-        if self.average_count < 1:
-            msg = f"Average must be at least 1, not {self.averages}."
+        averages = float(self.averages)
+        if averages < 1 or not averages.is_integer():
+            msg = f"Average must be a whole number of at least 1, not {self.averages}."
             raise ValueError(msg)
+        self.average_count = int(averages)
         if self.current_range not in CURRENT_RANGES:
             msg = f"Range '{self.current_range}' is not supported. Choose one of {', '.join(CURRENT_RANGES)}."
             raise ValueError(msg)
@@ -797,25 +798,10 @@ class Device(EmptyDevice):
     def handle_list_sweep_parameter(self, parameter: dict[str, Any]) -> None:
         """Create the list sweep values and delays from the list sweep parameters."""
         list_sweep_type = parameter.get("ListSweepType", "Sweep")
+        dual = parameter.get("ListSweepDual", False)
 
         if list_sweep_type == "Sweep":
-            start = float(parameter.get("ListSweepStart", 0.0))
-            end = float(parameter.get("ListSweepEnd", 1.0))
-
-            step_points_type = parameter.get("ListSweepStepPointsType", "Step width:")
-            step_points_value = float(parameter.get("ListSweepStepPointsValue", 0.1))
-
-            if step_points_type == "Step width:":
-                # Round away the float error that arange accumulates, e.g. 8.7e-19 instead of 0
-                list_sweep_values = np.round(np.arange(start, end, step_points_value), 15)
-                list_sweep_values = np.append(list_sweep_values, end)  # include the end value
-            elif step_points_type == "Points (lin.):":
-                list_sweep_values = np.linspace(start, end, int(step_points_value))
-            elif step_points_type == "Points (log.):":
-                list_sweep_values = np.logspace(np.log10(start), np.log10(end), int(step_points_value))
-            else:
-                msg = f"Unknown step points type '{step_points_type}'."
-                raise ValueError(msg)
+            list_sweep_values = self._create_range_sweep_values(parameter, dual)
 
         elif list_sweep_type == "Custom":
             custom_values = parameter.get("ListSweepCustomValues", "")
@@ -831,7 +817,7 @@ class Device(EmptyDevice):
             raise ValueError(msg)
 
         # Add the returning values in reverse order to the list
-        if parameter.get("ListSweepDual", False):
+        if dual:
             list_sweep_values = np.append(list_sweep_values, list_sweep_values[::-1])
 
         self.list_sweep_values = list_sweep_values.tolist()
@@ -845,6 +831,44 @@ class Device(EmptyDevice):
         else:
             self.list_delay_single = float(delay_values)
             self.list_delay_list = []
+
+    def _create_range_sweep_values(self, parameter: dict[str, Any], dual: bool) -> np.ndarray:
+        """Return the values of a list sweep from start to end, by step width or by a number of points.
+
+        The number of points is checked against the KXCI limit before the values are created, including the appended end
+        value and the return of a dual sweep.
+        """
+        start = float(parameter.get("ListSweepStart", 0.0))
+        end = float(parameter.get("ListSweepEnd", 1.0))
+        step_points_type = parameter.get("ListSweepStepPointsType", "Step width:")
+        step_points_value = float(parameter.get("ListSweepStepPointsValue", 0.1))
+
+        if step_points_type == "Step width:":
+            if step_points_value == 0 or (end - start) * step_points_value < 0:
+                msg = f"The step width {step_points_value} does not lead from {start} to {end}."
+                raise ValueError(msg)
+            # arange creates ceil((end - start) / step) values, and the end value is appended
+            point_count = max(int(np.ceil((end - start) / step_points_value)), 0) + 1
+            self._check_kxci_list_length(point_count * 2 if dual else point_count)
+            # Round away the float error that arange accumulates, e.g. 8.7e-19 instead of 0
+            values = np.round(np.arange(start, end, step_points_value), 15)
+            return np.append(values, end)  # include the end value
+
+        if step_points_type in ("Points (lin.):", "Points (log.):"):
+            point_count = int(step_points_value)
+            self._check_kxci_list_length(point_count * 2 if dual else point_count)
+            if step_points_type == "Points (lin.):":
+                return np.linspace(start, end, point_count)
+            return np.logspace(np.log10(start), np.log10(end), point_count)
+
+        msg = f"Unknown step points type '{step_points_type}'."
+        raise ValueError(msg)
+
+    def _check_kxci_list_length(self, point_count: int) -> None:
+        """Refuse a KXCI list sweep with more points than KXCI accepts, before its values are created."""
+        if self.command_set == "US" and point_count > KXCI_MAX_LIST_POINTS:
+            msg = f"A list sweep via KXCI can have at most {KXCI_MAX_LIST_POINTS} points, not {point_count}."
+            raise ValueError(msg)
 
     def configure_lptlib(self) -> None:
         """Set compliance, integration and current range with LPTlib."""
@@ -1008,7 +1032,9 @@ class Device(EmptyDevice):
         for channel, setup in receivers.items():
             self.set_kxci_constant_source(channel, setup["source"], setup["value"], setup["compliance"])
         self.set_kxci_sweep_delay(self.list_delay_single)
-        self.set_kxci_sweep_hold_time(0.0)  # the hold time of SweepMe! already ran before measure()
+        # The list values are sourced only when the test starts in measure(), so the hold time of SweepMe! does not
+        # settle them; the sweep delay is the settling time of every point, including the first
+        self.set_kxci_sweep_hold_time(0.0)
 
         # Measurement setup page: list display mode and the measured functions. LI accepts at most 6 names, so the
         # measured quantities come first; a sourced quantity that does not fit is returned as its set value.
@@ -1093,9 +1119,11 @@ class Device(EmptyDevice):
         channel = self.card_name[-1]
         for timestamp_name in (f"CH{channel}T", self._kxci_measured_name() + "T"):
             try:
-                return self.get_kxci_readings(timestamp_name)
+                time_stamps = self.get_kxci_readings(timestamp_name)
             except ValueError:
                 continue
+            if len(time_stamps) == list_length:
+                return time_stamps
 
         debug("Warning: KXCI returned no time stamps for the list sweep. Returning NaN instead.")
         return [float("nan")] * list_length
@@ -1106,8 +1134,16 @@ class Device(EmptyDevice):
         return f"I{channel}" if self.source == "Voltage in V" else f"V{channel}"
 
     def _kxci_fixed_source_range(self) -> float:
-        """Return the fixed source range in A for a current source with a 'Fixed' range, else 0 (auto range)."""
-        if self.source == "Current in A" and self.current_range.startswith("Fixed"):
+        """Return the fixed source range in A for a current source with a 'Fixed' range KXCI has, else 0 (auto range).
+
+        A fixed range KXCI does not have (below 100 nA) falls back to auto range, as in configure_kxci().
+        """
+        range_name = self.current_range.removeprefix("Fixed").strip()
+        if (
+            self.source == "Current in A"
+            and self.current_range.startswith("Fixed")
+            and range_name in KXCI_CURRENT_RANGE_INDEX
+        ):
             return float(CURRENT_RANGES[self.current_range])
         return 0.0
 
