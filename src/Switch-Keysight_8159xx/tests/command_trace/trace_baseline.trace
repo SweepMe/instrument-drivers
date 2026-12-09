@@ -1,0 +1,38 @@
+# driver: Switch-Keysight_8159xx
+# parameter: Channel = '1'
+# parameter: Slot = '2'
+# parameter: SweepMode = 'Route'
+# parameter: Route = 'A:1'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::20::INSTR'
+# parameter: Device = 'Switch-Keysight_8159xx'
+parameters	O	variables=['Route']
+parameters	O	units=['']
+configure	W	:ROUT2:CHAN1:CONF?
+configure	R	A,A;1,4
+configure	W	:ROUT2:CHAN1?
+configure	R	1
+configure	W	:ROUT2:CHAN1 A,1
+configure	W	*OPC?
+configure	R	1
+p1.apply	W	:ROUT2:CHAN1?
+p1.apply	R	A,1
+p1.apply	W	:ROUT2:CHAN1 A,3
+p1.apply	W	*OPC?
+p1.apply	R	1
+p1.call	W	:ROUT2:CHAN1?
+p1.call	R	A,3
+p1.call	V	['A,3']
+p2.apply	W	:ROUT2:CHAN1?
+p2.apply	R	A,3
+p2.apply	W	*OPC?
+p2.apply	R	1
+p2.call	W	:ROUT2:CHAN1?
+p2.call	R	A,3
+p2.call	V	['A,3']

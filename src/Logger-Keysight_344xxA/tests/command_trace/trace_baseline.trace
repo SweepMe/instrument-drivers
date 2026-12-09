@@ -1,0 +1,49 @@
+# driver: Logger-Keysight_344xxA
+# parameter: Mode = 'Voltage DC'
+# parameter: Sampling Mode = True
+# parameter: NPLC = '0.001 (34411A/34465/34470)'
+# parameter: Range = '10 V'
+# parameter: Trigger Source = 'INT'
+# parameter: Trigger Delay in s = 0.0
+# parameter: Auto-Zero = 'On'
+# parameter: Display = 'Off'
+# parameter: Beep = 'Off'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Sampling Time in s = 0.001
+# parameter: Sample Count = 5
+# parameter: Pre-Trigger Samples = 2
+# parameter: Trigger Level = 0.5
+# parameter: Trigger Slope = 'NEG'
+# parameter: Port = 'USB0::0x2A8D::0x0101::MY12345678::INSTR'
+# parameter: Device = 'Logger-Keysight_344xxA'
+# parameter:   = None
+parameters	O	variables=['Time', 'Voltage DC']
+parameters	O	units=['s', 'V']
+port	P	timeout=6
+initialize	W	STAT:PRES
+initialize	W	*IDN?
+initialize	R	Keysight Technologies,34465A,MY12345678,A.02.14-02.40-02.14-00.49-03-01
+initialize	W	*CLS
+initialize	W	SYST:BEEP:STAT OFF
+configure	W	CONF:VOLT:DC 10
+configure	W	:SENS:VOLT:DC:NPLC 0.001
+configure	W	TRIG:SOUR INT
+configure	W	TRIG:LEV 0.5
+configure	W	TRIG:SLOP NEG
+configure	W	TRIG:DEL 0.0
+configure	W	:SENS:VOLT:DC:ZERO:AUTO ON
+configure	W	:DISP:STAT 0
+configure	W	SAMP:SOUR TIM
+configure	W	SAMP:TIM 0.001
+configure	W	SAMP:COUN 5
+configure	W	SAMP:COUN:PRET 2
+configure	W	:CALC:TRAN:HIST 0;:CALC:AVER 0;:CALC:TCH 0
+p1.measure	W	INIT
+p1.call	W	DATA:REMove? 5,WAIT
+p1.call	R	+1.0E-01,+2.0E-01,+3.0E-01,+4.0E-01,+5.0E-01
+p1.call	V	[[0, 0.001, 0.002, 0.003, 0.004], [0.1, 0.2, 0.3, 0.4, 0.5]]
+unconfigure	W	:DISP:STAT 1
+deinitialize	W	SYST:BEEP:STAT ON

@@ -1,0 +1,60 @@
+# driver: Signal-Keysight_B1500-WGFMU
+# parameter: SweepMode = 'None'
+# parameter: Waveform = 'Custom'
+# parameter: Channel = 'Slot 1, Channel 1'
+# parameter: PeriodFrequency = 'Repetitions'
+# parameter: PeriodFrequencyValue = 2
+# parameter: AmplitudeHiLevel = 'Amplitude in V'
+# parameter: AmplitudeHiLevelValue = 2.0
+# parameter: OperationMode = 'Measure Current'
+# parameter: ArbitraryWaveformFile = 'examples/example_sequence.csv'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OffsetLoLevel = 'Offset in V'
+# parameter: OffsetLoLevelValue = '0.0'
+# parameter: DelayPhase = 'Phase in deg'
+# parameter: DelayPhaseValue = '0'
+# parameter: DutyCyclePulseWidth = 'Duty cycle in %'
+# parameter: DutyCyclePulseWidthValue = '50'
+# parameter: NumberSteps = ''
+# parameter: RiseTime = ''
+# parameter: FallTime = ''
+# parameter: TimeConstant = ''
+# parameter: Impedance = 'Not supported'
+# parameter: Trigger = 'Not supported'
+# parameter: ALC = False
+# parameter: PowerLimitUnit = 'Power limit in dBm'
+# parameter: PowerLimit = ''
+# parameter: BurstShowHide = False
+# parameter: BurstSignalRepetitions = ''
+# parameter: BurstDelay = ''
+# parameter: BurstRepetitions = ''
+# parameter: Port = 'GPIB0::17::INSTR'
+# parameter: Device = 'Signal-Keysight_B1500-WGFMU'
+parameters	O	variables=['Timestamp', 'Current']
+parameters	O	units=['s', 'A']
+initialize	C	wgfmu.load_dll()
+initialize	C	wgfmu.open_session('GPIB0::17::INSTR')
+initialize	C	wgfmu.initialize()
+initialize	C	wgfmu.clear()
+initialize	C	wgfmu.create_channel_id(1, 1)
+initialize	C	wgfmu.connect(101)
+configure	C	wgfmu.create_pattern('sweepme_pattern_101', 0)
+configure	C	wgfmu.add_vector_array('sweepme_pattern_101', time_values=[0.001, 0.001, 0.001], voltage_values=[2, 2, 0])
+configure	C	wgfmu.add_sequence(101, 'sweepme_pattern_101', count=2)
+configure	C	wgfmu.set_operation_mode(101, wgfmu.OperationMode.FASTIV)
+configure	C	wgfmu.set_measure_mode(101, 'Current')
+configure	C	wgfmu.set_measure_event('sweepme_pattern_101', event='Event_101_0', start_time=0.001, points=10, interval=1e-05, average=0, mode='average')
+configure	C	wgfmu.set_measure_event('sweepme_pattern_101', event='Event_101_1', start_time=0.002, points=2, interval=1e-05, average=0, mode='average')
+configure	C	wgfmu.set_range_event('sweepme_pattern_101', event='Range_101_0', start_time=0, range=wgfmu.CurrentMeasurementRange.RANGE_1uA)
+p1.measure	C	wgfmu.execute()
+p1.measure	C	wgfmu.get_channel_status(101)
+p1.request_result	C	wgfmu.get_channel_status(101)
+p1.read_result	C	wgfmu.get_measure_value_size(101)
+p1.read_result	C	wgfmu.get_measure_values(101, 0, 12)
+p1.call	V	[[0.001, 0.00101, 0.00102, 0.00103, 0.00104, 0.00105, 0.00106, 0.00107, 0.00108, 0.00109, 0.0011, 0.00111], [0, 1e-06, 2e-06, 3e-06, 4e-06, 5e-06, 6e-06, 7e-06, 8e-06, 9e-06, 1e-05, 1.1e-05]]
+disconnect	C	wgfmu.disconnect(101)
+disconnect	C	wgfmu.close_session()

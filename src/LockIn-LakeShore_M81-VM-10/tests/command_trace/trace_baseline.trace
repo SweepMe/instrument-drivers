@@ -1,0 +1,83 @@
+# driver: LockIn-LakeShore_M81-VM-10
+# parameter: SweepMode = 'None'
+# parameter: Channel = 'M2'
+# parameter: Source = 'S1'
+# parameter: Input = 'A-B'
+# parameter: Coupling = 'AC'
+# parameter: Sensitivity = '100 mV'
+# parameter: TimeConstant = '0.1 (edit)'
+# parameter: Slope = '6 dB/oct (output filter)'
+# parameter: WaitTimeConstants = 'Auto'
+# parameter: Averaging reference cycles = 10
+# parameter: Reserve = 'Highest reserve'
+# parameter: Filter1 = 'High pass digital filter ON'
+# parameter: Lock-In harmonic = 1
+# parameter: Reference phase shift in degrees = 'As is'
+# parameter: Resistance source = 'S1'
+# parameter:  = None
+# parameter: Turn off LED = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: OscillatorFrequency = ''
+# parameter: OscillatorAmplitude = ''
+# parameter: Ground = ''
+# parameter: BiasVoltage = ''
+# parameter: Gain = ''
+# parameter: LowPassFilter = '10 kHz, 6 dB/oct'
+# parameter: HighPassFilter = '10 Hz, 12 dB/oct'
+# parameter: Filter2 = ''
+# parameter: Channel1 = ''
+# parameter: Channel2 = ''
+# parameter: Port = 'GPIB0::31::INSTR'
+# parameter: Device = 'LockIn-LakeShore_M81-VM-10'
+parameters	O	variables=['X', 'Y', 'Magnitude', 'Phase', 'Frequency', 'Lock-In DC', 'Resistance In-Phase', 'Resistance Quadrature', ... 10 items, sha256 720e06eee03b]
+parameters	O	units=['V', 'V', 'V', '°', 'Hz', 'V', 'Ohm', 'Ohm', ... 10 items, sha256 4c54d4a805b6]
+port	P	SOCKET_EOLread='\\n'
+port	P	SOCKET_EOLwrite='\\n'
+port	P	TCPIP_EOLread='\\n'
+port	P	TCPIP_EOLwrite='\\n'
+port	P	baudrate=921600
+port	P	timeout=15
+initialize	W	SENSe2:MODel?
+initialize	R	VM-10
+initialize	W	SENSe2:LIA:DPHase?
+initialize	R	12.5
+initialize	W	SENSe2:PRESet
+configure	W	SENSe2:MODE LIA
+configure	W	SENSe2:CONFiguration AB
+configure	W	SENSe2:COUPling AC
+configure	W	SENSe2:FILTer:STATe 1
+configure	W	SENSe2:FILTer:OPTimization REServe
+configure	W	SENSe2:FILTer:LPASs:FREQuency F10000
+configure	W	SENSe2:FILTer:LPASs:ATTenuation R6
+configure	W	SENSe2:FILTer:HPASs:FREQuency F10
+configure	W	SENSe2:FILTer:HPASs:ATTenuation R12
+configure	W	SENSe2:VOLTage:RANGe:AUTO 0
+configure	W	SENSe2:VOLTage:RANGe 0.1
+configure	W	SENSe2:LIA:LPASs 1
+configure	W	SENSe2:LIA:TIMEconstant 0.1
+configure	W	SENSe2:LIA:ROLLoff R6
+configure	W	CALCulate:SENSe2:RESistance:SOURce S1
+configure	W	SENSe2:LIA:RSOurce S1
+configure	W	SENSe2:LIA:DHARmonic 1
+configure	W	SENSe2:LIA:AVERage 1
+configure	W	SENSe2:LIA:REFerence:CYCLes 10
+configure	W	SENSe2:LIA:DPHase 12.5
+configure	W	SENSe2:DIGital:FILTer:HPASs 1
+configure	W	SENSe2:DMODe 0
+p1.measure	W	FETCh:MULTiple? MX,2,MY,2,MR,2,MTHeta,2,MRFRequency,2,MSETtling,2
+p1.read_result	R	1.0e-3,2.0e-4,1.02e-3,11.3,1000.0,0
+p1.read_result	W	FETCh:SENSe2:LIA:DC?
+p1.read_result	R	3e-6
+p1.read_result	W	CALCulate:SENSe2:RESistance:INPHase?
+p1.read_result	R	9.91e37
+p1.read_result	W	CALCulate:SENSe2:RESistance:QUADrature?
+p1.read_result	R	9.91e37
+p1.read_result	W	CALCulate:SENSe2:RESistance:MAGNitude?
+p1.read_result	R	9.91e37
+p1.read_result	W	CALCulate:SENSe2:RESistance:PHASe?
+p1.read_result	R	9.91e37
+p1.call	V	[0.001, 0.0002, 0.00102, 11.3, 1000, 3e-06, nan, nan, nan, nan]

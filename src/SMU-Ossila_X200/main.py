@@ -29,15 +29,29 @@
 # * Module: SMU
 # * Instrument: Ossila X200
 
+"""SweepMe! driver for the source measure channels of the Ossila X200."""
+
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
+
+from pysweepme.commands import Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
-import time
+
+# What the communication commands take and answer
+Channel = Annotated[Literal["smu1", "smu2"], Selector()]
+Volts = Annotated[float, Unit("V")]
+Amperes = Annotated[float, Unit("A")]
+CurrentRangeIndex = Annotated[int, Range(1, 5)]
+OversampleRateIndex = Annotated[int, Range(0, 19)]
 
 
 class Device(EmptyDevice):
     """Driver for the Ossila X200."""
+
+    # Highest and lowest current range index: index 1 is the 200 mA range, index 5 the 20 µA range
+    HIGHEST_RANGE_INDEX = 1
+    LOWEST_RANGE_INDEX = 5
 
     def __init__(self) -> None:
         """Initialize the driver class and the instrument parameters."""
@@ -59,8 +73,11 @@ class Device(EmptyDevice):
         self.channel = "smu1"  # or smu2
 
         # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        """Parameters as received from the graphical user interface, never converted in place."""
         self.sweep_mode: str = "None"
         self.compliance: float = 1e-3  # in A
+        self.range_option: str = "Auto"
 
         self.speed_dict = {
             "64": 0,
@@ -111,85 +128,87 @@ class Device(EmptyDevice):
         """Determine the new GUI parameters of the driver depending on the current parameters."""
         del parameters
         return {
-            "SweepMode": ['None', 'Voltage in V'],
+            "SweepMode": ["None", "Voltage in V"],
             "Channel": ["SMU1", "SMU2"],
             "Compliance": 1e-3,  # always in A
             "Average": 1,
             "Speed": list(self.speed_dict.keys()),
             "Range": list(self.current_ranges.keys()),
-            # "RangeVoltage": list(self.voltage_ranges.keys()),  # no command found to set the voltage range, so we keep it fixed for now
+            # No 'RangeVoltage' field with self.voltage_ranges: no command was found to set the voltage range
             "ADC 2x Mode": False,
             "High impedance mode": False,
         }
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Receive the values of the GUI parameters that were set by the user in the SweepMe! GUI."""
+        self.gui_parameters = parameters
         self.port_string = parameters.get("Port", "")
         self.sweep_mode = parameters.get("SweepMode", "None")
         self.channel = parameters.get("Channel", "SMU1").lower()
-        self.average = parameters.get("Average", 1)
 
         self.speed = self.speed_dict.get(parameters.get("Speed", "64"), 0)
         if parameters.get("ADC 2x Mode", False):
             self.speed += 10  # if ADC 2x mode is enabled, add 10 to the OSR index according to the manual
 
-        self.current_range_index = self.current_ranges.get(parameters.get("Range", "200 mA"),
-                                                           -1)  # if the range is invalid, use an invalid index to raise an error later
-        if self.current_range_index in (0, "0"):  # auto range is enabled if the index is 0
+        self.range_option = parameters.get("Range", "200 mA")
+        # An unknown range gets an invalid index, which is refused in configure
+        self.current_range_index = self.current_ranges.get(self.range_option, -1)
+        if self.current_range_index == 0:  # auto range is enabled if the index is 0
             self.auto_range = True
-            self.current_range_index = 1
+            self.current_range_index = self.HIGHEST_RANGE_INDEX
         else:
             self.auto_range = False
-
-        # self.voltage_range_index = self.voltage_ranges.get(parameters.get("RangeVoltage", "333 µV precision (Sourcing mode)"), 0)
-        self.compliance = parameters.get("Compliance", "1e-3")
 
         self.high_impedance_mode = parameters.get("High impedance mode", False)
 
     def initialize(self) -> None:
         """Initialize the device. This function is called only once at the start of the measurement."""
-        # Do not call 'reset' here, because it performs a hard reset of the device which also disconnects the communication
-        # self.port.write("reset")
+        # Do not call 'reset' here, because it performs a hard reset of the device which also disconnects the
+        # communication.
 
     def configure(self) -> None:
         """Configure the device. This function is called every time the device is used in the sequencer."""
         if self.channel not in ["smu1", "smu2"]:
-            raise ValueError(f"Invalid channel: {self.channel}. Must be 'SMU1' or 'SMU2'.")
-
-        try:
-            self.average = int(self.average)
-        except ValueError:
-            msg = f"Invalid value for Average: {self.average}. Must be an integer."
+            msg = f"Invalid channel: {self.channel}. Must be 'SMU1' or 'SMU2'."
             raise ValueError(msg)
-        self.set_average(self.average)
 
-        self.set_oversample_rate(self.speed)
+        average = self.gui_parameters.get("Average", 1)
+        try:
+            self.average = int(average)
+        except ValueError as e:
+            msg = f"Invalid value for Average: {average}. Must be an integer."
+            raise ValueError(msg) from e
+        self.set_average(self.channel, self.average)
+
+        self.set_oversample_rate(self.channel, self.speed)
+
+        if self.current_range_index == -1:
+            msg = f"Invalid current Range: {self.range_option}. Use one of {', '.join(self.current_ranges)}."
+            raise ValueError(msg)
 
         if self.auto_range:
-            self.current_range_index = 1  # start with the highest range for auto-ranging
+            self.current_range_index = self.HIGHEST_RANGE_INDEX  # start with the highest range for auto-ranging
 
-        self.set_current_range(self.current_range_index)
+        self.set_current_range(self.channel, self.current_range_index)
 
         if self.sweep_mode.startswith("Voltage"):
+            compliance = self.gui_parameters.get("Compliance", "1e-3")
             try:
-                self.compliance = float(self.compliance)
-            except ValueError:
-                msg = f"Invalid value for Compliance: {self.compliance}. Must be a number."
-                raise ValueError(msg)
-            self.set_current_limit(self.compliance)
+                self.compliance = float(compliance)
+            except ValueError as e:
+                msg = f"Invalid value for Compliance: {compliance}. Must be a number."
+                raise ValueError(msg) from e
+            self.set_current_limit(self.channel, self.compliance)
 
-        if self.high_impedance_mode:
-            self.port.write(f"{self.channel} set hiz 1")
-        else:
-            self.port.write(f"{self.channel} set hiz 0")
+        self.set_high_impedance(self.channel, self.high_impedance_mode)
 
     def poweron(self) -> None:
         """Enable the device."""
-        self.port.write(f"{self.channel} set enabled 1")
+        self.set_output(self.channel, True)
 
     def poweroff(self) -> None:
         """Disable the device."""
-        self.port.write(f"{self.channel} set enabled 0")
+        self.set_output(self.channel, False)
 
     def apply(self) -> None:
         """'apply' is used to set the new setvalue that is always available as 'self.value'."""
@@ -198,27 +217,30 @@ class Device(EmptyDevice):
                 # In auto range mode, the current range is updated in call() based on the measured current
                 # We need to check if the current range should be increased for the new voltage
                 while not self.is_run_stopped():
-                    self.set_voltage(float(self.value))
-                    if self.has_error():
+                    self.set_voltage(self.channel, float(self.value))
+                    if self.has_error(self.channel):
                         # range is too low, increase it
-                        if self.current_range_index > 1:
+                        if self.current_range_index > self.HIGHEST_RANGE_INDEX:
                             self.current_range_index -= 1  # go to next higher range
-                            self.set_current_range(self.current_range_index)
+                            self.set_current_range(self.channel, self.current_range_index)
                             continue  # try to set the voltage again with the new range
-                        else:
-                            # maximum range is reached. this case should be very rare, as the voltage limit is already
-                            # handled by the voltage limit/compliance settings, but we handle it just in case.
-                            msg = (f"Voltage {self.value} V could not be set even in the highest current range. Please "
-                                   f"check if the voltage limit is set correctly and if the device is working properly.")
-                            raise ValueError(msg)
+                        # maximum range is reached. this case should be very rare, as the voltage limit is already
+                        # handled by the voltage limit/compliance settings, but we handle it just in case.
+                        msg = (
+                            f"Voltage {self.value} V could not be set even in the highest current range. Please "
+                            "check if the voltage limit is set correctly and if the device is working properly."
+                        )
+                        raise ValueError(msg)
                     # no error raised, the voltage was successfully set, break the loop
                     break
 
             else:  # not auto range, just set the voltage and check if it was successful
-                self.set_voltage(float(self.value))
-                if self.has_error():
-                    msg = (f"Device is in error state, likely because the current range is set too low for the set "
-                           f"voltage. Please increase the current range.")
+                self.set_voltage(self.channel, float(self.value))
+                if self.has_error(self.channel):
+                    msg = (
+                        "Device is in error state, likely because the current range is set too low for the set "
+                        "voltage. Please increase the current range."
+                    )
                     raise ValueError(msg)
 
     def call(self) -> list:
@@ -227,96 +249,97 @@ class Device(EmptyDevice):
             voltage, current = float("nan"), float("nan")  # initialize with NaN values
             while not self.is_run_stopped():
                 try:
-                    voltage, current = self.get_voltage_and_current()
+                    voltage, current = self.get_voltage_and_current(self.channel)
                 except ValueError:  # current range is set too low
-                    if self.current_range_index > 1:
+                    if self.current_range_index > self.HIGHEST_RANGE_INDEX:
                         self.current_range_index -= 1  # go to next higher range
-                        self.set_current_range(self.current_range_index)
+                        self.set_current_range(self.channel, self.current_range_index)
                         continue  # try to measure again with the new range
-                    else:
-                        # the maximum range is reached, return NaN
-                        break
+                    # the maximum range is reached, return NaN
+                    break
 
                 # voltage and current were successfully measured, check if they are below 10% of the current range
                 if abs(current) < 0.1 * self.current_range_limits[self.current_range_index]:
-                    if self.current_range_index < 5:
+                    if self.current_range_index < self.LOWEST_RANGE_INDEX:
                         self.current_range_index += 1  # go to next lower range to increase accuracy
-                        self.set_current_range(self.current_range_index)
+                        self.set_current_range(self.channel, self.current_range_index)
                         continue  # try to measure again with the new range
-                    else:
-                        # the minimum range is reached, return the measured values
-                        break
+                    # the minimum range is reached, return the measured values
+                    break
 
                 # otherwise the current range is correct
                 break
         else:
-            voltage, current = self.get_voltage_and_current()
+            voltage, current = self.get_voltage_and_current(self.channel)
 
         return [voltage, current]
 
-    def get_voltage_and_current(self) -> tuple[float, float]:
-        """Get the voltage and current measurement results as a tuple."""
-        response = self.port.query(f"{self.channel} measure 1")
+    # Communication commands start here
 
-        try:
-            voltage, current = response.strip("[]").split(",")
-            voltage = float(voltage)
-            current = float(current)
-        except ValueError as e:
-            msg = f"Invalid response from the device: {response}. Expected format: '[voltage,current]'. Error: {e}"
-            raise ValueError(msg)
-
-        return voltage, current
-
-    def set_average(self, average: int) -> None:
-        """Set the average value for the measurement."""
-        self.port.write(f"{self.channel} set filter {average}")
-
-    def set_current_limit(self, current_limit: float) -> None:
-        """Set the positive and negative current limit (compliance) in A for the measurement. Default: 0.225 A."""
-        self.port.write(f"{self.channel} set limiti {current_limit}")
-
-    def set_voltage_limit(self, voltage_limit: float) -> None:
-        """Set the positive and negative voltage limit (compliance) in V for the measurement. Default: 200 V."""
-        self.port.write(f"{self.channel} set limitv {voltage_limit}")
-
-    def set_current_range(self, measure_range_index: int) -> None:
-        """Set the current range index for the measurement, which determines maximum measurable current, accuracy, and
-        resolution. The range index can be 1-5. See manual 5.2.4 for reference.
-        """
-        if not (1 <= measure_range_index <= 5):
-            msg = f"Invalid index value for current Range: {measure_range_index}. Must be an integer between 1 and 5."
-            raise ValueError(msg)
-
-        self.port.write(f"{self.channel} set range {measure_range_index}")
-        # Query the range to ensure that the device has switched to the new range before continuing
-        _ = self.port.query(f"{self.channel} get range")
-
-    def set_oversample_rate(self, oversample_rate_index: int) -> None:
-        """Set the oversample rate for the measurement. The OSR index can be 0-19. See manual 5.2.2 for reference."""
-        try:
-            oversample_rate_index = int(oversample_rate_index)
-        except ValueError:
-            msg = f"Invalid value for Speed: {oversample_rate_index}. Must be an integer between 0 and 19."
-            raise ValueError(msg)
-
-        if not (0 <= oversample_rate_index <= 19):
-            msg = f"Invalid value for Speed: {oversample_rate_index}. Must be an integer between 0 and 19."
-            raise ValueError(msg)
-
-        self.port.write(f"{self.channel} set osr {oversample_rate_index}")
-
-    def set_voltage(self, voltage: float) -> None:
-        """Set the output voltage."""
-        self.port.write(f"{self.channel} set voltage {voltage}")
-
-    def has_error(self) -> bool:
-        """Check if the device is in error state."""
-        err = self.port.query(f"{self.channel} get error")
-        if "true" in err.lower():
-            return True
-        return False
-
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Get the device identification."""
         return self.port.query("version")
+
+    @command(returns=("voltage", "current"))
+    def get_voltage_and_current(self, channel: Channel) -> tuple[Volts, Amperes]:
+        """Measure voltage and current of the channel."""
+        response = self.port.query(f"{channel} measure 1")
+
+        try:
+            voltage, current = response.strip("[]").split(",")
+            return float(voltage), float(current)
+        except ValueError as e:
+            msg = f"Invalid response from the device: {response}. Expected format: '[voltage,current]'. Error: {e}"
+            raise ValueError(msg) from e
+
+    @command
+    def set_average(self, channel: Channel, average: int) -> None:
+        """Set the number of readings that are averaged for the measurement."""
+        self.port.write(f"{channel} set filter {average}")
+
+    @command
+    def set_current_limit(self, channel: Channel, current_limit: Amperes) -> None:
+        """Set the positive and negative current limit (compliance) for the measurement. Default: 0.225 A."""
+        self.port.write(f"{channel} set limiti {current_limit}")
+
+    @command
+    def set_voltage_limit(self, channel: Channel, voltage_limit: Volts) -> None:
+        """Set the positive and negative voltage limit (compliance) for the measurement. Default: 200 V."""
+        self.port.write(f"{channel} set limitv {voltage_limit}")
+
+    @command
+    def set_current_range(self, channel: Channel, current_range_index: CurrentRangeIndex) -> None:
+        """Set the current range index: 1 (200 mA) to 5 (20 µA), see manual 5.2.4.
+
+        The range determines the maximum measurable current, the accuracy and the resolution.
+        """
+        self.port.write(f"{channel} set range {current_range_index}")
+        # Query the range to ensure that the device has switched to the new range before continuing
+        _ = self.port.query(f"{channel} get range")
+
+    @command
+    def set_oversample_rate(self, channel: Channel, oversample_rate_index: OversampleRateIndex) -> None:
+        """Set the oversample rate index of the measurement: 0-9, or 10-19 in ADC 2x mode, see manual 5.2.2."""
+        self.port.write(f"{channel} set osr {oversample_rate_index}")
+
+    @command
+    def set_high_impedance(self, channel: Channel, high_impedance: bool) -> None:
+        """Switch the high impedance mode of the channel on or off."""
+        self.port.write(f"{channel} set hiz {int(high_impedance)}")
+
+    @command
+    def set_output(self, channel: Channel, output: bool) -> None:
+        """Enable or disable the channel."""
+        self.port.write(f"{channel} set enabled {int(output)}")
+
+    @command
+    def set_voltage(self, channel: Channel, voltage: Volts) -> None:
+        """Set the output voltage."""
+        self.port.write(f"{channel} set voltage {voltage}")
+
+    @command(returns=("error",), reads="state")
+    def has_error(self, channel: Channel) -> bool:
+        """Check if the channel is in error state, e.g. because the current range is too low."""
+        err = self.port.query(f"{channel} get error")
+        return "true" in err.lower()

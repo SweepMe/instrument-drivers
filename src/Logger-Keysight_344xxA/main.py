@@ -29,32 +29,58 @@
 # * Module: Logger
 # * Instrument: Keysight 344xxA
 
+"""SweepMe! driver for the Keysight (Agilent, HP) 344xxA digital multimeters."""
+
 from __future__ import annotations
 
 import re
 import time  # needed for polling status of sampling on 3441xA instruments
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import numpy as np  # needed for creation of empty time list variable during sampling
+from pysweepme.commands import Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
+
+# What the communication commands take and answer. The text choices use the spelling of the SCPI commands.
+Function = Literal[
+    "VOLT:DC",
+    "VOLT:AC",
+    "CURR:DC",
+    "CURR:AC",
+    "RES",
+    "FRES",
+    "FREQ",
+    "PER",
+    "DIOD",
+    "CONT",
+    "CAP",
+    "TEMP",
+]
+TemperatureUnit = Literal["C", "F", "K"]
+TemperatureProbe = Literal["RTD", "FRTD", "THER", "FTH", "TC,E", "TC,J", "TC,K", "TC,N", "TC,R", "TC,T"]
+TriggerSource = Literal["IMM", "INT", "EXT"]
+TriggerSlope = Literal["POS", "NEG"]
+AutoZero = Literal["ON", "ONCE", "OFF"]
+SampleSource = Literal["IMM", "TIM"]
+# The function whose settings a command changes, e.g. the NPLC of VOLT:DC
+FunctionSelector = Annotated[Function, Selector()]
+Seconds = Annotated[float, Unit("s")]
+
+# Modes in which NPLC and Auto-Zero cannot be set
+MODES_WITHOUT_NPLC = ("Voltage AC", "Current AC", "Frequency", "Period", "Diode", "Continuity", "Capacitance")
+MODES_WITHOUT_AUTOZERO = (*MODES_WITHOUT_NPLC, "4W-Resistance")
 
 
 class Device(EmptyDevice):
-    description = """<p><strong>Keysight 344xxA Series</strong></p>
-                     <p>DMM: Digital Multimeter</p>
-                     <p>&nbsp;</p>
-                     <p>Supported devices: The driver has been tested with 34401A, 34410A, 34411A and 34465A. Other versions of the 344xxA  series (e.g. 34461A, 34470A) that share the same SCPI commands should work as well.</p>
-                     <p>The 34401A/34410A/34411A/3446xA are 6.5 digit DMM that support measurement of voltage, current, resistance, with some models offering additional capabilities to measure capacitance, temperature and frequency as well.</p>
-                     <p>&nbsp;</p>
-                     <p>Driver notes:</p>
-                     <p>The instruments can be driven either via GPIB, USB or Ethernet LAN, depending on the model in use and its equipped options.</p>
-                     <p>Sampling mode (called "Digitizing" by Keysight) is included for those models which support it. The driver will run basic checks regarding model-depending maximum capabilities but certain invalid combinations might still be possible (e.g. Auto-Zero can cause artifacts and should be turned of when using sampling). Depending on the licensed amount of memory, the data buffer can vary among models which is why in sampling mode, the total amount of resulting samples is not checked.</p>
-                     <p>If the Trigger Delay default value of 0 is removed and the field is left empty, the AUTO setting will be applied by the instrument natively.</p>
-                     <p>If a lower than possible current range is selected for the 34401A, the instrument will default to its lowest possible range without returning an error.</p>
-                    """
+    """Driver for the Keysight 344xxA digital multimeters.
 
-    def __init__(self):
-        EmptyDevice.__init__(self)
+    The user documentation is in doc/description.md.
+    """
+
+    def __init__(self) -> None:
+        """Initialize the driver, the modes, ranges and options of the graphical user interface."""
+        super().__init__()
 
         self.shortname = "Keysight344xxA"
 
@@ -107,7 +133,7 @@ class Device(EmptyDevice):
                 "1 V": "1",
                 "10 V": "10",
                 "100 V": "100",
-                "1000 V": "1000"
+                "1000 V": "1000",
             },
             "Voltage AC": {
                 "Auto": "AUTO",
@@ -116,7 +142,7 @@ class Device(EmptyDevice):
                 "1 V": "1",
                 "10 V": "10",
                 "100 V": "100",
-                "1000 V": "1000"
+                "1000 V": "1000",
             },
             "Current DC": {
                 "Auto": "AUTO",
@@ -126,7 +152,7 @@ class Device(EmptyDevice):
                 "10 mA": "1E-02",
                 "100 mA": "1E-01",
                 "1 A": "1",
-                "3 A": "3"
+                "3 A": "3",
             },
             "Current AC": {
                 "Auto": "AUTO",
@@ -136,7 +162,7 @@ class Device(EmptyDevice):
                 "10 mA": "1E-02",
                 "100 mA": "1E-01",
                 "1 A": "1",
-                "3 A": "3"
+                "3 A": "3",
             },
             "2W-Resistance": {
                 "Auto": "AUTO",
@@ -148,7 +174,7 @@ class Device(EmptyDevice):
                 "1 MOhm": "1E06",
                 "10 MOhm": "1E07",
                 "100 MOhm": "1E08",
-                "1 GOhm": "1E09"
+                "1 GOhm": "1E09",
             },
             "4W-Resistance": {
                 "Auto": "AUTO",
@@ -160,7 +186,7 @@ class Device(EmptyDevice):
                 "1 MOhm": "1E06",
                 "10 MOhm": "1E07",
                 "100 MOhm": "1E08",
-                "1 GOhm": "1E09"
+                "1 GOhm": "1E09",
             },
             "Frequency": {
                 "Auto": "",
@@ -170,7 +196,7 @@ class Device(EmptyDevice):
                 "300 Hz": "3E02",
                 "3 kHz": "3E03",
                 "30 kHz": "3E04",
-                "300 kHz": "3E05"
+                "300 kHz": "3E05",
             },
             "Period": {
                 "Auto": "",
@@ -181,13 +207,13 @@ class Device(EmptyDevice):
                 "333.33 us": "333.33E-6",
                 "3.3333 ms": "3.3333E-3",
                 "33.333 ms": "33.333E-3",
-                "333.33 ms": "333.33E-3"
+                "333.33 ms": "333.33E-3",
             },
             "Diode": {
-                "Auto": ""
+                "Auto": "",
             },
             "Continuity": {
-                "Auto": ""
+                "Auto": "",
             },
             "Capacitance": {
                 "As is": "",
@@ -196,11 +222,11 @@ class Device(EmptyDevice):
                 "10nF": "1E-08",
                 "100nF": "1E-07",
                 "1uF": "1E-06",
-                "10uF": "1E-05"
+                "10uF": "1E-05",
             },
             "Temperature": {
                 "Auto": "",
-            }
+            },
         }
 
         # Temperature sensor settings
@@ -227,63 +253,99 @@ class Device(EmptyDevice):
             "1 (344xxA)": 1,
             "2 (344xxA)": 2,
             "10 (344xxA)": 10,
-            "100 (344xxA)": 100
+            "100 (344xxA)": 100,
         }
+
+        # Set in apply_gui_parameters
+        self.mode: str = "Voltage DC"
+        self.sampling: bool = False
+        self.samplingtime: Any = 0.00002
+        self.samplecount: Any = 1000
+        self.pretrigger: Any = 0
+        self.tempunit: str = "C"
+        self.tempprobe: str = "2W-RTD"
+        self.range: str = "Auto"
+        self.nplc: str = "0.02 (344xxA)"
+        self.trigsource: str = "IMM"
+        self.triglevel: Any = 0.0
+        self.trigslope: str = "POS"
+        self.trigdelay: Any = 0.0
+        self.autozero: str = "On"
+        self.display: str = "On"
+        self.beep: str = "On"
+
+        # Set during the run
+        self.model: str = ""
+        self.samplingdata: list[float] = []
+        self.timecode: list[float] = []
 
     def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
         """Determine the new GUI parameters of the driver depending on the current parameters."""
-        self.mode = parameters.get("Mode", "Voltage DC")
-        self.sampling = parameters.get("Sampling Mode", False)
-        self.trigsource = parameters.get("Trigger Source", "IMM")
+        mode = parameters.get("Mode", "Voltage DC")
+        sampling = parameters.get("Sampling Mode", False)
+        trigsource = parameters.get("Trigger Source", "IMM")
 
-        # new_parameters are retrieved in several steps to squeeze in "Sampling Time", Temperature measurement and Trigger options, if required
-        new_parameters = {
+        # new_parameters are retrieved in several steps to squeeze in "Sampling Time", Temperature measurement and
+        # Trigger options, if required
+        new_parameters: dict[str, Any] = {
             "Mode": list(self.modes.keys()),
             "Sampling Mode": False,
         }
 
         # if sampling mode is activated, additional options for setting the sampling parameters is enabled
-        if self.sampling:
-            new_parameters.update({
-                "Sampling Time in s": 0.00002,
-                "Sample Count": 1000,
-                # Pre-Trigger Samples allows for trigger timing corrections on a per-sample base as sampling data is aquired into a transit storage
-                "Pre-Trigger Samples": 0,
-                " ": None,  # empty field for better structuring of GUI
-            })
+        if sampling:
+            new_parameters.update(
+                {
+                    "Sampling Time in s": 0.00002,
+                    "Sample Count": 1000,
+                    # Pre-Trigger Samples allows for trigger timing corrections on a per-sample base as sampling data
+                    # is acquired into a transit storage
+                    "Pre-Trigger Samples": 0,
+                    " ": None,  # empty field for better structuring of GUI
+                },
+            )
 
         # if temperature measurement mode is selected, the additional options for the unit and probe type are added
-        if self.mode == "Temperature":
-            new_parameters.update({
-                # Temperature Unit will be used to overwrite placeholder "deg" that is set before in "__init__"
-                "Temperature Unit": ["C", "F", "K"],
-                "Temperature Probe": list(self.tempprobes.keys())
-            })
+        if mode == "Temperature":
+            new_parameters.update(
+                {
+                    # Temperature Unit will be used to overwrite placeholder "deg" that is set before in "__init__"
+                    "Temperature Unit": ["C", "F", "K"],
+                    "Temperature Probe": list(self.tempprobes.keys()),
+                },
+            )
 
         # adding additional standard parameters
-        new_parameters.update({
-            "NPLC": list(self.nplc_types.keys()),
-            "Range": list(self.ranges[self.mode].keys()),
-            # internal trigger is called IMMediate because triggering is done automatically immediately as soon as possible
-            "Trigger Source": ["IMM", "INT", "EXT"],
-        })
+        new_parameters.update(
+            {
+                "NPLC": list(self.nplc_types.keys()),
+                "Range": list(self.ranges.get(mode, self.ranges["Voltage DC"]).keys()),
+                # internal trigger is called IMMediate because triggering is done automatically immediately as soon
+                # as possible
+                "Trigger Source": ["IMM", "INT", "EXT"],
+            },
+        )
 
         # trigger parameters are added depending on the choice of trigger source
-        if self.trigsource == "INT":
-            new_parameters.update({
-                # As INT triggering is based on the input signal, the trigger level and slope needs to be set similar to operating a scope
-                "Trigger Level": 0.00,
-                "Trigger Slope": ["POS", "NEG"]
-            })
+        if trigsource == "INT":
+            new_parameters.update(
+                {
+                    # As INT triggering is based on the input signal, the trigger level and slope needs to be set
+                    # similar to operating a scope
+                    "Trigger Level": 0.00,
+                    "Trigger Slope": ["POS", "NEG"],
+                },
+            )
 
         # last addition of standard parameters
-        new_parameters.update({
-            "Trigger Delay in s": 0.000,
-            "Auto-Zero": ["On", "Once", "Off"],
-            "Display": ["On", "Off"],
-            "Beep": ["On", "Off"]
-            # note: SCPI commands are not case-sensitive so "On" and "Off" can be used directly, alternatively to "ON" and "OFF" via a dictionary
-        })
+        new_parameters.update(
+            {
+                "Trigger Delay in s": 0.000,
+                "Auto-Zero": ["On", "Once", "Off"],
+                "Display": ["On", "Off"],
+                "Beep": ["On", "Off"],
+            },
+        )
 
         return new_parameters
 
@@ -315,198 +377,117 @@ class Device(EmptyDevice):
         self.beep = parameters.get("Beep", "On")
 
         # here, the variables and units are defined, based on the selection of the user
-        # Note: Temperature mode is not available for sampling, so unit handling needs only be taken care of for non-sampling operation
+        # Note: Temperature mode is not available for sampling, so unit handling needs only be taken care of for
+        # non-sampling operation
         if self.sampling:
-            # in sampling mode, the results are in the form of two lists containing time and measurement values instead of just one variable
+            # in sampling mode, the results are in the form of two lists containing time and measurement values
+            # instead of just one variable
             self.variables = ["Time", self.mode]
-            self.units = ["s", self.mode_units[self.mode]]
-            # True to plot data
+            self.units = ["s", self.mode_units.get(self.mode, "")]
             self.plottype = [True, True]
-            # True to save data
             self.savetype = [True, True]
         else:
             # in non-sampling mode, the driver will return just one variable containing one measurement result value
             self.variables = [self.mode]
-            # in case temperature is measured, do not use the general unit "deg" from the dictionary within initialization but the one unit chosen via the GUI
+            # in case temperature is measured, do not use the general unit "deg" from the dictionary within
+            # initialization but the one unit chosen via the GUI
             if self.mode == "Temperature":
                 self.units = [self.tempunit]
             else:
-                # if anything selse but temperature is measured, assign unit from dictionary
-                self.units = [self.mode_units[self.mode]]
-            # True to plot data
+                # if anything else but temperature is measured, assign unit from dictionary
+                self.units = [self.mode_units.get(self.mode, "")]
             self.plottype = [True]
-            # True to save data
             self.savetype = [True]
 
     def initialize(self) -> None:
         """Verify the connection and check the capabilities of the instrument, based on the user settings."""
         # once at the beginning of the initialization, STATUS:PRESET is used to reset registers
-        self.port.write("STAT:PRES")
+        self.preset_status()
 
         # run model identification routine
         self.model = self.get_model()
 
-        # run capability checks based on identified model
-        if self.sampling:
-            # This section contains the capability checks when sampling mode is selected
-            if self.model in ["34401A", "34460A", "34461A"]:
-                # check if sampling is activated for use with an unsupported model
-                msg = f"Sampling mode not supported by model {self.model}."
-                raise ValueError(msg)
-            if self.mode not in ["Voltage DC", "Current DC"]:
-                # check if sampling is activated for a non-supported measurement mode
-                msg = f"Sampling mode restricted to Voltage DC and Current DC."
-                raise ValueError(msg)
-            if self.model in ["34410A"]:
-                # check regarding maximum sampling speed for 34410A
-                if (self.nplc_types[self.nplc] * 0.02) / float(self.samplingtime) > 0.2:
-                    msg = f"Requested sampling too fast. Please reduce NPLC or increase sampling time."
-                    raise ValueError(msg)
-            if self.model in ["34411A", "34465A", "34470A"]:
-                # check regarding maximum sampling speed for 34411A, 34465A and 34470A
-                if (self.nplc_types[self.nplc] * 0.02) / float(self.samplingtime) > 1:
-                    msg = f"Requested sampling too fast. Please reduce NPLC or increase sampling time."
-                    raise ValueError(msg)
-            elif self.pretrigger != "0":
-                # Pre-Trigger is only supported in 34411A, 34465A and 34470A
-                msg = f"PreTrigger not supported by this model, please set to 0."
-                raise ValueError(msg)
-
-        if self.model in ["34401A"] and self.mode in ["Temperature", "Capacitance"]:
-            # check if an unsupported measurement mode is selected for use with model 34401A
-            msg = f"Mode '{self.mode}' is not supported by model {self.model}."
-            raise ValueError(msg)
-
-        if self.model in ["34410A", "34411A"] and self.mode in ["Temperature"] and self.tempprobe.startswith(
-                "Thermocouple"):
-            # check if thermocouple sensors are selected for opperation on 34410A or 34411A
-            msg = f"Temperature sensor type '{self.tempprobe}' is not supported by model {self.model}."
-            raise ValueError(msg)
-
-        if (self.model in ["34401A", "34460A", "34461A"] and self.nplc_types[self.nplc] < 0.02) or (
-                self.model in ["34410A"] and self.nplc_types[self.nplc] < 0.006):
-            # check if selected NPLC setting is too fast for some models
-            msg = f"Selected NPLC setting is too fast for model {self.model}."
-            raise ValueError(msg)
-
-        # can be used on 34410A/34411A to show text on lower instrument display
-        # self.port.write(":DISP:WIND2:TEXT \"DRIVEN BY SWEEPME\"")
-
-        # can be used on 3446xA/34470A to show text on display; empty text string resets display to normal behaviour
-        # self.port.write(":DISP:TEXT \"Driven by\nSweepMe!\"")
-        # self.port.write(":DISP:TEXT \"\"")
+        self.check_capabilities()
 
         # clears the event registers in all register groups and the error queue
-        self.port.write("*CLS")
+        self.clear_status()
 
         # Beep output enable/disable
-        self.port.write("SYST:BEEP:STAT %s" % self.beep)
+        self.set_beep(self.beep == "On")
 
         # setting the chosen unit and probe type for temperature measurement
         if self.mode == "Temperature":
-            self.port.write("UNIT:TEMP %s" % self.tempunit)
-            self.port.write("TEMP:TRAN:TYPE %s" % self.tempprobes[self.tempprobe])
+            self.set_temperature_unit(self.tempunit)
+            self.set_temperature_probe(self.tempprobes[self.tempprobe])
 
     def deinitialize(self) -> None:
         """Turn beeper on again."""
-        # Beep output enable
-        self.port.write("SYST:BEEP:STAT ON")
+        self.set_beep(True)
 
     def configure(self) -> None:
         """Set the measurement mode, range, speed and trigger settings according to the user settings."""
+        function = self.modes[self.mode]
+        measurement_range = self.ranges[self.mode][self.range]
+
         # Set Mode and Range
-        if self.model in ["34401A"]:
+        if self.model == "34401A":
             # if the model is 34401A, mode and range are set separately; we start with setting the mode
-            self.port.write("CONF:%s" % self.modes[self.mode])
-            # setting the range on the 34401A, which is in the SENSE section rather than the CONFIG sections as for all other 344xxA
-            if self.ranges[self.mode][self.range] == "AUTO":
-                # for the 34401A, the range "AUTO" does not exist; instead, "AUTO-Ranging" as a feature is switched ON or OFF
-                self.port.write("SENSE:%s:RANG:AUTO ON" % self.modes[self.mode])
-            elif self.ranges[self.mode] != "As is":
-                # if range is not set to "As is" (in which case we just wouldn't touch the range setting), a manual range is set and AUTO-Ranging is deactivated automatically
-                self.port.write("SENSE:%s:RANG %s" % (self.modes[self.mode], self.ranges[self.mode][self.range]))
+            self.configure_measurement(function, "")
+            # setting the range on the 34401A, which is in the SENSE section rather than the CONFIG sections as for
+            # all other 344xxA
+            if measurement_range == "AUTO":
+                # for the 34401A, the range "AUTO" does not exist; instead, "AUTO-Ranging" as a feature is switched
+                # ON or OFF
+                self.set_autorange(function, True)
+            elif measurement_range:
+                # "As is" and the modes without ranges leave the range untouched; a manual range switches off
+                # AUTO-Ranging automatically
+                self.set_range(function, measurement_range)
         else:
             # this measurement mode and range command is understood by all models except the 34401A
-            # in case of range setting "As is", the value is simply left empty as defined by the range dictionary
-            self.port.write("CONF:%s %s" % (self.modes[self.mode], self.ranges[self.mode][self.range]))
+            # in case of range setting "As is", the range is simply left empty as defined by the range dictionary
+            self.configure_measurement(function, measurement_range)
 
         # Speed
-        if self.mode not in ["Voltage AC", "Current AC", "Frequency", "Period", "Diode", "Continuity", "Capacitance"]:
+        if self.mode not in MODES_WITHOUT_NPLC:
             # NPLC only supported in DC Volts, DC Current, 2W- and 4W-Resistance, Temperature
-            self.port.write(":SENS:%s:NPLC %s" % (self.modes[self.mode], self.nplc_types[self.nplc]))
+            self.set_nplc(function, self.nplc_types[self.nplc])
 
         # Trigger
-        # setting source for triggering
-        self.port.write("TRIG:SOUR %s" % self.trigsource)
+        self.set_trigger_source(self.trigsource)
         # in case we use the internal trigger which depends on a signal level and slope:
         if self.trigsource == "INT":
             # setting signal level of trigger, representing a voltage or current value, depending on active mode
-            self.port.write("TRIG:LEV %s" % self.triglevel)
-            # setting slope of trigger
-            self.port.write("TRIG:SLOP %s" % self.trigslope)
+            self.set_trigger_level(float(self.triglevel))
+            self.set_trigger_slope(self.trigslope)
 
-        # sets the trigger delay
-        self.port.write("TRIG:DEL %s" % self.trigdelay)
+        # An empty trigger delay lets the instrument choose the delay itself
+        self.set_trigger_delay(None if self.trigdelay == "" else float(self.trigdelay))
 
-        # Auto-Zero
         # Auto-Zero only supported in DC Volts, DC Current, 2W-Resistance, Temperature
         # Warning: using Auto-Zero in sampling mode with fast timing settings creates false measurement signals
-        if self.mode not in ["Voltage AC", "Current AC", "Frequency", "Period", "Diode", "Continuity", "Capacitance",
-                             "4W-Resistance"]:
-            if self.model in ["34401A"]:
-                # the 34401A AUTO ZERO command is set independingly from the measurement mode
-                self.port.write(":SENS:ZERO:AUTO %s" % self.autozero)
-            else:
-                # all other 344xxA models require the AUTO ZERO command to be called via the selected measurement mode
-                self.port.write(":SENS:%s:ZERO:AUTO %s" % (self.modes[self.mode], self.autozero))
+        if self.mode not in MODES_WITHOUT_AUTOZERO:
+            self.set_autozero(function, self.autozero.upper())
 
-        # Display Control
         if self.display == "Off":
-            # Display OFF if model is 34410A or 34411A (because of 2-line display):
-            if self.model in "3441":
-                self.port.write(":DISP:WIND1:STAT 0")
-                self.port.write(":DISP:WIND2:STAT 0")
-            # Display OFF command for all other models:
-            else:
-                self.port.write(":DISP:STAT 0")
+            self.set_display(False)
 
-        # Sampling settings;
-        # "self.samplecount" samples will be recorded after each "self.samplingtime"
-        # while each sample contains a measurement over the time of "self.nplc"
-        # where 1 "N"umberof"P"ower"L"ine"C"ycles means 50Hz in Europe = 0.02s
         if self.sampling:
-            # defines time as the source for triggering the single sampling events
-            self.port.write("SAMP:SOUR TIM")
-            # set sampling intervall time
-            self.port.write("SAMP:TIM %s" % self.samplingtime)
-            # set sample count
-            self.port.write("SAMP:COUN %s" % self.samplecount)
-            # set amount of samples before trigger event to be included in the recording
-            if self.model in ["34411A", "34465A", "34470A"]:
-                self.port.write("SAMP:COUN:PRET %s" % self.pretrigger)
-            # deactivation of all calculcations; multiple commands in one line, seperated by semicolon
-            if self.model in ["34465A", "34470A"]:
-                self.port.write(":CALC:TRAN:HIST 0;:CALC:AVER 0;:CALC:TCH 0")
+            self.configure_sampling()
 
     def unconfigure(self) -> None:
-        """Display ON again if it was switched OFF before"""
+        """Display ON again if it was switched OFF before."""
         if self.display == "Off":
-            # if model is 34410A or 34411A (because of 2-line display):
-            if self.model in "3441":
-                self.port.write(":DISP:WIND1:STAT 1")
-                self.port.write(":DISP:WIND2:STAT 1")
-            # Display ON command for all other models:
-            else:
-                self.port.write(":DISP:STAT 1")
+            self.set_display(True)
 
     def measure(self) -> None:
         """Trigger a measurement."""
         if self.sampling:
             # triggering of a sampling measurement
-            self.port.write("INIT")
+            self.initiate()
         else:
             # triggers a new measurement and requests the measurement result value to be put into the output buffer
-            self.port.write("READ?")
+            self.trigger_reading()
 
     def call(self) -> list[float] | list[list[float]]:
         """Read the measurement result value(s) from the output buffer and return them as a list.
@@ -514,43 +495,266 @@ class Device(EmptyDevice):
         In case of sampling, two lists are returned, one for time and one for measurement values.
         """
         if self.sampling:
+            samplecount = int(self.samplecount)
             # if sampling function is used, we retrieve readings from instrument memory
-            # newer models allow the use of the parameter WAIT to wait until completion if not all samples have accumulated yet
+            # newer models allow the use of the parameter WAIT to wait until completion if not all samples have
+            # accumulated yet
             if self.model in ["34465A", "34470A"]:
-                self.port.write("DATA:REMove? %s,WAIT" % self.samplecount)
+                self.samplingdata = self.get_samples(samplecount, wait=True)
             else:
                 # for data retrieving on older 3441xA models, a polling routine is needed
                 checksampling = 0
-                while checksampling < int(self.samplecount):
-                    self.port.write("DATA:POIN?")
-                    checksampling = int(self.port.read())
-                    print("Sampling Progress:", checksampling, "/", self.samplecount, "Samples |",
-                          "{:.2%}".format(checksampling / int(self.samplecount)))
+                while checksampling < samplecount:
+                    if self.is_run_stopped():
+                        return [[], []]
+                    checksampling = self.get_sample_points()
+                    progress = checksampling / samplecount
+                    debug(f"Sampling progress: {checksampling} / {samplecount} samples | {progress:.2%}")
                     # polling frequency set via sleep time
                     time.sleep(0.1)
-                self.port.write("DATA:REMove? %s" % self.samplecount)
+                self.samplingdata = self.get_samples(samplecount, wait=False)
 
-            self.samplingdata = [float(i) for i in self.port.read().split(',')]
+            # generate linear time list with parameters "startpoint", "endpoint", "amount of steps" based on sampling
+            # parameters
+            self.timecode = np.linspace(
+                0,
+                (samplecount - 1) * float(self.samplingtime),
+                len(self.samplingdata),
+                endpoint=True,
+                dtype=float,
+            ).tolist()
 
-            # generate linear time list with parameters "startpoint", "endpoint", "amount of steps" based on sampling parameters
-            self.timecode = np.linspace(0, (float(self.samplecount) - 1) * float(self.samplingtime),
-                                        len(self.samplingdata), endpoint=True, dtype=float).tolist()
+            return [self.timecode, self.samplingdata]
 
-            return [self.timecode] + [self.samplingdata]
+        # here we read the response from the "READ?" request in 'measure' for single measurements
+        return [self.read_reading()]
 
-        else:
-            # here we read the response from the "READ?" request in 'measure' for single measurements
-            answer = self.port.read()
-            return [float(answer)]
+    # Functions that are used by the semantic functions start here
 
+    def check_capabilities(self) -> None:
+        """Stop the run if the identified model cannot do what the user has selected."""
+        nplc = self.nplc_types[self.nplc]
+
+        if self.sampling:
+            self.check_sampling_capabilities()
+
+        if self.model in ["34401A"] and self.mode in ["Temperature", "Capacitance"]:
+            # check if an unsupported measurement mode is selected for use with model 34401A
+            msg = f"Mode '{self.mode}' is not supported by model {self.model}."
+            raise ValueError(msg)
+
+        if (
+            self.model in ["34410A", "34411A"]
+            and self.mode in ["Temperature"]
+            and self.tempprobe.startswith("Thermocouple")
+        ):
+            # check if thermocouple sensors are selected for operation on 34410A or 34411A
+            msg = f"Temperature sensor type '{self.tempprobe}' is not supported by model {self.model}."
+            raise ValueError(msg)
+
+        if (self.model in ["34401A", "34460A", "34461A"] and nplc < 0.02) or (  # noqa: PLR2004
+            self.model in ["34410A"] and nplc < 0.006  # noqa: PLR2004
+        ):
+            # check if selected NPLC setting is too fast for some models
+            msg = f"Selected NPLC setting is too fast for model {self.model}."
+            raise ValueError(msg)
+
+    def check_sampling_capabilities(self) -> None:
+        """Stop the run if the identified model cannot sample as selected."""
+        nplc = self.nplc_types[self.nplc]
+        if self.model in ["34401A", "34460A", "34461A"]:
+            # check if sampling is activated for use with an unsupported model
+            msg = f"Sampling mode not supported by model {self.model}."
+            raise ValueError(msg)
+        if self.mode not in ["Voltage DC", "Current DC"]:
+            # check if sampling is activated for a non-supported measurement mode
+            msg = "Sampling mode restricted to Voltage DC and Current DC."
+            raise ValueError(msg)
+        if self.model in ["34410A"] and (nplc * 0.02) / float(self.samplingtime) > 0.2:  # noqa: PLR2004
+            # check regarding maximum sampling speed for 34410A
+            msg = "Requested sampling too fast. Please reduce NPLC or increase sampling time."
+            raise ValueError(msg)
+        if self.model in ["34411A", "34465A", "34470A"]:
+            # check regarding maximum sampling speed for 34411A, 34465A and 34470A
+            if (nplc * 0.02) / float(self.samplingtime) > 1:
+                msg = "Requested sampling too fast. Please reduce NPLC or increase sampling time."
+                raise ValueError(msg)
+        elif int(self.pretrigger) != 0:
+            # Pre-Trigger is only supported in 34411A, 34465A and 34470A
+            msg = "Pre-Trigger Samples are not supported by this model, please set them to 0."
+            raise ValueError(msg)
+
+    def configure_sampling(self) -> None:
+        """Set up the sampling: source, timer, count, pre-trigger samples and calculations."""
+        # Sampling settings;
+        # "self.samplecount" samples will be recorded after each "self.samplingtime"
+        # while each sample contains a measurement over the time of "self.nplc"
+        # where 1 "N"umberof"P"ower"L"ine"C"ycles means 50Hz in Europe = 0.02s
+        # defines time as the source for triggering the single sampling events
+        self.set_sample_source("TIM")
+        self.set_sample_timer(float(self.samplingtime))
+        self.set_sample_count(int(self.samplecount))
+        # set amount of samples before trigger event to be included in the recording
+        if self.model in ["34411A", "34465A", "34470A"]:
+            self.set_pretrigger_count(int(self.pretrigger))
+        if self.model in ["34465A", "34470A"]:
+            self.disable_calculations()
+
+    # Communication commands start here. Some commands are spelled differently on the 34401A and the 3441xA, these
+    # select the spelling with the model identified in 'initialize'.
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string, e.g. '34410A,MY12345678,2.35-2.35-0.09-46-09'."""
+        return self.port.query("*IDN?")
+
+    @command(composite=True, returns=("model",), reads="state")
     def get_model(self) -> str:
-        """Returns the device model, such as 34410A, 34411A, etc.
+        """Return the device model, such as 34410A, 34411A, etc., or 'Unknown Model'.
 
         idn string can be like '34410A,MY12345678,2.35-2.35-0.09-46-09' or 'HEWLETT-PACKARD,34401A,0,11-1-1'
         """
-        idn = self.port.query("*IDN?")
-        match = re.search(r"344\d{2}A", idn)
+        match = re.search(r"344\d{2}A", self.get_identification())
         if match:
             return match.group(0)
+        return "Unknown Model"
+
+    @command
+    def preset_status(self) -> None:
+        """Reset the enable registers of the status system (STAT:PRES)."""
+        self.port.write("STAT:PRES")
+
+    @command
+    def clear_status(self) -> None:
+        """Clear the event registers in all register groups and the error queue (*CLS)."""
+        self.port.write("*CLS")
+
+    @command
+    def set_beep(self, beep: bool) -> None:
+        """Switch the beeper on or off."""
+        self.port.write(f"SYST:BEEP:STAT {'ON' if beep else 'OFF'}")
+
+    @command
+    def set_temperature_unit(self, temperature_unit: TemperatureUnit) -> None:
+        """Set the unit of temperature measurements."""
+        self.port.write(f"UNIT:TEMP {temperature_unit}")
+
+    @command
+    def set_temperature_probe(self, temperature_probe: TemperatureProbe) -> None:
+        """Set the type of the temperature probe."""
+        self.port.write(f"TEMP:TRAN:TYPE {temperature_probe}")
+
+    @command
+    def configure_measurement(self, function: Function, measurement_range: str) -> None:
+        """Select the measurement function and its range, e.g. '10' or 'AUTO'; an empty range keeps the range."""
+        if measurement_range:
+            self.port.write(f"CONF:{function} {measurement_range}")
         else:
-            return "Unknown Model"
+            self.port.write(f"CONF:{function}")
+
+    @command
+    def set_autorange(self, function: FunctionSelector, autorange: bool) -> None:
+        """Switch the auto range of the measurement function on or off."""
+        self.port.write(f"SENSE:{function}:RANG:AUTO {'ON' if autorange else 'OFF'}")
+
+    # check_driver: ignore DC010 - configure_measurement and set_range set the same quantity, the range
+    @command
+    def set_range(self, function: FunctionSelector, measurement_range: str) -> None:
+        """Set a fixed range of the measurement function, e.g. '10'. Switches off the auto range."""
+        self.port.write(f"SENSE:{function}:RANG {measurement_range}")
+
+    @command
+    def set_nplc(self, function: FunctionSelector, nplc: Annotated[float, Range(0.001, 100)]) -> None:
+        """Set the integration time of the measurement function in power line cycles."""
+        self.port.write(f":SENS:{function}:NPLC {nplc}")
+
+    @command
+    def set_trigger_source(self, trigger_source: TriggerSource) -> None:
+        """Set the trigger source: immediate, internal (level of the input signal) or external."""
+        self.port.write(f"TRIG:SOUR {trigger_source}")
+
+    @command
+    def set_trigger_level(self, trigger_level: float) -> None:
+        """Set the level of the internal trigger, in the unit of the measurement function."""
+        self.port.write(f"TRIG:LEV {trigger_level}")
+
+    @command
+    def set_trigger_slope(self, trigger_slope: TriggerSlope) -> None:
+        """Set the slope of the internal trigger."""
+        self.port.write(f"TRIG:SLOP {trigger_slope}")
+
+    @command
+    def set_trigger_delay(self, trigger_delay: Seconds | None) -> None:
+        """Set the trigger delay; None sends no value, so that the instrument chooses the delay itself."""
+        self.port.write(f"TRIG:DEL {'' if trigger_delay is None else trigger_delay}")
+
+    @command
+    def set_autozero(self, function: FunctionSelector, autozero: AutoZero) -> None:
+        """Set auto-zero; the 34401A has one setting for all measurement functions."""
+        if self.model == "34401A":
+            self.port.write(f":SENS:ZERO:AUTO {autozero}")
+        else:
+            self.port.write(f":SENS:{function}:ZERO:AUTO {autozero}")
+
+    @command
+    def set_display(self, display: bool) -> None:
+        """Switch the display on or off; both lines of the two-line display of the 34410A and 34411A."""
+        state = int(display)
+        if self.model.startswith("3441"):
+            self.port.write(f":DISP:WIND1:STAT {state}")
+            self.port.write(f":DISP:WIND2:STAT {state}")
+        else:
+            self.port.write(f":DISP:STAT {state}")
+
+    @command
+    def set_sample_source(self, sample_source: SampleSource) -> None:
+        """Set what starts the samples after the first one: immediately or the sample timer."""
+        self.port.write(f"SAMP:SOUR {sample_source}")
+
+    @command
+    def set_sample_timer(self, sample_timer: Seconds) -> None:
+        """Set the time between two samples."""
+        self.port.write(f"SAMP:TIM {sample_timer}")
+
+    @command
+    def set_sample_count(self, sample_count: Annotated[int, Range(1, None)]) -> None:
+        """Set the number of samples per trigger."""
+        self.port.write(f"SAMP:COUN {sample_count}")
+
+    @command
+    def set_pretrigger_count(self, pretrigger_count: Annotated[int, Range(0, None)]) -> None:
+        """Set the number of samples taken before the trigger (34411A, 34465A, 34470A)."""
+        self.port.write(f"SAMP:COUN:PRET {pretrigger_count}")
+
+    @command
+    def disable_calculations(self) -> None:
+        """Switch off the histogram, the averaging and the trend chart calculations (34465A, 34470A)."""
+        # The three settings are sent as one line, as before
+        self.port.write(":CALC:TRAN:HIST 0;:CALC:AVER 0;:CALC:TCH 0")
+
+    @command
+    def initiate(self) -> None:
+        """Start a sampling measurement (INIT); the samples are read with get_samples()."""
+        self.port.write("INIT")
+
+    @command
+    def trigger_reading(self) -> None:
+        """Trigger a measurement with READ?; read_reading() reads its result."""
+        self.port.write("READ?")
+
+    @command(returns=("reading",), reads="last")
+    def read_reading(self) -> float:
+        """Read the result of the measurement triggered by trigger_reading(), in the unit of the function."""
+        return float(self.port.read())
+
+    @command(returns=("sample_points",), reads="state")
+    def get_sample_points(self) -> int:
+        """Return the number of samples in the reading memory."""
+        return int(self.port.query("DATA:POIN?"))
+
+    @command(returns=("samples",), reads="last")
+    def get_samples(self, sample_count: Annotated[int, Range(1, None)], wait: bool) -> list[float]:
+        """Read and remove samples from the reading memory; with wait, until that many samples are there."""
+        if wait:
+            return [float(i) for i in self.port.query(f"DATA:REMove? {sample_count},WAIT").split(",")]
+        return [float(i) for i in self.port.query(f"DATA:REMove? {sample_count}").split(",")]

@@ -29,6 +29,8 @@
 # * Module: SMU
 # * Instrument: Keithley 246x+247x
 
+"""SweepMe! driver for the Keithley 2460, 2461 and 2470 source measure units."""
+
 from __future__ import annotations
 
 import math
@@ -297,6 +299,7 @@ class Device(EmptyDevice):
 
     # Functions that are used by the semantic functions start here
 
+    # check_driver: ignore DC004 - a helper of the GUI methods, not an instrument command
     def get_range_options(self) -> list[str]:
         """Return the current range options that are shown in the graphical user interface.
 
@@ -309,10 +312,12 @@ class Device(EmptyDevice):
 
         return ["Auto", *limited, *fixed]
 
+    # check_driver: ignore DC004 - a helper of the GUI methods, not an instrument command
     def get_node_options(self) -> list[str]:
         """Return the TSP-Link node options that are shown in the graphical user interface."""
         return [self.LOCAL_NODE, *[f"Node {number}" for number in range(1, self.MAX_TSP_LINK_NODE + 1)]]
 
+    # check_driver: ignore DC004 - converts a GUI option, sends nothing to the instrument
     def get_node_number(self, node_option: str) -> int | None:
         """Convert a node option such as 'Node 3' into the node number, or None for the local node.
 
@@ -484,6 +489,7 @@ class Device(EmptyDevice):
             msg = f"Error while {action}: {'; '.join(errors)}."
             raise CommandError(msg, code=last_code)
 
+    # check_driver: ignore DC004 - formats the origin of an event, sends nothing to the instrument
     @staticmethod
     def get_event_origin(node: int) -> str:
         """Name the instrument that an event of the event log comes from.
@@ -574,11 +580,17 @@ class Device(EmptyDevice):
         else:
             self.set_averaging_filter(False)
 
+    # check_driver: ignore DC004 - builds a TSP constant for the commands, sends nothing to the instrument
     def get_switch_constant(self, state: bool) -> str:
         """Return the TSP constant for on or off of the addressed instrument."""
         return f"{self.node_prefix}smu.{'ON' if state else 'OFF'}"
 
     # Communication commands start here. The commands address the instrument selected with 'TSP-Link node'.
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification of the instrument connected to the port: manufacturer, model, serial, firmware."""
+        return self.port.query("*IDN?").strip()
 
     @command(returns=("language",), reads="state")
     def get_language(self) -> str:
@@ -739,11 +751,11 @@ class Device(EmptyDevice):
     @command(composite=True, returns=("voltage", "current"))
     def get_voltage_and_current(self) -> tuple[Volts, Amperes]:
         """Measure voltage in V and current in A; the sourced quantity is read back by the instrument."""
+        node = self.node_prefix
         # One line of TSP code clears the default buffer, makes the reading, takes the source value that was
         # recorded with it and looks for an error in the event log, with the TSP-Link node it comes from. Sending it
         # as one command needs a single answer per measurement point, which matters for instruments that are
         # reached through TSP-Link.
-        node = self.node_prefix
         answer = self.port.query(
             f"{node}defbuffer1.clear() "
             f"local reading = {node}smu.measure.read() "

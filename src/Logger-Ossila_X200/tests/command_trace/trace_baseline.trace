@@ -1,0 +1,17 @@
+# driver: Logger-Ossila_X200
+# parameter: Channel = 'VSense2'
+# parameter: Speed = '1024'
+# parameter: ADC 2x Mode = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Port = 'COM99'
+# parameter: Device = 'Logger-Ossila_X200'
+parameters	O	variables=['Voltage']
+parameters	O	units=['V']
+configure	W	vsense2 set osr 14
+poweron	W	vsense2 set enabled 1
+p1.call	W	vsense2 measure 1
+p1.call	R	[0.123456]
+p1.call	V	[0.123456]
+poweroff	W	vsense2 set enabled 0
