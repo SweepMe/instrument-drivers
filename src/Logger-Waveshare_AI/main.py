@@ -53,6 +53,9 @@ RESPONSE_HEAD_LENGTH = 5
 RESPONSE_LENGTH = 7
 """Bytes of the answer to reading one register: address, function code, byte count, 2 data bytes, 2 CRC bytes."""
 
+MODBUS_ATTEMPTS = 3
+"""Number of times a request is sent when the module's answer does not arrive in time."""
+
 EXCEPTION_FLAG = 0x80
 """Set in the function code of an exception answer, whose third byte is the exception code."""
 
@@ -176,16 +179,30 @@ class Device(EmptyDevice):
         request += (channel - 1).to_bytes(2, byteorder="big")
         request += (1).to_bytes(2, byteorder="big")  # number of registers
         request += calculate_crc16(request)
-        self.port.write_raw(request)
-
-        # [address][0x04][byte count][high byte][low byte][CRC low][CRC high]
-        # An exception answer has only the 5 bytes of the head
-        response = self.port.read_bytes(RESPONSE_HEAD_LENGTH)
-        if response[1] & EXCEPTION_FLAG:
-            msg = f"Modbus exception code {response[2]} in the answer to reading channel {channel}."
-            raise ValueError(msg)
-        response += self.port.read_bytes(RESPONSE_LENGTH - RESPONSE_HEAD_LENGTH)
+        response = self._transact(request, channel)
         if calculate_crc16(response[:5]) != response[5:7]:
             debug(f"Waveshare AI: CRC mismatch in the answer {response.hex(' ')}.")
 
         return int.from_bytes(response[3:5], byteorder="big") / 1000  # mV to V
+
+    # --- helpers ---
+
+    def _transact(self, request: bytes, channel: int) -> bytes:
+        """Send a read request and return the 7-byte answer; send it again if the answer does not arrive in time."""
+        for attempt in range(1, MODBUS_ATTEMPTS + 1):
+            self.port.clear()
+            self.port.write_raw(request)
+            try:
+                # [address][0x04][byte count][high byte][low byte][CRC low][CRC high]
+                # An exception answer has only the 5 bytes of the head
+                response = self.port.read_bytes(RESPONSE_HEAD_LENGTH)
+                if response[1] & EXCEPTION_FLAG:
+                    msg = f"Modbus exception code {response[2]} in the answer to reading channel {channel}."
+                    raise ValueError(msg)
+                return response + self.port.read_bytes(RESPONSE_LENGTH - RESPONSE_HEAD_LENGTH)
+            except TimeoutError:
+                if attempt == MODBUS_ATTEMPTS:
+                    raise
+                debug(f"Waveshare AI: no complete answer for channel {channel}, sending the request again.")
+        msg = "unreachable"  # the loop returns or raises
+        raise AssertionError(msg)
