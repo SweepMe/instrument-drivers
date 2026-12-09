@@ -1,4 +1,4 @@
-"""Command trace of Signal-BelektroniG_BSG: phase sweep on channel 2 with the power set in W, two sweep points.
+"""Command trace of Signal-BELEKTRONIG_BSG: phase sweep on channel 2 with the power set in W, two sweep points.
 
 The command trace harness (tests/command_trace in the repository) runs the driver against a fake instrument that
 answers with the function below, and compares what the driver sends with trace_baseline.trace in this folder.
