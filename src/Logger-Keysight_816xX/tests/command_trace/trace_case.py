@@ -1,4 +1,4 @@
-"""Command trace of Logger-Keysight_816xx: parameter logging of three values in dBm, range -10 dBm, slot 1 channel 1."""
+"""Command trace of Logger-Keysight_816xX: parameter logging of three values in dBm, range -10 dBm, slot 1 channel 1."""
 
 from case import Case
 from responder import ieee_block

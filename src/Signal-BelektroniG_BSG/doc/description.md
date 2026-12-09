@@ -5,7 +5,7 @@
 SweepMe! driver for the **BELEKTRONIG BSG0302** two-channel RF signal generator. It configures one channel as a
 frequency generator and sweeps frequency, output power (dBm or W) or signal phase.
 
-The S-parameter scan capability of the BSG0302 is provided by the separate **NetworkAnalyzer-BELEKTRONIG_BSG**
+The S-parameter scan capability of the BSG0302 is provided by the separate **NetworkAnalyzer-BelektroniG_BSG**
 driver.
 
 ## Setup

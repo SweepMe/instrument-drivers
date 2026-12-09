@@ -5,7 +5,7 @@
 SweepMe! driver for the **BELEKTRONIG BSG0302** S-parameter scan capability. It triggers reflection and
 transmission scans and returns the frequency axis together with the selected S-parameters.
 
-Signal generation (frequency/power/phase sweeps) is provided by the separate **Signal-BELEKTRONIG_BSG** driver.
+Signal generation (frequency/power/phase sweeps) is provided by the separate **Signal-BelektroniG_BSG** driver.
 
 ## Setup
 
