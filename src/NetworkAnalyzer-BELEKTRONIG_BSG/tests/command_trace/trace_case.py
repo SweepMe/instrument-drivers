@@ -1,4 +1,4 @@
-"""Command trace of NetworkAnalyzer-BelektroniG_BSG: S11 and S21 scans of 10 points from 10 MHz to 100 MHz.
+"""Command trace of NetworkAnalyzer-BELEKTRONIG_BSG: S11 and S21 scans of 10 points from 10 MHz to 100 MHz.
 
 The command trace harness (tests/command_trace in the repository) runs the driver against a fake instrument that
 answers with the function below, and compares what the driver sends with trace_baseline.trace in this folder.

@@ -1,4 +1,4 @@
-# driver: Logger-Keysight_816xX
+# driver: Logger-Keysight_816xx
 # parameter: Channel = '1'
 # parameter: Slot = '1'
 # parameter: Power unit = 'dBm'
@@ -12,7 +12,7 @@
 # parameter: Data points = '3'
 # parameter: Trigger = 'External'
 # parameter: Port = 'GPIB0::20::INSTR'
-# parameter: Device = 'Logger-Keysight_816xX'
+# parameter: Device = 'Logger-Keysight_816xx'
 parameters	O	variables=['Power']
 parameters	O	units=['dBm']
 configure	W	sens1:chan1:pow:unit Watt
