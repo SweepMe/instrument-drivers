@@ -34,10 +34,11 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
+from pysweepme.commands import Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
 FREQUENCY_MIN_HZ = 1e6
@@ -49,9 +50,18 @@ POINTS_MAX = 65535
 SCAN_BLOCK_POINTS = 8
 SCAN_READ_ATTEMPTS = 100
 VALID_SPARAMETERS = ("S11", "S12", "S21", "S22")
+DIRECTION_COMMAND = {"reflection": "3", "transmission": "4"}  # digit of the scan commands
 
 # write commands are processed within 10-50 ms before the device sends its acknowledge byte
 ACKNOWLEDGE_DELAY_S = 0.05
+
+# What the communication commands take and answer
+Channel = Annotated[int, Selector(), Range(1, 2)]
+Direction = Annotated[Literal["reflection", "transmission"], Selector()]
+SParameter = Literal["S11", "S12", "S21", "S22"]
+Hertz = Annotated[float, Unit("Hz"), Range(FREQUENCY_MIN_HZ, FREQUENCY_MAX_HZ)]
+ScanPoints = Annotated[int, Range(POINTS_MIN, POINTS_MAX)]
+DecibelMilliwatts = Annotated[float, Unit("dBm"), Range(POWER_MIN_DBM, POWER_MAX_DBM)]
 
 
 class Device(EmptyDevice):
@@ -121,9 +131,9 @@ class Device(EmptyDevice):
             msg = "Source power, frequency start, frequency end and points must be numbers."
             raise ValueError(msg) from None
 
-        for param in self.sparameters:
-            if param not in VALID_SPARAMETERS:
-                msg = f"invalid S-parameter '{param}'. Use any of {VALID_SPARAMETERS}."
+        for s_parameter in self.sparameters:
+            if s_parameter not in VALID_SPARAMETERS:
+                msg = f"invalid S-parameter '{s_parameter}'. Use any of {VALID_SPARAMETERS}."
                 raise Exception(msg)
 
         if not FREQUENCY_MIN_HZ <= self.frequency_start_hz < self.frequency_stop_hz <= FREQUENCY_MAX_HZ:
@@ -144,7 +154,7 @@ class Device(EmptyDevice):
     def configure(self) -> None:
         """Set the source power of the channels used by the requested S-parameters."""
         # assumption: a scan uses the output power that is set with p3 on its channel
-        channels = sorted({self._scan_channel(param) for param in self.sparameters})
+        channels = sorted({self._scan_channel(s_parameter) for s_parameter in self.sparameters})
         for channel in channels:
             self.set_output_power_dbm(channel, self.source_power)
 
@@ -152,46 +162,47 @@ class Device(EmptyDevice):
         """Run each requested S-parameter scan and return the frequency and S arrays."""
         frequencies = np.linspace(self.frequency_start_hz, self.frequency_stop_hz, self.points)
         results: list[NDArray[np.float64]] = [frequencies]
-        for param in self.sparameters:
-            results.append(self.get_s_scan(param))
+        for s_parameter in self.sparameters:
+            results.append(self.get_s_scan(s_parameter))
         return results
 
     # --- Wrapped device commands --------------------------------------------------------------------------------
 
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> int:
         """Return the device serial number (command N20)."""
         return self._query("N20", 4, signed=True)
 
-    def set_output_power_dbm(self, channel: int, power_dbm: float) -> None:
+    @command
+    def set_output_power_dbm(self, channel: Channel, output_power_dbm: DecibelMilliwatts) -> None:
         """Set the output power in dBm (command p3, -30 to 36 dBm)."""
-        if not POWER_MIN_DBM <= power_dbm <= POWER_MAX_DBM:
-            msg = f"Power {power_dbm} dBm out of range ({POWER_MIN_DBM} to {POWER_MAX_DBM} dBm)."
-            raise Exception(msg)
-        self._write(f"p3{channel}", int(power_dbm * 100), 2, signed=True)
+        self._write(f"p3{channel}", int(output_power_dbm * 100), 2, signed=True)
 
-    def get_s_scan(self, param: str) -> NDArray[np.float64]:
+    @command(returns=("s_parameter",), composite=True)
+    def get_s_scan(self, s_parameter: SParameter) -> NDArray[np.float64]:
         """Configure, trigger and read a reflection or transmission scan.
 
-        S11/S22 use a reflection scan, S12/S21 a transmission scan. The channel
-        is 2 for S2x and 1 otherwise. Returns the S array in dB.
+        S11/S22 use a reflection scan, S12/S21 a transmission scan. The channel is 2 for S2x and 1 otherwise. Returns
+        the S array in dB.
         """
-        channel = self._scan_channel(param)
-        direction = "transmission" if param in ("S12", "S21") else "reflection"
+        channel = self._scan_channel(s_parameter)
+        direction = "transmission" if s_parameter in ("S12", "S21") else "reflection"
 
         self.set_scan_points(channel, self.points, direction)
         self.set_start_frequency(channel, self.frequency_start_hz, direction)
         self.set_stop_frequency(channel, self.frequency_stop_hz, direction)
         self.trigger_measurement(channel, direction)
 
-        return self._read_scan_data(self.points)
+        return self.fetch_scan_data(self.points)
 
     @staticmethod
-    def _scan_channel(param: str) -> int:
+    def _scan_channel(s_parameter: str) -> int:
         """Return the channel used for an S-parameter scan: 2 for S2x, 1 otherwise."""
-        return 2 if param.startswith("S2") else 1
+        return 2 if s_parameter.startswith("S2") else 1
 
-    def _read_scan_data(self, points: int) -> NDArray[np.float64]:
-        """Read back the scan points in blocks of 8 as big-endian int16 (value/100 = dB)."""
+    @command(returns=("s_parameter",), reads="last")
+    def fetch_scan_data(self, points: ScanPoints) -> NDArray[np.float64]:
+        """Read back the scan points in blocks of 8 as big-endian int16 (value/100 = dB), command S50."""
         bsg_int16 = np.dtype(np.int16).newbyteorder(">")
         s_values = np.array([])
         remaining = points
@@ -218,47 +229,29 @@ class Device(EmptyDevice):
 
     # --- Scan settings -----------------------------------------------------------------------
 
-    def set_start_frequency(self, channel: int, frequency_hz: float, direction: str) -> None:
+    @command
+    def set_start_frequency(self, channel: Channel, frequency_start: Hertz, direction: Direction) -> None:
         """Set the start frequency for a scan (command d3x for reflection, d4x for transmission)."""
-        if not FREQUENCY_MIN_HZ <= frequency_hz <= FREQUENCY_MAX_HZ:
-            msg = f"Frequency {frequency_hz} Hz out of range ({FREQUENCY_MIN_HZ}-{FREQUENCY_MAX_HZ} Hz)."
-            raise ValueError(msg)
+        command = f"d{DIRECTION_COMMAND[direction]}{channel}"
+        self._write(command, int(frequency_start), 4, signed=True)
 
-        command = f"d{self._direction_command(direction)}{channel}"
-        self._write(command, int(frequency_hz), 4, signed=True)
-
-    def set_stop_frequency(self, channel: int, frequency_hz: float, direction: str) -> None:
+    @command
+    def set_stop_frequency(self, channel: Channel, frequency_stop: Hertz, direction: Direction) -> None:
         """Set the stop frequency for a scan (command g3x for reflection, g4x for transmission)."""
-        if not FREQUENCY_MIN_HZ <= frequency_hz <= FREQUENCY_MAX_HZ:
-            msg = f"Frequency {frequency_hz} Hz out of range ({FREQUENCY_MIN_HZ}-{FREQUENCY_MAX_HZ} Hz)."
-            raise ValueError(msg)
+        command = f"g{DIRECTION_COMMAND[direction]}{channel}"
+        self._write(command, int(frequency_stop), 4, signed=True)
 
-        command = f"g{self._direction_command(direction)}{channel}"
-        self._write(command, int(frequency_hz), 4, signed=True)
-
-    def set_scan_points(self, channel: int, points: int, direction: str) -> None:
+    @command
+    def set_scan_points(self, channel: Channel, points: ScanPoints, direction: Direction) -> None:
         """Set the number of points for a scan (command q3x for reflection, q4x for transmission)."""
-        if not POINTS_MIN <= points <= POINTS_MAX:
-            msg = f"Points {points} out of range ({POINTS_MIN}-{POINTS_MAX})."
-            raise ValueError(msg)
-
-        command = f"q{self._direction_command(direction)}{channel}"
+        command = f"q{DIRECTION_COMMAND[direction]}{channel}"
         self._write(command, points, 2, signed=False)
 
-    def trigger_measurement(self, channel: int, direction: str) -> None:
+    @command
+    def trigger_measurement(self, channel: Channel, direction: Direction) -> None:
         """Trigger a scan measurement (command t3x for reflection, t4x for transmission)."""
-        command = f"t{self._direction_command(direction)}{channel}"
+        command = f"t{DIRECTION_COMMAND[direction]}{channel}"
         self._write(command, 1, 1, signed=False)
-
-    @staticmethod
-    def _direction_command(direction: str) -> str:
-        """Return the command prefix for the given direction."""
-        if direction == "reflection":
-            return "3"
-        if direction == "transmission":
-            return "4"
-        msg = f"Invalid direction '{direction}'. Use 'reflection' or 'transmission'."
-        raise ValueError(msg)
 
     # --- Low level framing -----------------------------------------------------------------------
 
