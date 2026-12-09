@@ -1,0 +1,101 @@
+# driver: SMU-Keithley_6430
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Compliance = '1e-6'
+# parameter: Speed = 'Slow'
+# parameter: Average = 1
+# parameter: Source delay in s = '1'
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = 0.5
+# parameter: ListSweepEnd = 1.0
+# parameter: ListSweepStepPointsType = 'Step width:'
+# parameter: ListSweepStepPointsValue = 0.1
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepHoldtime = 0.1
+# parameter: ListSweepDelaytime = 0.1
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RouteOut = ''
+# parameter: Range = 'Auto'
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepDual = False
+# parameter: Port = 'COM1'
+# parameter: Device = 'SMU-Keithley_6430'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	EOLread='\\r'
+port	P	timeout=1
+initialize	W	*RST
+initialize	W	:SYSTem:CLEar
+initialize	W	:OUTPut:STATe OFF
+initialize	W	SYSTem:BEEPer:STATe OFF
+configure	W	:SOURce:FUNCtion:MODE VOLTage
+configure	W	:SENSe:CURRent:PROTection 1e-06
+configure	W	:SENSe:CURRent:RANGe:AUTO ON
+configure	W	:SENSe:CURRent:RANGe:AUTO:LLIMit 1e-12
+configure	W	SOURce:VOLTage:MODE FIXed
+configure	W	:SOURce:DELay:AUTO OFF
+configure	W	:SOURce:DELay 1.0
+configure	W	:SENSe:CURR:NPLCycles 1.0
+configure	W	:SENSe:VOLT:NPLCycles 1.0
+configure	W	SENSe:FUNCtion:OFF:ALL
+configure	W	:SENSe:FUNCtion:ON "VOLT","CURR"
+configure	W	:TRACe:FEED:CONTrol NEVer
+configure	W	:TRACe:FEED SENSe1
+configure	W	:TRACe:POINts 1
+configure	W	:TRACe:CLEar
+configure	W	:SENSe:AVERage:AUTO OFF
+configure	W	:SENSe:MEDian:STATe OFF
+configure	W	:SENSe:AVERage:STATe OFF
+configure	W	:SENSe:AVERage:REPeat:STATe OFF
+configure	W	*OPC?
+configure	R	1
+poweron	W	:OUTPut:STATe ON
+p1.apply	W	:SOURce:VOLTage:LEVel 0.5
+p1.reach	W	*OPC?
+p1.reach	R	1
+p1.measure	W	:ABORt
+p1.measure	W	:TRACe:CLEar
+p1.measure	W	:TRACe:FEED:CONTrol NEXT
+p1.measure	W	:INITiate
+p1.read_result	W	:TRACe:POINts:ACTual?
+p1.read_result	R	1
+p1.read_result	W	:TRACe:DATA?
+p1.read_result	R	+5.000000E-01,+1.000000E-09,+9.910000E+37,+0.000000E+00,+2.253200E+04
+p1.call	V	[0.5, 1e-09]
+p2.apply	W	:SOURce:VOLTage:LEVel 1.0
+p2.reach	W	*OPC?
+p2.reach	R	1
+p2.measure	W	:ABORt
+p2.measure	W	:TRACe:CLEar
+p2.measure	W	:TRACe:FEED:CONTrol NEXT
+p2.measure	W	:INITiate
+p2.read_result	W	:TRACe:POINts:ACTual?
+p2.read_result	R	1
+p2.read_result	W	:TRACe:DATA?
+p2.read_result	R	+5.000000E-01,+1.000000E-09,+9.910000E+37,+0.000000E+00,+2.253200E+04
+p2.call	V	[0.5, 1e-09]
+poweroff	W	:SOURce1:CLEar:IMMediate
