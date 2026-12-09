@@ -33,7 +33,8 @@ Wavelengths and powers are checked against the range the instrument reports; val
 
 ## Lifecycle
 
-- Initialize: clears the status and presets the instrument.
+- Initialize: clears the status, presets the instrument and waits until the preset is done (up to the port timeout
+  of 10 s). An empty slot gives an error.
 - Configure: sets the output path, power unit, list sweep, power and wavelength.
 - Power on / off: switches the laser output.
 

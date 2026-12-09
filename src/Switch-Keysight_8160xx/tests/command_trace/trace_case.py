@@ -32,6 +32,9 @@ CASE = Case(
     },
     values=[1.0, 2.0],
     answers=[
+        # the preset is done, and slot 2 holds a module
+        (r"^\*OPC\?$", "1"),
+        (r"SLOT\d:EMPT", "+0"),
         (r"wav\? m", wavelength_limit),
         (r"AMPLitude\? MIN|POW\? MAX", power_limit),
         (r"wav:swe:chec\?", "0,OK"),

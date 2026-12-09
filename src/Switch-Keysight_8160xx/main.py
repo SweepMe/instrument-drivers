@@ -81,6 +81,10 @@ class Device(EmptyDevice):
         self.port_string: str = ""
         self.port_manager = True
         self.port_types = ["GPIB"]
+        self.port_properties = {
+            # :SYSTem:PRESet of the mainframe takes several seconds, *OPC? only answers when it is done
+            "timeout": 10,
+        }
 
         # Measurement parameters
         self.gui_parameters: dict[str, Any] = {}
@@ -156,15 +160,15 @@ class Device(EmptyDevice):
         """Initialize the device. This function is called only once at the start of the measurement."""
         self.slot = int(self.gui_parameters.get("Slot", 0))
 
-        # Reset / Preset
+        # Reset / Preset. The preset affects all modules of the mainframe, and the mainframe does not answer other
+        # queries until it is done, so wait for it before the first query.
         self.clear_status()
         self.preset()
+        self.wait_for_operation_complete()
 
-        # Sometimes the device does not respond correctly after reset, so we try twice
-        try:
-            self.update_wavelength_range()
-        except TimeoutError:
-            self.update_wavelength_range()
+        # A query to an empty slot is never answered, which would show up as a timeout of the next query
+        self.check_slot()
+        self.update_wavelength_range()
 
     def configure(self) -> None:
         """Configure the device. This function is called every time the device is used in the sequencer."""
@@ -258,23 +262,24 @@ class Device(EmptyDevice):
         # Continuous sweep with lambda logging requires laser output trigger to be set to "Step Finished"
         self.set_output_trigger(self.slot, "stf")
 
-        # Laser Lambda Logging settings
-        self.set_sweep_mode("continuous")
+        # Laser Lambda Logging settings. The sweep commands address the slot of the laser, as other slots of the
+        # mainframe can hold further modules.
+        self.set_sweep_mode(self.slot, "continuous")
 
         # Depending on the device model, only certain scan speeds might be allowed
-        self.set_sweep_speed(self.scan_speed)
+        self.set_sweep_speed(self.slot, self.scan_speed)
         self.update_wavelength_range()  # range might change depending on scan speed
 
         for wavelength in [self.list_start, self.list_stop]:
             self.verify_wavelength(wavelength)
 
-        self.set_sweep_start(self.list_start)
-        self.set_sweep_step(self.list_step)
-        self.set_sweep_stop(self.list_stop)
-        self.set_sweep_cycles(1)
+        self.set_sweep_start(self.slot, self.list_start)
+        self.set_sweep_step(self.slot, self.list_step)
+        self.set_sweep_stop(self.slot, self.list_stop)
+        self.set_sweep_cycles(self.slot, 1)
 
         # Check if device accepts the settings
-        status = self.check_sweep()
+        status = self.check_sweep(self.slot)
         if "OK" not in status:
             msg = f"Laser sweep configuration not accepted by the device. Status: {status}"
             raise ValueError(msg)
@@ -345,6 +350,24 @@ class Device(EmptyDevice):
                 f"Check attenuator settings.",
             )
 
+    def check_slot(self) -> None:
+        """Raise if the selected slot of the mainframe is empty.
+
+        The check only gives a clearer error message, so a mainframe that does not answer the query is accepted.
+        """
+        try:
+            slot_empty = self.is_slot_empty(self.slot)
+        except Exception:  # VISA timeouts have no common exception class across pyvisa versions
+            debug(f"Keysight 8160xx: cannot check whether slot {self.slot} of the mainframe is empty.")
+            return
+
+        if slot_empty:
+            msg = (
+                f"Slot {self.slot} of the mainframe is empty. Select the slot of the laser module, e.g. 0 for the "
+                f"laser at the back of an 8164 mainframe."
+            )
+            raise ValueError(msg)
+
     # --- Communication commands ---
 
     @command(returns=("identification",), reads="state")
@@ -361,6 +384,22 @@ class Device(EmptyDevice):
     def preset(self) -> None:
         """Set the instrument to its preset state."""
         self.port.write(":SYSTem:PRESet")
+
+    @command
+    def wait_for_operation_complete(self) -> None:
+        """Wait until all pending operations, e.g. a preset, are completed.
+
+        *OPC? is only answered when the operations are done, so the wait is limited by the port timeout.
+        """
+        response = self.port.query("*OPC?").strip()
+        if response.lstrip("+") != "1":
+            msg = f"Unexpected response '{response}' to *OPC? of the Keysight 8160xx mainframe."
+            raise RuntimeError(msg)
+
+    @command(returns=("slot_empty",), reads="state")
+    def is_slot_empty(self, slot: Slot) -> bool:
+        """Return whether a slot of the mainframe holds no module."""
+        return self.port.query(f":SLOT{slot}:EMPTy?").strip().lstrip("+") == "1"
 
     @command(returns=("wavelength",), reads="setpoint")
     def get_wavelength(self, slot: Slot) -> Nanometers:
@@ -439,39 +478,39 @@ class Device(EmptyDevice):
         self.port.write(f"trigger{slot}:output {output_trigger}")
 
     @command
-    def set_sweep_mode(self, sweep_mode: SweepMode) -> None:
+    def set_sweep_mode(self, slot: Slot, sweep_mode: SweepMode) -> None:
         """Set the mode of the wavelength sweep."""
-        self.port.write(f"wavelength:sweep:mode {sweep_mode}")
+        self.port.write(f"sour{slot}:wav:swe:mode {sweep_mode}")
 
     @command
-    def set_sweep_speed(self, scan_speed: ScanSpeed) -> None:
+    def set_sweep_speed(self, slot: Slot, scan_speed: ScanSpeed) -> None:
         """Set the speed of a continuous wavelength sweep; the allowed wavelength range may change with it."""
-        self.port.write(f"wavelength:sweep:speed {scan_speed}nm/s")
+        self.port.write(f"sour{slot}:wav:swe:speed {scan_speed}nm/s")
 
     @command
-    def set_sweep_start(self, sweep_start: Nanometers) -> None:
+    def set_sweep_start(self, slot: Slot, sweep_start: Nanometers) -> None:
         """Set the start wavelength of the sweep."""
-        self.port.write(f"wavelength:sweep:start {sweep_start}nm")
+        self.port.write(f"sour{slot}:wav:swe:start {sweep_start}nm")
 
     @command
-    def set_sweep_step(self, sweep_step: Nanometers) -> None:
+    def set_sweep_step(self, slot: Slot, sweep_step: Nanometers) -> None:
         """Set the step width of the sweep."""
-        self.port.write(f"wavelength:sweep:step:width {sweep_step}nm")
+        self.port.write(f"sour{slot}:wav:swe:step:width {sweep_step}nm")
 
     @command
-    def set_sweep_stop(self, sweep_stop: Nanometers) -> None:
+    def set_sweep_stop(self, slot: Slot, sweep_stop: Nanometers) -> None:
         """Set the stop wavelength of the sweep."""
-        self.port.write(f"wavelength:sweep:stop {sweep_stop}nm")
+        self.port.write(f"sour{slot}:wav:swe:stop {sweep_stop}nm")
 
     @command
-    def set_sweep_cycles(self, sweep_cycles: int) -> None:
+    def set_sweep_cycles(self, slot: Slot, sweep_cycles: int) -> None:
         """Set the number of cycles of the sweep."""
-        self.port.write(f"wavelength:sweep:cycles {sweep_cycles}")
+        self.port.write(f"sour{slot}:wav:swe:cycles {sweep_cycles}")
 
     @command(returns=("sweep_check",), reads="state")
-    def check_sweep(self) -> str:
+    def check_sweep(self, slot: Slot) -> str:
         """Return whether the sweep parameters are consistent: 'OK' or the reason why not."""
-        return self.port.query("wav:swe:chec?")
+        return self.port.query(f"sour{slot}:wav:swe:chec?")
 
     @command
     def set_lambda_logging(self, slot: Slot, lambda_logging: bool) -> None:

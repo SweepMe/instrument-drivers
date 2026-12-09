@@ -22,8 +22,13 @@
 # parameter: Device = 'Switch-Keysight_8160xx'
 parameters	O	variables=['Wavelength', 'Power']
 parameters	O	units=['nm', 'dBm']
+port	P	timeout=10
 initialize	W	*CLS
 initialize	W	:SYSTem:PRESet
+initialize	W	*OPC?
+initialize	R	1
+initialize	W	:SLOT2:EMPTy?
+initialize	R	+0
 initialize	W	source2:wav? min
 initialize	R	1.49E-06
 initialize	W	source2:wav? max
@@ -36,17 +41,17 @@ configure	W	SOURce2:POW? MAX
 configure	R	+10
 configure	W	trigger:configuration 1
 configure	W	trigger2:output stf
-configure	W	wavelength:sweep:mode continuous
-configure	W	wavelength:sweep:speed 10.0nm/s
+configure	W	sour2:wav:swe:mode continuous
+configure	W	sour2:wav:swe:speed 10.0nm/s
 configure	W	source2:wav? min
 configure	R	1.49E-06
 configure	W	source2:wav? max
 configure	R	1.64E-06
-configure	W	wavelength:sweep:start 1500.0nm
-configure	W	wavelength:sweep:step:width 5.0nm
-configure	W	wavelength:sweep:stop 1510.0nm
-configure	W	wavelength:sweep:cycles 1
-configure	W	wav:swe:chec?
+configure	W	sour2:wav:swe:start 1500.0nm
+configure	W	sour2:wav:swe:step:width 5.0nm
+configure	W	sour2:wav:swe:stop 1510.0nm
+configure	W	sour2:wav:swe:cycles 1
+configure	W	sour2:wav:swe:chec?
 configure	R	0,OK
 configure	W	sour2:wav:swe:llog ON
 poweron	W	OUTPut2:STATe 1
