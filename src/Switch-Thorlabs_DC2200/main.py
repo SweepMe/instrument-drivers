@@ -179,14 +179,14 @@ class Device(EmptyDevice):
 
         head_version = self.get_head_version(self.terminal)
         if head_version <= -2:  # noqa: PLR2004 - a major version of -2 or lower means no head is connected
-            self.message_Box(f"Warning: No LED head detected at terminal LED{self.terminal} of the DC2200.")
+            self.message_box(f"Warning: No LED head detected at terminal LED{self.terminal} of the DC2200.")
 
         self.resolve_current_limit(head_version)
 
         if self.measure_temperature:
             has_sensor = head_version >= 0 and self.get_head_temperature_sensor_count(self.terminal) > 0
             if not has_sensor:
-                self.message_Box(
+                self.message_box(
                     f"Warning: The LED head at terminal LED{self.terminal} has no temperature sensor. The LED "
                     f"temperature is returned as nan.",
                 )
@@ -322,9 +322,9 @@ class Device(EmptyDevice):
         """Return the number of temperature sensors of the LED head."""
         return int(float(self.port.query(f"SYST:TERM{terminal}:HEAD:TEMP?")))
 
-    def set_output_state(self, state: bool) -> None:
+    def set_output_state(self, output_state: bool) -> None:
         """Switch the LED output on or off."""
-        self.port.write(f"OUTP {'ON' if state else 'OFF'}")
+        self.port.write(f"OUTP {'ON' if output_state else 'OFF'}")
 
     def get_output_state(self) -> bool:
         """Return True if the LED output is on."""
@@ -349,9 +349,9 @@ class Device(EmptyDevice):
         """Select the output terminal: 1 = LED1 (10 A, 12 pin), 2 = LED2 (2 A, 4 pin)."""
         self.port.write(f"OUTP:TERM {terminal}")
 
-    def set_operating_mode(self, mode: str) -> None:
+    def set_operating_mode(self, operating_mode: str) -> None:
         """Set the LED operating mode. Possible values: CC, CB, PWM, PULS, IMOD, EMOD, TTL."""
-        self.port.write(f"SOUR:MODE {mode}")
+        self.port.write(f"SOUR:MODE {operating_mode}")
 
     def get_max_current_limit(self) -> float:
         """Return the maximum settable LED current limit in A."""

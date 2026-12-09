@@ -228,9 +228,9 @@ class Device(EmptyDevice):
         """Return True if the key lock protection is tripped."""
         return bool(self.port.query("OUTP:PROT:KEYL?").strip() == "1")
 
-    def set_output_state(self, state: bool) -> None:
+    def set_output_state(self, output_state: bool) -> None:
         """Switch the laser diode output on or off."""
-        self.port.write(f"OUTP1 {'ON' if state else 'OFF'}")
+        self.port.write(f"OUTP1 {'ON' if output_state else 'OFF'}")
 
     def set_source_function(self, function: str) -> None:
         """Set the laser diode source function. Possible values: CURR, POW."""
@@ -264,17 +264,17 @@ class Device(EmptyDevice):
         """Set the photodiode response in A/W that is used to calculate the optical power."""
         self.port.write(f"SENS:CORR:POW:PDI:RESP {response}")
 
-    def set_pd_bias_state(self, state: bool) -> None:
+    def set_pd_bias_state(self, pd_bias: bool) -> None:
         """Switch the photodiode bias on or off."""
-        self.port.write(f"INP:BIAS {'ON' if state else 'OFF'}")
+        self.port.write(f"INP:BIAS {'ON' if pd_bias else 'OFF'}")
 
     def set_pd_bias_voltage(self, voltage: float) -> None:
         """Set the photodiode bias voltage in V."""
         self.port.write(f"INP:BIAS:VOLT {voltage}")
 
-    def set_modulation_state(self, state: bool) -> None:
+    def set_modulation_state(self, modulation: bool) -> None:
         """Switch the analog modulation of the laser diode current on or off."""
-        self.port.write(f"SOUR:AM {'ON' if state else 'OFF'}")
+        self.port.write(f"SOUR:AM {'ON' if modulation else 'OFF'}")
 
     def measure_ld_current(self) -> float:
         """Perform a laser diode current measurement and return the result in A."""

@@ -130,6 +130,11 @@ class Device(EmptyDevice):
 
         self.update_temperature_limits()
 
+    def unconfigure(self) -> None:
+        """Set the idle temperature if given."""
+        if self.idle_temperature:
+            self.set_temperature(float(self.idle_temperature))
+
     def poweron(self) -> None:
         """Switch on the TEC output."""
         self.set_output_state(True)
@@ -138,11 +143,6 @@ class Device(EmptyDevice):
         """Switch off the TEC output if selected."""
         if self.zero_power_after_sweep:
             self.set_output_state(False)
-
-    def unconfigure(self) -> None:
-        """Set the idle temperature if given."""
-        if self.idle_temperature:
-            self.set_temperature(float(self.idle_temperature))
 
     def apply(self) -> None:
         """Set the target temperature."""
@@ -176,9 +176,9 @@ class Device(EmptyDevice):
         """Return the TEC source function, e.g. TEMP or CURR."""
         return str(self.port.query("SOUR2:FUNC?").strip().upper())
 
-    def set_output_state(self, state: bool) -> None:
+    def set_output_state(self, output_state: bool) -> None:
         """Switch the TEC output on or off."""
-        self.port.write(f"OUTP2 {'ON' if state else 'OFF'}")
+        self.port.write(f"OUTP2 {'ON' if output_state else 'OFF'}")
 
     def get_max_temperature(self) -> float:
         """Return the upper limit of the temperature setpoint."""
