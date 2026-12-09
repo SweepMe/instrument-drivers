@@ -35,8 +35,9 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
+from pysweepme.commands import Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
 FREQUENCY_MIN_MHZ = 1.0
@@ -51,6 +52,20 @@ PHASE_STEPS = 2**14  # h1 takes 0...16383 for 0...360 deg
 
 # write commands are processed within 10-50 ms before the device sends its acknowledge byte
 ACKNOWLEDGE_DELAY_S = 0.05
+
+# What the communication commands take and answer
+Channel = Annotated[int, Selector(), Range(1, 2)]
+FrequencyOutputMode = Literal["INPUT_POWER_METER", "FREQUENCY_GENERATOR", "AUTO_MIN_MAX_DETECT", "COUPLED_TO_CH_1"]
+PowerOutputMode = Literal["SET_AT_DEVICE", "SET_AT_PC", "COUPLED_TO_CH_1"]
+PhaseMode = Literal["MANUAL", "INVERS_COUPLED_TO_CH_1"]
+ModulationMode = Literal["NONE", "AM", "FM", "PM"]
+TriggerMode = Literal["INTERNAL", "BY_PC", "EXTERNAL"]
+Megahertz = Annotated[float, Unit("MHz"), Range(FREQUENCY_MIN_MHZ, FREQUENCY_MAX_MHZ)]
+Degrees = Annotated[float, Unit("deg"), Range(PHASE_MIN_DEG, PHASE_MAX_DEG)]
+DecibelMilliwatts = Annotated[float, Unit("dBm"), Range(POWER_MIN_DBM, POWER_MAX_DBM)]
+Watts = Annotated[float, Unit("W"), Range(POWER_MIN_W, POWER_MAX_W)]
+InputPower = Annotated[float, Unit("dBm")]
+Celsius = Annotated[float, Unit("°C")]
 
 
 class Device(EmptyDevice):
@@ -195,94 +210,82 @@ class Device(EmptyDevice):
 
     # --- Wrapped device commands (ported from the contributed, tested pyBSG0302) -----------------
 
-    def set_frequency_output_mode(self, channel: int, mode: str) -> None:
+    @command
+    def set_frequency_output_mode(self, channel: Channel, frequency_output_mode: FrequencyOutputMode) -> None:
         """Set the frequency output mode (command b1)."""
-        if mode not in self.FREQUENCY_OUTPUT_MODE:
-            msg = f"Invalid frequency output mode '{mode}'. Available modes: {list(self.FREQUENCY_OUTPUT_MODE)}."
-            raise Exception(msg)
-        self._write(f"b1{channel}", self.FREQUENCY_OUTPUT_MODE[mode], 1, signed=False)
+        self._write(f"b1{channel}", self.FREQUENCY_OUTPUT_MODE[frequency_output_mode], 1, signed=False)
 
-    def set_power_output_mode(self, channel: int, mode: str) -> None:
+    @command
+    def set_power_output_mode(self, channel: Channel, power_output_mode: PowerOutputMode) -> None:
         """Set the power output mode (command b2)."""
-        if mode not in self.POWER_OUTPUT_MODE:
-            msg = f"Invalid power output mode '{mode}'. Available modes: {list(self.POWER_OUTPUT_MODE)}."
-            raise Exception(msg)
-        self._write(f"b2{channel}", self.POWER_OUTPUT_MODE[mode], 1, signed=False)
+        self._write(f"b2{channel}", self.POWER_OUTPUT_MODE[power_output_mode], 1, signed=False)
 
-    def set_phase_mode(self, channel: int, mode: str) -> None:
+    @command
+    def set_phase_mode(self, channel: Channel, phase_mode: PhaseMode) -> None:
         """Set the phase mode (command b3)."""
-        if mode not in self.PHASE_MODE:
-            msg = f"Invalid phase mode '{mode}'. Available modes: {list(self.PHASE_MODE)}."
-            raise Exception(msg)
-        self._write(f"b3{channel}", self.PHASE_MODE[mode], 1, signed=False)
+        self._write(f"b3{channel}", self.PHASE_MODE[phase_mode], 1, signed=False)
 
-    def set_modulation_mode(self, channel: int, mode: str) -> None:
+    @command
+    def set_modulation_mode(self, channel: Channel, modulation_mode: ModulationMode) -> None:
         """Set the modulation mode (command b4)."""
-        if mode not in self.MODULATION_MODE:
-            msg = f"Invalid modulation mode '{mode}'. Available modes: {list(self.MODULATION_MODE)}."
-            raise Exception(msg)
-        self._write(f"b4{channel}", self.MODULATION_MODE[mode], 1, signed=False)
+        self._write(f"b4{channel}", self.MODULATION_MODE[modulation_mode], 1, signed=False)
 
-    def set_trigger_mode(self, channel: int, mode: str) -> None:
+    @command
+    def set_trigger_mode(self, channel: Channel, trigger_mode: TriggerMode) -> None:
         """Set the trigger mode (command b5)."""
-        if mode not in self.TRIGGER_MODE:
-            msg = f"Invalid trigger mode '{mode}'. Available modes: {list(self.TRIGGER_MODE)}."
-            raise Exception(msg)
-        self._write(f"b5{channel}", self.TRIGGER_MODE[mode], 1, signed=False)
+        self._write(f"b5{channel}", self.TRIGGER_MODE[trigger_mode], 1, signed=False)
 
-    def set_frequency(self, channel: int, frequency_mhz: float) -> None:
+    @command
+    def set_frequency(self, channel: Channel, frequency: Megahertz) -> None:
         """Set the output frequency in MHz (command f1, 1-215 MHz)."""
-        if not FREQUENCY_MIN_MHZ <= frequency_mhz <= FREQUENCY_MAX_MHZ:
-            msg = f"Frequency {frequency_mhz} MHz out of range ({FREQUENCY_MIN_MHZ}-{FREQUENCY_MAX_MHZ} MHz)."
-            raise Exception(msg)
-        self._write(f"f1{channel}", int(frequency_mhz * 1e6), 4, signed=True)
+        self._write(f"f1{channel}", int(frequency * 1e6), 4, signed=True)
 
-    def set_signal_phase(self, channel: int, phase: float) -> None:
+    @command
+    def set_signal_phase(self, channel: Channel, phase: Degrees) -> None:
         """Set the signal phase in degrees (command h1, -180 to 180).
 
         The device takes 0...16383 for 0...360 deg, so negative phases are sent as 360 deg + phase.
         """
-        if not PHASE_MIN_DEG <= phase <= PHASE_MAX_DEG:
-            msg = f"Phase {phase} deg out of range ({PHASE_MIN_DEG} to {PHASE_MAX_DEG} deg)."
-            raise Exception(msg)
         steps = round((phase % 360) / 360 * PHASE_STEPS) % PHASE_STEPS
         self._write(f"h1{channel}", steps, 2, signed=False)
 
-    def set_output_power_dbm(self, channel: int, power_dbm: float) -> None:
+    @command
+    def set_output_power_dbm(self, channel: Channel, output_power_dbm: DecibelMilliwatts) -> None:
         """Set the output power in dBm (command p3, -30 to 36 dBm)."""
-        if not POWER_MIN_DBM <= power_dbm <= POWER_MAX_DBM:
-            msg = f"Power {power_dbm} dBm out of range ({POWER_MIN_DBM} to {POWER_MAX_DBM} dBm)."
-            raise Exception(msg)
-        self._write(f"p3{channel}", int(power_dbm * 100), 2, signed=True)
+        self._write(f"p3{channel}", int(output_power_dbm * 100), 2, signed=True)
 
-    def set_output_power_watt(self, channel: int, power_w: float) -> None:
+    @command
+    def set_output_power_watt(self, channel: Channel, output_power_w: Watts) -> None:
         """Set the output power in watt (command p3, 1e-6 to 3.9 W)."""
-        if not POWER_MIN_W <= power_w <= POWER_MAX_W:
-            msg = f"Power {power_w} W out of range ({POWER_MIN_W} to {POWER_MAX_W} W)."
-            raise Exception(msg)
-        power_dbm = 10 * math.log10(power_w) + 30
-        self._write(f"p3{channel}", int(power_dbm * 100), 2, signed=True)
+        output_power_dbm = 10 * math.log10(output_power_w) + 30
+        self._write(f"p3{channel}", int(output_power_dbm * 100), 2, signed=True)
 
-    def get_frequency(self, channel: int) -> float:
+    @command(returns=("frequency",), reads="setpoint")
+    def get_frequency(self, channel: Channel) -> Megahertz:
         """Return the output frequency of the channel in MHz (command F1)."""
         return self._query(f"F1{channel}", 4, signed=True) / 1e6
 
-    def get_output_power(self, channel: int) -> float:
+    @command(returns=("output_power_dbm",))
+    def get_output_power(self, channel: Channel) -> DecibelMilliwatts:
         """Return the output power of the channel in dBm (command P1)."""
         return self._query(f"P1{channel}", 2, signed=True) / 100
 
-    def get_input_power(self, channel: int) -> float:
+    @command(returns=("input_power",))
+    def get_input_power(self, channel: Channel) -> InputPower:
         """Return the input power of the channel in dBm (command P2)."""
         return self._query(f"P2{channel}", 2, signed=True) / 100
 
-    def get_temperature(self, channel: int) -> float:
+    @command(returns=("temperature",))
+    def get_temperature(self, channel: Channel) -> Celsius:
         """Return the channel temperature in degrees Celsius (command T9)."""
         return self._query(f"T9{channel}", 2, signed=True) / 10
 
+    @command(returns=("serial_number",), reads="state")
     def get_serial_number(self) -> int:
         """Return the device serial number (command N20)."""
         return self._query("N20", 4, signed=True)
 
+    @command(returns=("has_channel2",), reads="state")
     def get_has_channel2(self) -> bool:
         """Return whether the device has a second channel (device config bit 1)."""
         config = self._query("N50", 4, signed=False)
