@@ -37,21 +37,21 @@
 parameters	O	variables=['Duty cycle']
 parameters	O	units=['%']
 configure	W	C2:OUTP LOAD,50
-configure	W	C2:BSWV FREQ,1000.0
+configure	W	C2:BSWV FRQ,1000.0
 configure	W	C2:BSWV PHSE,36.0
 configure	W	C2:BSWV AMP,3.0
 configure	W	C2:BSWV OFST,0.5
 configure	W	C2:BSWV WVTP,SQUARE
 configure	W	C2:BSWV DUTY,30.0
 poweron	W	C2:OUTP ON
-p1.apply	W	C2:BSWV FREQ,1000.0
+p1.apply	W	C2:BSWV FRQ,1000.0
 p1.apply	W	C2:BSWV PHSE,36.0
 p1.apply	W	C2:BSWV AMP,3.0
 p1.apply	W	C2:BSWV OFST,0.5
 p1.apply	W	C2:BSWV WVTP,SQUARE
 p1.apply	W	C2:BSWV DUTY,20.0
 p1.call	V	[20]
-p2.apply	W	C2:BSWV FREQ,1000.0
+p2.apply	W	C2:BSWV FRQ,1000.0
 p2.apply	W	C2:BSWV PHSE,36.0
 p2.apply	W	C2:BSWV AMP,3.0
 p2.apply	W	C2:BSWV OFST,0.5

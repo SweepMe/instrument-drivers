@@ -477,7 +477,7 @@ class Device(EmptyDevice):
     @command
     def set_frequency(self, channel: Channel, frequency: Hertz) -> None:
         """Set the frequency of a channel."""
-        self.port.write(f"C{channel}:BSWV FREQ,{frequency}")
+        self.port.write(f"C{channel}:BSWV FRQ,{frequency}")
 
     @command
     def set_amplitude(self, channel: Channel, amplitude: Volts) -> None:
