@@ -24,7 +24,7 @@ in voltage compliance.
 
 - At the start of the run, the model is read with `*IDN?` and the instrument is reset with `*RST`.
 - When the sequencer enters the branch, output low, inner shield, output response, analog filter, range, and
-  compliance are set. Errors reported by the instrument afterwards are printed to the Debug widget (F2). Then the
+  compliance are set. Errors reported by the instrument afterwards are written to the debug log. Then the
   output is switched on. If the interlock is open, the run stops with an error message.
 - When the sweep value changes, the new current is set.
 - For each measurement point, the compliance state is read from the measurement condition register.
@@ -51,6 +51,15 @@ in voltage compliance.
 
 - **Current**: The set output current in A. This is the programmed value, not a measured current.
 - **Compliance**: `True` if the current source is in compliance, i.e. the set current is not delivered to the load.
+
+---
+
+### Communication commands:
+
+Scripts and Instrument Control can call these commands directly: `get_identification`, `reset`, `clear_status`,
+`read_error`, `set_output_low_earth`, `set_inner_shield` (`OLOW`, `GUAR`), `set_output_response` (`FAST`, `SLOW`,
+Model 6221 only), `set_analog_filter`, `set_current_autorange`, `set_current_range`, `set_compliance` (0.1 V to
+105 V), `set_current` (up to ±105 mA), `get_interlock_closed`, `set_output`, and `get_compliance_state`.
 
 ---
 
