@@ -19,7 +19,7 @@ nanovoltmeter. For each measurement point, one reading is triggered and read bac
 - At the start of the run, the instrument is reset with `*RST` and the beeper is switched off.
 - When the sequencer enters the branch, channel, function, integration time, range, filters, and temperature settings
   are set. Continuous initiation is switched off so that each reading is triggered by the driver. Errors reported by
-  the instrument afterwards are printed to the Debug widget (F2).
+  the instrument afterwards are written to the debug log.
 - For each measurement point, one reading is triggered and read back in the same step.
 - At the end of the run, the beeper and, if it was switched off, the display are switched on again.
 - To read both channels, add one driver instance for each channel with the same port. Each instance sets its own
@@ -54,6 +54,17 @@ nanovoltmeter. For each measurement point, one reading is triggered and read bac
 | `Temperature` | `Temperature` | as **Temperature unit** |
 
 An overflow reading is returned as `9.9e37`.
+
+---
+
+### Communication commands:
+
+Scripts and Instrument Control can call these commands directly: `get_identification`, `reset`, `clear_status`,
+`read_error`, `set_beeper`, `set_display`, `set_continuous_initiation`, `set_function` (`VOLT`, `TEMP`),
+`set_channel`, `set_nplc` (shared by both channels), `set_voltage_autorange`, `set_voltage_range` (up to 100 V on
+channel 1, 10 V on channel 2), `set_temperature_transducer`, `set_thermocouple_type`, `set_temperature_unit`,
+`set_digital_filter`, `set_digital_filter_type`, `set_digital_filter_count` (1 to 100), `set_analog_filter`, and
+`read_value`, which triggers one reading with `READ?`.
 
 ---
 
