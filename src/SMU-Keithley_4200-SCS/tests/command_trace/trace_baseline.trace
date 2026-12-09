@@ -1,0 +1,96 @@
+# driver: SMU-Keithley_4200-SCS
+# parameter: SweepMode = 'Current in A'
+# parameter: RouteOut = 'Rear'
+# parameter: Channel = 'SMU1'
+# parameter: Speed = 'Medium'
+# parameter: Compliance = 2.0
+# parameter: Range = 'Fixed 100 µA'
+# parameter: Average = '1'
+# parameter: CheckPulse = False
+# parameter: PulseCount = 1
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 20
+# parameter: PulseOnTime = 5e-07
+# parameter: PulsePeriod = 2e-06
+# parameter: PulseDelay = 2e-08
+# parameter: PulseOffLevel = 0.0
+# parameter: PulseRiseTime = 1e-07
+# parameter: PulseFallTime = 1e-07
+# parameter: PulseImpedance = 1000000.0
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepStart = 0.0
+# parameter: ListSweepEnd = 1.0
+# parameter: ListSweepStepPointsType = 'Step width:'
+# parameter: ListSweepStepPointsValue = 0.1
+# parameter: ListSweepDual = False
+# parameter: ListSweepDelaytime = '0.0'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: PulseOffTime = '200e-3'
+# parameter: ListSweepHoldtime = ''
+# parameter: Port = 'TCPIP0::0.0.0.0::1225::SOCKET'
+# parameter: Device = 'SMU-Keithley_4200-SCS'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+port	P	EOL='\\r\\n'
+port	P	TCPIP_EOLread='\\x00'
+port	P	TCPIP_EOLwrite='\\x00'
+port	P	timeout=10.0
+initialize	W	*OPT?
+initialize	R	SMU1,SMU2,CVU1
+initialize	W	BC
+initialize	R	ACK
+initialize	W	EM 1,0
+initialize	R	ACK
+initialize	W	US
+initialize	R	ACK
+initialize	W	DR0
+initialize	R	ACK
+initialize	W	RS 7
+initialize	R	ACK
+configure	W	IT2
+configure	R	ACK
+configure	W	RI 1, 6, 2.0
+configure	R	ACK
+configure	W	US
+configure	R	ACK
+p1.apply	W	DI1, 6, 1e-05, 2.0
+p1.apply	R	ACK
+p1.call	W	TV1
+p1.call	R	NAV+5.000000E-01
+p1.call	W	TI1
+p1.call	R	NAI+1.000000E-05
+p1.call	V	[0.5, 1e-05]
+p2.start	W	DI1, 6, 1e-05, 2.0
+p2.start	R	ACK
+p2.apply	W	DI1, 6, 1e-05, 2.0
+p2.apply	R	ACK
+p2.call	W	TV1
+p2.call	R	NAV+5.000000E-01
+p2.call	W	TI1
+p2.call	R	NAI+1.000000E-05
+p2.call	V	[0.5, 1e-05]
+p3.apply	W	DI1, 6, 2e-05, 2.0
+p3.apply	R	ACK
+p3.call	W	TV1
+p3.call	R	NAV+5.000000E-01
+p3.call	W	TI1
+p3.call	R	NAI+1.000000E-05
+p3.call	V	[0.5, 1e-05]
+poweroff	W	US
+poweroff	R	ACK
+poweroff	W	DV1
+poweroff	R	ACK
