@@ -195,6 +195,9 @@ class Device(EmptyDevice):
         """Separate the chuck and, unless 'Current wafer' is used, terminate the lot process."""
         self.separate()
 
+        # After the run, the chuck can be moved by hand, so step_to_subsite must find the die start position again
+        self.current_die_position = (None, None)
+
         if self.sweep_value_wafer != "Current wafer":
             if self.exception_step_during_apply != "":
                 self.message_box(
@@ -389,6 +392,61 @@ class Device(EmptyDevice):
             self.preload_wafer_from_slot(9, 99)
         else:
             self.message_box("There is no wafer on the chuck that can be unloaded.", blocking=False)
+
+    @command(composite=True)
+    def step_to_die(self, die: str) -> None:
+        """Separate the chuck, move to the die 'x,y' and remember the start position of the die.
+
+        The WaferProber module calls it for 'Step to die' of the die table and the wafer map, and apply() when the die
+        changes.
+        """
+        try:
+            die_x, die_y = (int(index) for index in die.split(","))
+        except ValueError:
+            msg = f"Die '{die}' is not given as 'x,y' with the integer x and y index of the die."
+            raise ValueError(msg) from None
+
+        # We always separate if not already the case
+        if self.is_chuck_contacted():
+            self.separate()
+
+        self.move_to_die(die_x, die_y)
+
+        # once we approach a die, we save the current absolute position at the start position of the die
+        # This position is then used to navigate to the correct subsite
+        self.current_die_position = self.get_position()
+
+        self.last_die = die.split(",")
+        self.last_die_str = die
+
+        # we reset the last subsite position as the position always starts at (0,0) after going to the die
+        self.last_sub = (0, 0)
+        self.last_position = (None, None)
+
+    @command(composite=True)
+    def step_to_subsite(self, subsite: str) -> None:
+        """Separate the chuck and move to the subsite 'A<x>,<y>', given relative to the start position of the die.
+
+        The WaferProber module calls it for 'Step to subsite' of the subsite table, and apply() when the subsite
+        changes. If the start position of the die is not known, e.g. outside a run or with 'Current die', the chuck
+        steps to the current die first.
+        """
+        if not subsite.startswith("A"):
+            msg = f"Subsite '{subsite}' is not given as 'A<x>,<y>', the position relative to the start of the die."
+            raise ValueError(msg)
+
+        # We always separate if not already the case
+        if self.is_chuck_contacted():
+            self.separate()
+
+        if self.current_die_position == (None, None):
+            current_die = self.get_current_die()
+            if not current_die:
+                msg = f"There is no wafer on the chuck, so the prober cannot step to subsite '{subsite}'."
+                raise ValueError(msg)
+            self.step_to_die(current_die)
+
+        self.move_to_subsite(subsite)
 
     # --- Communication commands ---
     # Each command wraps one method of the AccretechProber of libs/accretech_uf.py, which sends one GPIB command and,
@@ -645,33 +703,17 @@ class Device(EmptyDevice):
         if die == self.last_die:
             return
 
-        # We always separate if not already the case
-        if self.is_chuck_contacted():
-            self.separate()
-
         # In any case, the die must have changed, and we need to move to it
-        self.move_to_die(int(die[0]), int(die[1]))  # die at index x,y
-
-        # once we approach a die, we save the current absolute position at the start position of the die
-        # This position is then used to navigate to the correct position
-        self.current_die_position = self.get_position()
-
-        self.last_die = die
-        self.last_die_str = die_str
-
-        # we reset the last subsite position as the position always starts at (0,0) after
-        # going to the die
-        self.last_sub = (0, 0)
-        self.last_position = (None, None)
+        self.step_to_die(die_str)
 
     def change_subsite(self, subsite_str: str) -> None:
         """Separate the chuck and move to the subsite if it is given as 'A<x>,<y>'."""
-        # We always separate if not already the case
-        if self.is_chuck_contacted():
-            self.separate()
-
         if subsite_str.startswith("A"):
-            self.move_to_subsite(subsite_str)
+            self.step_to_subsite(subsite_str)
+
+        # Any other subsite only names the measurement; the chuck stays at its position, but separated
+        elif self.is_chuck_contacted():
+            self.separate()
 
     def move_to_subsite(self, subsite_str: str) -> None:
         """Move to the subsite 'A<x>,<y>' given relative to the start position of the die and check the position."""

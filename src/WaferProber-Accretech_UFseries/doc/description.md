@@ -25,8 +25,12 @@ Driver for the WaferProber module to load wafers, move to dies and subsites and 
   cassette (1-2 minutes).
 - With "Current wafer", the wafer on the chuck stays and is not unloaded at the end. "Current die" can only be used
   together with "Current wafer".
-- The right-click actions "Load wafer" and "Unload wafer" of the Wafer table are supported, and the "Contact" and
-  "Separate" buttons of the wafer map raise and lower the chuck.
+- The right-click actions "Load wafer" and "Unload wafer" of the Wafer table, "Step to die" of the Die table and the
+  wafer map, and "Step to subsite" of the Subsite table are supported. The "Contact" and "Separate" buttons of the
+  wafer map raise and lower the chuck. Each step separates the chuck first. "Step to subsite" takes only subsites
+  `A<x>,<y>` and steps to the current die first if the driver does not know the start position of the die.
+- "Current die" can be combined with subsites `A<x>,<y>`: the chuck steps to the current die first to find its start
+  position.
 - Temperature-Accretech_UFseries can control the chuck temperature of the same prober on the same port.
 
 ## Parameters
