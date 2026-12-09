@@ -38,6 +38,7 @@ from typing import Annotated, Any
 
 from pysweepme.commands import CommandError, Range, Selector, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
 from pysweepme.Ports import IncompleteMessageError
 
 Celsius = Annotated[float, Unit("°C")]
@@ -73,6 +74,7 @@ PROCESS_VALUES_REGISTER_COUNT = 8  # 2 registers per float
 WRITE_REPLY_LENGTH = 8  # address, function, register (2), value or count (2), CRC (2)
 PROCESS_VALUES_REPLY_LENGTH = 21  # address, function, byte count, 16 data bytes, CRC (2)
 ERROR_REPLY_LENGTH = 5  # address, function | 0x80, error code, CRC (2)
+MODBUS_ATTEMPTS = 3  # number of times a request is sent when the reply does not arrive in time
 
 MODBUS_ERROR_CODES: dict[int, str] = {
     1: "invalid function",
@@ -201,8 +203,7 @@ class Device(EmptyDevice):
         """Switch the controller to manual mode (True) or to automatic mode (False)."""
         register = REGISTER_MANUAL_MODE if manual_mode else REGISTER_AUTOMATIC_MODE
         cmd = self.generate_write_register_command(channel, register, 1)
-        self.port.write_raw(cmd)
-        self._read_reply(WRITE_REPLY_LENGTH)
+        self._transact(cmd, WRITE_REPLY_LENGTH)
 
     @command
     def set_output_percent(self, channel: ModbusAddress, output_level: Percent) -> None:
@@ -212,8 +213,7 @@ class Device(EmptyDevice):
             register_address=REGISTER_MANUAL_OUTPUT,
             register_value=output_level,
         )
-        self.port.write_raw(cmd)
-        self._read_reply(WRITE_REPLY_LENGTH)
+        self._transact(cmd, WRITE_REPLY_LENGTH)
 
     @command
     def set_setpoint(self, channel: ModbusAddress, temperature_setpoint: Celsius) -> None:
@@ -223,8 +223,7 @@ class Device(EmptyDevice):
             register_address=REGISTER_SETPOINT,
             register_value=temperature_setpoint,
         )
-        self.port.write_raw(cmd)
-        self._read_reply(WRITE_REPLY_LENGTH)
+        self._transact(cmd, WRITE_REPLY_LENGTH)
 
     @command(returns=("temperature", "temperature_setpoint", "temperature_deviation", "output_level"))
     def get_process_values(self, channel: ModbusAddress) -> tuple[Celsius, Celsius, Kelvin, Percent]:
@@ -235,9 +234,8 @@ class Device(EmptyDevice):
             register_address=REGISTER_PROCESS_VALUES,  # setpoint, the other values follow
             num_registers=PROCESS_VALUES_REGISTER_COUNT,
         )
-        self.port.write_raw(cmd)
         # the CRC of the response is not checked
-        response = self._read_reply(PROCESS_VALUES_REPLY_LENGTH)
+        response = self._transact(cmd, PROCESS_VALUES_REPLY_LENGTH)
 
         # Extract the data payload (skip address, function code, byte count)
         data_start = 3
@@ -269,6 +267,23 @@ class Device(EmptyDevice):
             self.temperature_difference,
             self.output_power_percent,
         ) = self.get_process_values(self.modbus_address)
+
+    def _transact(self, cmd: bytes, count: int) -> bytes:
+        """Send a request and return its reply of count bytes; send it again if the reply does not arrive in time.
+
+        All requests of the driver set or read registers, so sending one again changes nothing else.
+        """
+        for attempt in range(1, MODBUS_ATTEMPTS + 1):
+            self.port.clear()
+            self.port.write_raw(cmd)
+            try:
+                return self._read_reply(count)
+            except TimeoutError:
+                if attempt == MODBUS_ATTEMPTS:
+                    raise
+                debug("JUMO diraTRON: no complete reply, sending the request again.")
+        msg = "unreachable"  # the loop returns or raises
+        raise AssertionError(msg)
 
     def _read_reply(self, count: int) -> bytes:
         """Read a Modbus reply of count bytes; raise a CommandError if the controller answers an error code."""
