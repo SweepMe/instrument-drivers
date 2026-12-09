@@ -1,4 +1,4 @@
-"""Command trace of LCRmeter-Lakeshore_M81: a frequency sweep point with source S1 and measure module M1."""
+"""Command trace of LCRmeter-LakeShore_M81: a frequency sweep point with source S1 and measure module M1."""
 
 from case import Case
 

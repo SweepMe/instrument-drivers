@@ -1,4 +1,4 @@
-# driver: LCRmeter-Lakeshore_M81
+# driver: LCRmeter-LakeShore_M81
 # parameter: Channel = 'S1 + M1'
 # parameter: SweepMode = 'Frequency in Hz'
 # parameter: StepMode = 'None'
@@ -44,7 +44,7 @@
 # parameter: Gs = False
 # parameter: Ls = False
 # parameter: Port = 'GPIB0::31::INSTR'
-# parameter: Device = 'LCRmeter-Lakeshore_M81'
+# parameter: Device = 'LCRmeter-LakeShore_M81'
 parameters	O	variables=['R', 'X', 'Frequency', 'Voltage bias']
 parameters	O	units=['Ohm', 'Ohm', 'Hz', 'V']
 port	P	SOCKET_EOLread='\\n'
