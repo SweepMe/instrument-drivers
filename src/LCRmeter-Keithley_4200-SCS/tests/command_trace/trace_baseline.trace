@@ -8,11 +8,20 @@
 # parameter: Trigger = 'Internal'
 # parameter: TriggerDelay = '0.1'
 # parameter: Range = 'Auto'
+# parameter: ListSweepCheck = True
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = -1.0
+# parameter: ListSweepEnd = 1.0
+# parameter: ListSweepStepPointsType = 'Step width:'
+# parameter: ListSweepStepPointsValue = 1.0
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepDelaytime = '0.05'
 # parameter: Label = ''
 # parameter: Comment = ''
 # parameter: Parameters = None
 # parameter: Channel = ''
-# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepValue = 'List sweep'
 # parameter: StepValue = ''
 # parameter: SweepEditor = None
 # parameter: ValueTypeBias = ''
@@ -21,16 +30,7 @@
 # parameter: Average = ''
 # parameter: ALC = ''
 # parameter: ExternalBias = False
-# parameter: ListSweepCheck = False
-# parameter: ListSweepType = ''
-# parameter: ListSweepStart = ''
-# parameter: ListSweepEnd = ''
-# parameter: ListSweepStepPointsType = ''
-# parameter: ListSweepStepPointsValue = ''
-# parameter: ListSweepDual = False
-# parameter: ListSweepCustomValues = ''
 # parameter: ListSweepHoldtime = ''
-# parameter: ListSweepDelaytime = ''
 # parameter: ModulusZ = True
 # parameter: PhaseDeg = True
 # parameter: PhaseRad = False
@@ -45,8 +45,8 @@
 # parameter: Ls = False
 # parameter: Port = 'TCPIP0::0.0.0.0::1225::SOCKET'
 # parameter: Device = 'LCRmeter-Keithley_4200-SCS'
-parameters	O	variables=['R', 'X', 'Frequency', 'Voltage bias']
-parameters	O	units=['Ohm', 'Ohm', 'Hz', 'V']
+parameters	O	variables=['R', 'X', 'Frequency', 'Voltage bias', 'Time stamp']
+parameters	O	units=['Ohm', 'Ohm', 'Hz', 'V', 's']
 port	P	EOL='\\r\\n'
 port	P	TCPIP_EOLread='\\x00'
 port	P	TCPIP_EOLwrite='\\x00'
@@ -57,9 +57,15 @@ initialize	W	:CVU:MODE 0
 initialize	R	ACK
 initialize	W	:CVU:RESET
 initialize	R	ACK
+configure	W	:CVU:MODE 1
+configure	R	ACK
 configure	W	:CVU:MODEL 1
 configure	R	ACK
 configure	W	:CVU:SPEED 1
+configure	R	ACK
+configure	W	:CVU:STANDBY 1
+configure	R	ACK
+configure	W	:CVU:DELAY:SWEEP 0.05
 configure	R	ACK
 configure	W	:CVU:FREQ 100000
 configure	R	ACK
@@ -69,22 +75,26 @@ configure	W	:CVU:ACV 0.03
 configure	R	ACK
 configure	W	:CVU:ACZ:RANGE 0
 configure	R	ACK
-p1.apply	W	:CVU:DCV -1
-p1.apply	R	ACK
-p1.measure	W	:CVU:MEASZ?
-p1.measure	R	1.234500E+03;-5.678900E+04
-p1.call	V	[1234.5, -56789, 100000, -1]
-p2.apply	W	:CVU:DCV 0
-p2.apply	R	ACK
-p2.measure	W	:CVU:MEASZ?
-p2.measure	R	1.234500E+03;-5.678900E+04
-p2.call	V	[1234.5, -56789, 100000, 0]
-p3.apply	W	:CVU:DCV 1
-p3.apply	R	ACK
-p3.measure	W	:CVU:MEASZ?
-p3.measure	R	1.234500E+03;-5.678900E+04
-p3.call	V	[1234.5, -56789, 100000, 1]
+p1.measure	W	:CVU:SWEEP:LISTDCV -1,0,1
+p1.measure	R	ACK
+p1.measure	W	:CVU:TEST:RUN
+p1.measure	R	ACK
+p1.request_result	W	:CVU:TEST:COMPLETE?
+p1.request_result	R	0
+p1.request_result	W	:CVU:TEST:COMPLETE?
+p1.request_result	R	1
+p1.read_result	W	:CVU:DATA:Z?
+p1.read_result	R	1.0E+03;-5.0E+04,1.1E+03;-5.1E+04,1.2E+03;-5.2E+04
+p1.read_result	W	:CVU:DATA:FREQ?
+p1.read_result	R	1.0E+05,1.0E+05,1.0E+05
+p1.read_result	W	:CVU:DATA:VOLT?
+p1.read_result	R	-1.0E+00,0.0E+00,1.0E+00
+p1.read_result	W	:CVU:DATA:TSTAMP?
+p1.read_result	R	1.5E-01,3.0E-01,4.5E-01
+p1.call	V	[[1000, 1100, 1200], [-50000, -51000, -52000], [100000, 100000, 100000], [-1, 0, 1], [0.15, 0.3, 0.45]]
 unconfigure	W	:CVU:RESET
 unconfigure	R	ACK
+deinitialize	W	:CVU:MODE 0
+deinitialize	R	ACK
 deinitialize	W	:CVU:RESET
 deinitialize	R	ACK

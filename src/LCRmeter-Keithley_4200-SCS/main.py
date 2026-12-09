@@ -34,12 +34,15 @@ from __future__ import annotations
 import importlib
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import numpy as np
 import ProxyClass  # libraries/libs_common, the client of the LPTlib server on the 4200-SCS
-from pysweepme.commands import Label, Unit, command
+from pysweepme.commands import Label, Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.ErrorMessage import debug
 
 # sys.modules is shared by all drivers: reload so that this driver uses its own copy of the client
 importlib.reload(ProxyClass)
@@ -54,6 +57,9 @@ MeasureRange = Literal["Auto"]
 Speed = Literal["Fast", "Normal", "Quiet"]
 # measure_impedance answers resistance and reactance, so the driver selects no other model
 MeasurementModel = Literal["RjX"]
+CommandMode = Literal["User", "System"]
+ListDcBias = Annotated[float, Unit("V"), Label("DC bias"), Range(-30.0, 30.0)]  # :CVU:SWEEP:LISTDCV
+SweepDelay = Annotated[float, Unit("s"), Range(0.0, 999.0)]  # :CVU:DELAY:SWEEP
 
 # GUI label -> LPTlib measure range; only auto range is supported so far
 MEASURE_RANGES: dict[str, MeasureRange] = {"Auto": "Auto"}
@@ -67,10 +73,22 @@ OPERATING_MODES: dict[str, int] = {"ZTH": 0, "RjX": 1, "CpGp": 2, "CsRs": 3, "Cp
 
 SWEEP_MODES = ["None", "Frequency in Hz", "Voltage bias in V"]
 
+# KXCI CVU modes: user mode measures single points, system mode runs the list sweep on the card
+COMMAND_MODES: dict[str, int] = {"User": 0, "System": 1}
+
 LPTLIB_DLL = Path(r"C:\s4200\sys\bin\lptlib.dll")
 LPTLIB_SERVER_PORT = 8888
 MIN_FREQUENCY = 1000
+MAX_DC_BIAS = 30.0  # V, :CVU:DCV and :CVU:SWEEP:LISTDCV
 OVERFLOW_VALUE = 1e37
+
+# KXCI list sweeps (system mode): limits from the KXCI manual
+KXCI_MAX_LIST_POINTS = 4096
+KXCI_MAX_SWEEP_DELAY = 999.0  # s, :CVU:DELAY:SWEEP
+KXCI_LIST_POLL_INTERVAL = 0.2  # s between two checks whether the list sweep finished
+KXCI_LIST_TIME_PER_POINT = 2.0  # s per point on top of the delay for the timeout, generous for speed Quiet
+# Answer of :CVU:TEST:COMPLETE? for a finished test; the manual gives no values, 1 follows the name of the query
+KXCI_TEST_COMPLETE = 1
 
 
 def format_kxci_number(value: float) -> str:
@@ -78,22 +96,31 @@ def format_kxci_number(value: float) -> str:
     return f"{float(value):.6g}"
 
 
-def parse_kxci_impedance(answer: str) -> tuple[float, float]:
-    """Return the two values of a KXCI impedance reading like '1.2345E+03;-5.6789E+04'; overflow becomes NaN.
+def parse_kxci_values(answer: str) -> list[float]:
+    """Return the values of a KXCI answer like '1.2345E+03;-5.6789E+04,2.5E+03;-4.1E+04'; overflow becomes NaN.
 
-    The manual separates the two values of a reading with ';' and readings with ',', so both count as separators.
-    A leading status letter, as in the SMU readings, is removed.
+    The manual separates the two values of an impedance reading with ';' and readings with ',', so both count as
+    separators. A leading status letter, as in the SMU readings, is removed.
     """
-    parts = [part.strip() for part in re.split(r"[;,]", answer) if part.strip()]
+    values = []
+    for part in re.split(r"[;,]", answer):
+        text = part.strip().lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ").replace(" ", "")
+        if text:
+            value = float(text)
+            values.append(float("nan") if abs(value) > OVERFLOW_VALUE else value)
+    return values
+
+
+def parse_kxci_impedance(answer: str) -> tuple[float, float]:
+    """Return the two values of a KXCI impedance reading like '1.2345E+03;-5.6789E+04'; overflow becomes NaN."""
     try:
-        values = [float(part.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ").replace(" ", "")) for part in parts[:2]]
+        values = parse_kxci_values(answer)
     except ValueError:
         values = []
-    if len(values) != 2:  # noqa: PLR2004 - two values per reading
+    if len(values) < 2:  # noqa: PLR2004 - two values per reading
         msg = f"The CVU returned '{answer}' instead of an impedance reading of two values."
         raise ValueError(msg)
-    first, second = (float("nan") if abs(value) > OVERFLOW_VALUE else value for value in values)
-    return first, second
+    return values[0], values[1]
 
 
 class Device(EmptyDevice):
@@ -148,15 +175,21 @@ class Device(EmptyDevice):
         self.trigger_delay: float = 0.1
         self.operating_mode: str = "RjX"
 
-        # Measured values
-        self.resistance: float = float("nan")
-        self.reactance: float = float("nan")
-        self.measured_frequency: float = float("nan")
-        self.measured_dc_bias: float = float("nan")
+        # Measured values; lists of all points in a list sweep
+        self.resistance: float | list[float] = float("nan")
+        self.reactance: float | list[float] = float("nan")
+        self.measured_frequency: float | list[float] = float("nan")
+        self.measured_dc_bias: float | list[float] = float("nan")
+        self.time_stamps: list[float] = []
 
         # KXCI user mode cannot read back frequency and DC bias, so measure() returns the last set values
         self.frequency_setpoint: float = float("nan")
         self.dc_bias_setpoint: float = float("nan")
+
+        # List sweep of the DC bias, KXCI only: the card runs it in system mode
+        self.use_list_sweep: bool = False
+        self.list_sweep_values: list[float] = []
+        self.list_sweep_delay: float = 0.0
 
     @staticmethod
     def find_ports() -> list[str]:
@@ -176,6 +209,16 @@ class Device(EmptyDevice):
             "Trigger": ["Internal"],
             "TriggerDelay": "0.1",
             "Range": list(MEASURE_RANGES),
+            # List sweep, KXCI only; the LCRmeter module offers the sweep value "List sweep" for these keys
+            "ListSweepCheck": True,
+            "ListSweepType": ["Sweep", "Custom"],
+            "ListSweepStart": 0.0,
+            "ListSweepEnd": 1.0,
+            "ListSweepStepPointsType": ["Step width:", "Points (lin.):", "Points (log.):"],
+            "ListSweepStepPointsValue": 0.1,
+            "ListSweepDual": False,
+            "ListSweepCustomValues": "",
+            "ListSweepDelaytime": "0.0",
         }
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
@@ -189,6 +232,18 @@ class Device(EmptyDevice):
         self.stepmode = parameters.get("StepMode", "None")
         self.trigger_type = parameters.get("Trigger", "Internal")  # only the internal trigger so far
         self.measure_range = parameters.get("Range", "Auto")
+
+        # "SweepValue" is missing when the driver is used with pysweepme
+        self.use_list_sweep = parameters.get("SweepValue", "") == "List sweep"
+        self.variables = ["R", "X", "Frequency", "Voltage bias"]
+        self.units = ["Ohm", "Ohm", "Hz", "V"]
+        self.plottype = [True, True, True, True]
+        self.savetype = [True, True, True, True]
+        if self.use_list_sweep:
+            self.variables.append("Time stamp")
+            self.units.append("s")
+            self.plottype.append(True)
+            self.savetype.append(True)
 
     def connect(self) -> None:
         """Clear the KXCI session, or connect to the LPTlib server and look up the CVU card, depending on the port."""
@@ -207,7 +262,7 @@ class Device(EmptyDevice):
             # Only the CVU card: the setup of the KXCI session for the SMUs belongs to SMU-Keithley_4200-SCS, which uses
             # the same device_communication key once per port
             self.set_cvu_card(int(self.card_name[-1]))
-            self.enable_user_mode()
+            self.set_command_mode("User")  # so that the reset acts on the card at once
             self.reset_cvu()
             self.kxci_initialized = True
             return
@@ -221,6 +276,7 @@ class Device(EmptyDevice):
         """Via LPTlib, reset all instruments and deselect the test station; via KXCI, reset the CVU."""
         if self.command_set == "KXCI":
             if self.kxci_initialized:
+                self.set_command_mode("User")
                 self.reset_cvu()
                 self.kxci_initialized = False
             return
@@ -256,10 +312,19 @@ class Device(EmptyDevice):
         # The driver measures resistance and reactance only
         self.operating_mode = "RjX"
 
+        if self.use_list_sweep:
+            self.handle_list_sweep_parameter(parameters)
+
         if self.command_set == "KXCI":
-            # KXCI keeps model and speed as settings of the card, LPTlib passes them with every measurement
-            self.set_measurement_model(self.operating_mode)
+            # In system mode, the card keeps this and the following settings for the list sweep and applies them when
+            # the sweep starts in measure(). KXCI keeps model and speed as settings of the card, LPTlib passes them
+            # with every measurement.
+            self.set_command_mode("System" if self.use_list_sweep else "User")
+            self.set_measurement_model("RjX")
             self.set_speed(speed)
+            if self.use_list_sweep:
+                self.set_standby(True)  # the DC bias is switched off at the end of every list sweep
+                self.set_sweep_delay(self.list_sweep_delay)
 
         self.set_frequency(self.frequency)
         self.set_delay(self.trigger_delay)
@@ -272,15 +337,24 @@ class Device(EmptyDevice):
         self.reset_cvu()
 
     def apply(self) -> None:
-        """Set the sweep and the step value."""
-        if self.sweepmode != "None":
+        """Set the sweep and the step value; in a list sweep, the list replaces the sweep value."""
+        if self.sweepmode != "None" and not self.use_list_sweep:
             self.handle_set_value(self.sweepmode, float(self.value))
 
         if self.stepmode != "None":
             self.handle_set_value(self.stepmode, float(self.stepvalue))
 
     def measure(self) -> None:
-        """Measure resistance and reactance, then the frequency and the DC bias of that measurement."""
+        """Measure resistance and reactance, then the frequency and the DC bias of that measurement.
+
+        In a list sweep, send the list of DC bias values and start the sweep on the card instead.
+        """
+        if self.use_list_sweep:
+            # The list may change from point to point through {...} parameters, so it is sent at every point
+            self.set_dc_bias_list(self.list_sweep_values)
+            self.start_test()
+            return
+
         self.resistance, self.reactance = self.measure_impedance()
         if self.command_set == "KXCI":
             # KXCI user mode cannot read them back
@@ -290,9 +364,22 @@ class Device(EmptyDevice):
             self.measured_frequency = self.measure_frequency()
             self.measured_dc_bias = self.measure_dc_bias()
 
-    def call(self) -> list[float]:
-        """Return resistance, reactance, frequency and DC bias."""
-        return [self.resistance, self.reactance, self.measured_frequency, self.measured_dc_bias]
+    def request_result(self) -> None:
+        """Wait until the list sweep is finished."""
+        if self.use_list_sweep:
+            self._wait_for_list_sweep()
+
+    def read_result(self) -> None:
+        """Read the results of the list sweep."""
+        if self.use_list_sweep:
+            self._read_list_sweep()
+
+    def call(self) -> list[Any]:
+        """Return resistance, reactance, frequency and DC bias; in a list sweep as lists, with the time stamps."""
+        values = [self.resistance, self.reactance, self.measured_frequency, self.measured_dc_bias]
+        if self.use_list_sweep:
+            values.append(self.time_stamps)
+        return values
 
     # ------------------------------------------------------------------------------------------------------------------
     # Helpers
@@ -332,6 +419,151 @@ class Device(EmptyDevice):
             self.set_ac_voltage(value)
         elif mode == "Frequency in Hz":
             self.set_frequency(value)
+
+    def handle_list_sweep_parameter(self, parameters: dict[str, Any]) -> None:
+        """Check that a list sweep can run, and create its DC bias values and its delay."""
+        if self.command_set != "KXCI":
+            msg = "A list sweep needs KXCI (GPIB or LAN port); it is not supported with the LPTlib server."
+            raise ValueError(msg)
+
+        if self.sweepmode != "Voltage bias in V":
+            # KXCI sweeps the frequency only from start to stop (:CVU:SWEEP:FREQ), not along a list
+            msg = "A list sweep sweeps the DC bias. Set SweepMode to 'Voltage bias in V'."
+            raise ValueError(msg)
+
+        values = self._create_list_sweep_values(parameters)
+        if len(values) == 0:
+            msg = "The list of the list sweep is empty."
+            raise ValueError(msg)
+        if any(not abs(value) <= MAX_DC_BIAS for value in values):
+            msg = f"The DC bias values of a list sweep must be between -{MAX_DC_BIAS} V and {MAX_DC_BIAS} V."
+            raise ValueError(msg)
+        self.list_sweep_values = values
+
+        delay = str(parameters.get("ListSweepDelaytime", "0.0")).strip() or "0.0"
+        if "," in delay.strip(","):
+            msg = "KXCI uses one delay time for all points of a list sweep. Enter a single value."
+            raise ValueError(msg)
+        self.list_sweep_delay = float(delay.strip(","))
+        if not 0.0 <= self.list_sweep_delay <= KXCI_MAX_SWEEP_DELAY:
+            msg = f"The delay time of a list sweep must be between 0 and {KXCI_MAX_SWEEP_DELAY} s."
+            raise ValueError(msg)
+
+    def _create_list_sweep_values(self, parameters: dict[str, Any]) -> list[float]:
+        """Return the values of the list sweep: from start to end by step width or points, or the custom values.
+
+        The number of points is checked against the KXCI limit before the values are created, including the appended
+        end value and the return of a dual sweep.
+        """
+        list_sweep_type = parameters.get("ListSweepType", "Sweep")
+        dual = bool(parameters.get("ListSweepDual", False))
+        factor = 2 if dual else 1
+
+        if list_sweep_type == "Sweep":
+            start = float(parameters.get("ListSweepStart", 0.0))
+            end = float(parameters.get("ListSweepEnd", 1.0))
+            step_points_type = parameters.get("ListSweepStepPointsType", "Step width:")
+            step_points_value = float(parameters.get("ListSweepStepPointsValue", 0.1))
+
+            if step_points_type == "Step width:":
+                if step_points_value == 0 or (end - start) * step_points_value < 0:
+                    msg = f"The step width {step_points_value} does not lead from {start} to {end}."
+                    raise ValueError(msg)
+                # arange creates ceil((end - start) / step) values, and the end value is appended
+                self._check_list_length(factor * (max(int(np.ceil((end - start) / step_points_value)), 0) + 1))
+                # Round away the float error that arange accumulates, e.g. 8.7e-19 instead of 0
+                values = np.append(np.round(np.arange(start, end, step_points_value), 15), end)
+            elif step_points_type == "Points (lin.):":
+                self._check_list_length(factor * int(step_points_value))
+                values = np.linspace(start, end, int(step_points_value))
+            elif step_points_type == "Points (log.):":
+                if start <= 0 or end <= 0:
+                    msg = "A logarithmic list sweep needs a start and an end value above 0."
+                    raise ValueError(msg)
+                self._check_list_length(factor * int(step_points_value))
+                values = np.logspace(np.log10(start), np.log10(end), int(step_points_value))
+            else:
+                msg = f"Unknown step points type '{step_points_type}'."
+                raise ValueError(msg)
+
+        elif list_sweep_type == "Custom":
+            # Remove leading and trailing quotes and commas
+            custom_values = str(parameters.get("ListSweepCustomValues", "")).strip().strip('"').strip("',")
+            values = np.array([float(value) for value in custom_values.split(",")]) if custom_values else np.array([])
+            self._check_list_length(factor * len(values))
+
+        else:
+            msg = f"Unknown list sweep type '{list_sweep_type}'."
+            raise ValueError(msg)
+
+        # Add the returning values in reverse order to the list
+        if dual:
+            values = np.append(values, values[::-1])
+        return [float(value) for value in values]
+
+    @staticmethod
+    def _check_list_length(point_count: int) -> None:
+        """Refuse a list sweep with more points than KXCI accepts, before its values are created."""
+        if point_count > KXCI_MAX_LIST_POINTS:
+            msg = f"A list sweep can have at most {KXCI_MAX_LIST_POINTS} points, not {point_count}."
+            raise ValueError(msg)
+
+    def _wait_for_list_sweep(self) -> None:
+        """Wait until the card finished the list sweep, and abort it on stop or timeout.
+
+        Over LAN, KXCI offers no service request, so the test status is polled.
+        """
+        point_count = len(self.list_sweep_values)
+        # Generous upper limit: the delay plus up to KXCI_LIST_TIME_PER_POINT for each point
+        timeout = 30.0 + point_count * (self.list_sweep_delay + KXCI_LIST_TIME_PER_POINT)
+        start_time = time.time()
+
+        while not self.is_run_stopped():
+            test_status = self.get_test_status()
+            if test_status == KXCI_TEST_COMPLETE:
+                return
+
+            if time.time() - start_time > timeout:
+                self.abort_test()
+                msg = (
+                    f"The list sweep of {point_count} points did not finish within {timeout:.0f} s; the last answer "
+                    f"to :CVU:TEST:COMPLETE? was {test_status}."
+                )
+                raise TimeoutError(msg)
+
+            time.sleep(KXCI_LIST_POLL_INTERVAL)
+
+        self.abort_test()
+
+    def _read_list_sweep(self) -> None:
+        """Read resistance, reactance, frequency, DC bias and time stamps of every point of the list sweep."""
+        point_count = len(self.list_sweep_values)
+        resistance, reactance = self.fetch_impedance_list()
+        if len(resistance) != point_count:
+            msg = f"The CVU returned {len(resistance)} impedance readings for a list sweep of {point_count} points."
+            raise ValueError(msg)
+        self.resistance = resistance
+        self.reactance = reactance
+
+        # Frequency, DC bias and time stamps complete the readings, so a missing one must not stop the run
+        self.measured_frequency = self._fetch_list("frequency", self.fetch_frequency_list, self.frequency_setpoint)
+        self.measured_dc_bias = self._fetch_list("DC bias", self.fetch_dc_bias_list, self.list_sweep_values)
+        self.time_stamps = self._fetch_list("time stamps", self.fetch_time_stamps, float("nan"))
+
+    def _fetch_list(self, name: str, fetch: Callable[[], list[float]], fallback: float | list[float]) -> list[float]:
+        """Return the list a fetch command reads, or the fallback with a warning if it has not one value per point."""
+        point_count = len(self.list_sweep_values)
+        try:
+            values = fetch()
+        except ValueError:
+            values = []
+        if len(values) == point_count:
+            return values
+
+        fallback_values = list(fallback) if isinstance(fallback, list) else [fallback] * point_count
+        replacement = "NaN" if name == "time stamps" else "the set values"
+        debug(f"Warning: the CVU returned no {name} for the list sweep. Returning {replacement} instead.")
+        return fallback_values
 
     def require_kxci(self) -> None:
         """Raise if the driver is not connected through KXCI, as the KXCI commands need the port."""
@@ -444,10 +676,14 @@ class Device(EmptyDevice):
         self._send_kxci(f":CVU:CHANNEL {int(cvu_card)}")
 
     @command
-    def enable_user_mode(self) -> None:
-        """Switch the CVU to KXCI user mode, in which every command takes effect at once."""
+    def set_command_mode(self, command_mode: CommandMode) -> None:
+        """Set the KXCI mode of the CVU.
+
+        User: every command takes effect at once. System: the card keeps the settings and applies them when a test
+        such as a list sweep starts.
+        """
         self.require_kxci()
-        self._send_kxci(":CVU:MODE 0")
+        self._send_kxci(f":CVU:MODE {COMMAND_MODES[command_mode]}")
 
     @command
     def set_measurement_model(self, measurement_model: MeasurementModel) -> None:
@@ -460,3 +696,79 @@ class Device(EmptyDevice):
         """Set the measurement speed: Fast, Normal or Quiet."""
         self.require_kxci()
         self._send_kxci(f":CVU:SPEED {SPEEDS[speed]}")
+
+    # KXCI system mode, used for list sweeps
+
+    @command
+    def set_standby(self, standby: bool) -> None:
+        """Set whether the DC bias is switched off (True) or stays on (False) at the end of a system mode test."""
+        self.require_kxci()
+        self._send_kxci(f":CVU:STANDBY {int(standby)}")
+
+    @command
+    def set_sweep_delay(self, sweep_delay: SweepDelay) -> None:
+        """Set the delay of every point of a system mode sweep."""
+        self.require_kxci()
+        self._send_kxci(f":CVU:DELAY:SWEEP {format_kxci_number(sweep_delay)}")
+
+    @command
+    def set_dc_bias_list(self, dc_bias_list: list[ListDcBias]) -> None:
+        """Set the DC bias values of a list sweep, 1 to 4096 values; the sweep runs with start_test."""
+        self.require_kxci()
+        if not 1 <= len(dc_bias_list) <= KXCI_MAX_LIST_POINTS:
+            msg = f"A list sweep needs 1 to {KXCI_MAX_LIST_POINTS} DC bias values, not {len(dc_bias_list)}."
+            raise ValueError(msg)
+        values = ",".join(format_kxci_number(value) for value in dc_bias_list)
+        self._send_kxci(f":CVU:SWEEP:LISTDCV {values}")
+
+    @command
+    def start_test(self) -> None:
+        """Start the system mode test, e.g. the list sweep; get_test_status tells when it is finished."""
+        self.require_kxci()
+        self._send_kxci(":CVU:TEST:RUN")
+
+    @command
+    def abort_test(self) -> None:
+        """Abort a running system mode test."""
+        self.require_kxci()
+        self._send_kxci(":CVU:TEST:ABORT")
+
+    @command(returns=("test_status",), reads="state")
+    def get_test_status(self) -> int:
+        """Return the status of the system mode test (:CVU:TEST:COMPLETE?), 1 when it is finished."""
+        self.require_kxci()
+        answer = self.port.query(":CVU:TEST:COMPLETE?")
+        try:
+            return int(float(answer.strip()))
+        except ValueError as e:
+            msg = f"The CVU answered '{answer}' to :CVU:TEST:COMPLETE? instead of a status number."
+            raise ValueError(msg) from e
+
+    @command(returns=("resistance", "reactance"), reads="last")
+    def fetch_impedance_list(self) -> tuple[list[Ohms], list[Ohms]]:
+        """Return resistance and reactance of every point of the last system mode test."""
+        self.require_kxci()
+        answer = self.port.query(":CVU:DATA:Z?")
+        values = parse_kxci_values(answer)
+        if len(values) % 2:
+            msg = f"The CVU returned an odd number of impedance values ({len(values)}), not pairs of R and X."
+            raise ValueError(msg)
+        return values[0::2], values[1::2]
+
+    @command(returns=("frequency",), reads="last")
+    def fetch_frequency_list(self) -> list[Hertz]:
+        """Return the frequency of every point of the last system mode test."""
+        self.require_kxci()
+        return parse_kxci_values(self.port.query(":CVU:DATA:FREQ?"))
+
+    @command(returns=("dc_bias",), reads="last")
+    def fetch_dc_bias_list(self) -> list[DcBias]:
+        """Return the DC bias of every point of the last system mode test."""
+        self.require_kxci()
+        return parse_kxci_values(self.port.query(":CVU:DATA:VOLT?"))
+
+    @command(returns=("time_stamp",), reads="last")
+    def fetch_time_stamps(self) -> list[Seconds]:
+        """Return the time stamp of every point of the last system mode test."""
+        self.require_kxci()
+        return parse_kxci_values(self.port.query(":CVU:DATA:TSTAMP?"))
