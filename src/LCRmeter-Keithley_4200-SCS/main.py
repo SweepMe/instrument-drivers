@@ -32,6 +32,8 @@
 from __future__ import annotations
 
 import importlib
+import re
+import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -49,14 +51,18 @@ Seconds = Annotated[float, Unit("s")]
 DcBias = Annotated[float, Unit("V"), Label("DC bias")]
 AcVoltage = Annotated[float, Unit("V"), Label("AC voltage")]
 MeasureRange = Literal["Auto"]
+Speed = Literal["Fast", "Normal", "Quiet"]
+# measure_impedance answers resistance and reactance, so the driver selects no other model
+MeasurementModel = Literal["RjX"]
 
 # GUI label -> LPTlib measure range; only auto range is supported so far
 MEASURE_RANGES: dict[str, MeasureRange] = {"Auto": "Auto"}
 
-# GUI label -> LPTlib speed (KI_CVU_SPEED_FAST, _NORMAL, _QUIET)
+# GUI label -> LPTlib speed (KI_CVU_SPEED_FAST, _NORMAL, _QUIET), also the argument of the KXCI command :CVU:SPEED
 SPEEDS: dict[str, int] = {"Fast": 0, "Normal": 1, "Quiet": 2}
 
-# LPTlib measurement models (KI_CVU_TYPE_...); the driver measures RjX only
+# LPTlib measurement models (KI_CVU_TYPE_...), also the arguments of the KXCI command :CVU:MODEL; the driver measures
+# RjX only
 OPERATING_MODES: dict[str, int] = {"ZTH": 0, "RjX": 1, "CpGp": 2, "CsRs": 3, "CpD": 4, "CsD": 5, "YTH": 7}
 
 SWEEP_MODES = ["None", "Frequency in Hz", "Voltage bias in V"]
@@ -64,10 +70,34 @@ SWEEP_MODES = ["None", "Frequency in Hz", "Voltage bias in V"]
 LPTLIB_DLL = Path(r"C:\s4200\sys\bin\lptlib.dll")
 LPTLIB_SERVER_PORT = 8888
 MIN_FREQUENCY = 1000
+OVERFLOW_VALUE = 1e37
+
+
+def format_kxci_number(value: float) -> str:
+    """Format a number for a KXCI command, which accepts at most 12 characters per value."""
+    return f"{float(value):.6g}"
+
+
+def parse_kxci_impedance(answer: str) -> tuple[float, float]:
+    """Return the two values of a KXCI impedance reading like '1.2345E+03;-5.6789E+04'; overflow becomes NaN.
+
+    The manual separates the two values of a reading with ';' and readings with ',', so both count as separators.
+    A leading status letter, as in the SMU readings, is removed.
+    """
+    parts = [part.strip() for part in re.split(r"[;,]", answer) if part.strip()]
+    try:
+        values = [float(part.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ").replace(" ", "")) for part in parts[:2]]
+    except ValueError:
+        values = []
+    if len(values) != 2:  # noqa: PLR2004 - two values per reading
+        msg = f"The CVU returned '{answer}' instead of an impedance reading of two values."
+        raise ValueError(msg)
+    first, second = (float("nan") if abs(value) > OVERFLOW_VALUE else value for value in values)
+    return first, second
 
 
 class Device(EmptyDevice):
-    """Driver for the CVU cards (4210-CVU, 4215-CVU) of the Keithley 4200-SCS, through the LPTlib server."""
+    """Driver for the CVU cards (4210-CVU, 4215-CVU) of the Keithley 4200-SCS, through the LPTlib server or KXCI."""
 
     def __init__(self) -> None:
         """Define the returned variables."""
@@ -80,7 +110,18 @@ class Device(EmptyDevice):
         self.plottype = [True, True, True, True]
         self.savetype = [True, True, True, True]
 
-        # Communication: the LPTlib server on the 4200-SCS, not the port manager (KXCI is not supported yet)
+        # KXCI (GPIB, LAN) uses the port manager, the LPTlib server does not; apply_gui_parameters() decides by the
+        # port. True here, as pysweepme reads port_manager right after creating the instance
+        self.port_manager = True
+        self.port_types = ["GPIB", "TCPIP"]
+        self.port_properties = {
+            "EOL": "\r\n",
+            "timeout": 10.0,
+            "TCPIP_EOLwrite": "\x00",
+            "TCPIP_EOLread": "\x00",
+        }
+
+        # Communication: "LPTlib" for the LPTlib server on the 4200-SCS, "KXCI" for KXCI user mode
         self.port_string: str = ""
         self.identifier: str = "Keithley_4200-SCS_"
         self.command_set: str = "LPTlib"
@@ -90,6 +131,7 @@ class Device(EmptyDevice):
         # A second CVU card would need the Channel key, which the LCRmeter module does not offer yet
         self.card_name: str = "CVU1"
         self.card_id: int = 0
+        self.kxci_initialized: bool = False
 
         # GUI parameters, as given
         self.gui_parameters: dict[str, Any] = {}
@@ -111,6 +153,10 @@ class Device(EmptyDevice):
         self.reactance: float = float("nan")
         self.measured_frequency: float = float("nan")
         self.measured_dc_bias: float = float("nan")
+
+        # KXCI user mode cannot read back frequency and DC bias, so measure() returns the last set values
+        self.frequency_setpoint: float = float("nan")
+        self.dc_bias_setpoint: float = float("nan")
 
     @staticmethod
     def find_ports() -> list[str]:
@@ -137,6 +183,7 @@ class Device(EmptyDevice):
         self.gui_parameters = parameters
         self.port_string = parameters.get("Port", "")
         self.identifier = "Keithley_4200-SCS_" + self.port_string
+        self.port_manager = "lptlib" not in self.port_string.lower()
 
         self.sweepmode = parameters.get("SweepMode", "None")
         self.stepmode = parameters.get("StepMode", "None")
@@ -144,20 +191,40 @@ class Device(EmptyDevice):
         self.measure_range = parameters.get("Range", "Auto")
 
     def connect(self) -> None:
-        """Connect to the LPTlib server and look up the CVU card."""
-        self.command_set = "LPTlib"
-        self.connect_to_lptlib_server()
-        self.card_id = self.lpt.getinstid(self.card_name)
+        """Clear the KXCI session, or connect to the LPTlib server and look up the CVU card, depending on the port."""
+        if self.port_manager:
+            self.command_set = "KXCI"
+            # Device clear, as SMU-Keithley_4200-SCS does: KXCI returns correct values only from a cleared session
+            self.port.clear()
+        else:
+            self.command_set = "LPTlib"
+            self.connect_to_lptlib_server()
+            self.card_id = self.lpt.getinstid(self.card_name)
 
     def initialize(self) -> None:
-        """Select the test station and reset all instruments, once per port."""
+        """Via LPTlib, select the test station and reset all instruments, once per port; via KXCI, reset the CVU."""
+        if self.command_set == "KXCI":
+            # Only the CVU card: the setup of the KXCI session for the SMUs belongs to SMU-Keithley_4200-SCS, which uses
+            # the same device_communication key once per port
+            self.set_cvu_card(int(self.card_name[-1]))
+            self.enable_user_mode()
+            self.reset_cvu()
+            self.kxci_initialized = True
+            return
+
         if self.identifier not in self.device_communication:
             self.lpt.tstsel(1)
             self.lpt.devint()  # resets all active instruments of the system to their default states
             self.device_communication[self.identifier] = {}
 
     def deinitialize(self) -> None:
-        """Reset all instruments and deselect the test station."""
+        """Via LPTlib, reset all instruments and deselect the test station; via KXCI, reset the CVU."""
+        if self.command_set == "KXCI":
+            if self.kxci_initialized:
+                self.reset_cvu()
+                self.kxci_initialized = False
+            return
+
         if self.identifier in self.device_communication:
             if self.lpt is not None:
                 self.lpt.devint()
@@ -189,6 +256,11 @@ class Device(EmptyDevice):
         # The driver measures resistance and reactance only
         self.operating_mode = "RjX"
 
+        if self.command_set == "KXCI":
+            # KXCI keeps model and speed as settings of the card, LPTlib passes them with every measurement
+            self.set_measurement_model(self.operating_mode)
+            self.set_speed(speed)
+
         self.set_frequency(self.frequency)
         self.set_delay(self.trigger_delay)
         self.set_dc_bias(self.value_bias)
@@ -210,8 +282,13 @@ class Device(EmptyDevice):
     def measure(self) -> None:
         """Measure resistance and reactance, then the frequency and the DC bias of that measurement."""
         self.resistance, self.reactance = self.measure_impedance()
-        self.measured_frequency = self.measure_frequency()
-        self.measured_dc_bias = self.measure_dc_bias()
+        if self.command_set == "KXCI":
+            # KXCI user mode cannot read them back
+            self.measured_frequency = self.frequency_setpoint
+            self.measured_dc_bias = self.dc_bias_setpoint
+        else:
+            self.measured_frequency = self.measure_frequency()
+            self.measured_dc_bias = self.measure_dc_bias()
 
     def call(self) -> list[float]:
         """Return resistance, reactance, frequency and DC bias."""
@@ -256,18 +333,44 @@ class Device(EmptyDevice):
         elif mode == "Frequency in Hz":
             self.set_frequency(value)
 
+    def require_kxci(self) -> None:
+        """Raise if the driver is not connected through KXCI, as the KXCI commands need the port."""
+        if self.command_set != "KXCI":
+            msg = "This command needs a KXCI connection (GPIB or LAN port), not the LPTlib server."
+            raise RuntimeError(msg)
+
+    def require_lptlib(self) -> None:
+        """Raise if the driver is not connected through the LPTlib server."""
+        if self.command_set != "LPTlib":
+            msg = "This command needs the LPTlib server; KXCI user mode has no equivalent."
+            raise RuntimeError(msg)
+
+    def _send_kxci(self, kxci_command: str) -> None:
+        """Send a KXCI command that returns no data; over LAN, KXCI answers it with ACK, over GPIB not at all."""
+        if self.port_string.startswith("TCPIP"):
+            self.port.query(kxci_command)
+        else:
+            self.port.write(kxci_command)
+
     # ------------------------------------------------------------------------------------------------------------------
-    # Communication commands (LPTlib functions of the CVU card)
+    # Communication commands: LPTlib functions or KXCI commands of the CVU card, depending on the connection
 
     @command
     def set_dc_bias(self, dc_bias: DcBias) -> None:
         """Set the DC bias voltage."""
-        self.lpt.forcev(self.card_id, dc_bias)
+        if self.command_set == "KXCI":
+            self._send_kxci(f":CVU:DCV {format_kxci_number(dc_bias)}")
+        else:
+            self.lpt.forcev(self.card_id, dc_bias)
+        self.dc_bias_setpoint = dc_bias
 
     @command
     def set_ac_voltage(self, ac_voltage: AcVoltage) -> None:
         """Set the RMS level of the AC voltage."""
-        self.lpt.setlevel(self.card_id, ac_voltage)
+        if self.command_set == "KXCI":
+            self._send_kxci(f":CVU:ACV {format_kxci_number(ac_voltage)}")
+        else:
+            self.lpt.setlevel(self.card_id, ac_voltage)
 
     @command
     def set_frequency(self, frequency: Hertz) -> None:
@@ -279,36 +382,81 @@ class Device(EmptyDevice):
             msg = f"Frequency {frequency} Hz is not supported. It must be at least {MIN_FREQUENCY} Hz."
             raise ValueError(msg)
 
-        self.lpt.setfreq(self.card_id, frequency)
+        if self.command_set == "KXCI":
+            # A 4210-CVU coerces the frequency to the nearest of its discrete frequencies
+            self._send_kxci(f":CVU:FREQ {format_kxci_number(frequency)}")
+        else:
+            self.lpt.setfreq(self.card_id, frequency)
+        self.frequency_setpoint = frequency
 
     @command
     def set_delay(self, delay: Seconds) -> None:
-        """Set the delay before a measurement."""
-        self.lpt.rdelay(delay)
+        """Pause for the delay (LPTlib rdelay); KXCI has no such command, so the driver waits itself."""
+        if self.command_set == "KXCI":
+            time.sleep(delay)
+        else:
+            self.lpt.rdelay(delay)
 
     @command
     def set_measure_range(self, measure_range: MeasureRange) -> None:  # noqa: ARG002 - only auto range so far
         """Set the measure range; only auto range is supported."""
-        self.lpt.setauto(self.card_id)
+        if self.command_set == "KXCI":
+            self._send_kxci(":CVU:ACZ:RANGE 0")  # 0 is auto range; the default after a reset is 1 mA
+        else:
+            self.lpt.setauto(self.card_id)
 
     @command(returns=("resistance", "reactance"))
     def measure_impedance(self) -> tuple[Ohms, Ohms]:
         """Measure the impedance as resistance and reactance."""
+        if self.command_set == "KXCI":
+            # The measurement model and the speed were set before with set_measurement_model and set_speed
+            return parse_kxci_impedance(self.port.query(":CVU:MEASZ?"))
         operating_mode = OPERATING_MODES[self.operating_mode]
         resistance, reactance = self.lpt.measz(self.card_id, operating_mode, self.integration)
         return float(resistance), float(reactance)
 
     @command(returns=("frequency",), reads="last")
     def measure_frequency(self) -> Hertz:
-        """Return the frequency sourced during the last measurement."""
+        """Return the frequency sourced during the last measurement (LPTlib server only)."""
+        self.require_lptlib()
         return float(self.lpt.measf(self.card_id))
 
     @command(returns=("dc_bias",), reads="last")
     def measure_dc_bias(self) -> DcBias:
-        """Return the DC bias sourced during the last measurement."""
+        """Return the DC bias sourced during the last measurement (LPTlib server only)."""
+        self.require_lptlib()
         return float(self.lpt.measv(self.card_id))
 
     @command
     def reset_cvu(self) -> None:
-        """Reset all instruments of the 4200-SCS to their default states."""
-        self.lpt.devint()
+        """Reset to the default states: via LPTlib all instruments of the 4200-SCS, via KXCI only the CVU card."""
+        if self.command_set == "KXCI":
+            self._send_kxci(":CVU:RESET")
+        else:
+            self.lpt.devint()
+
+    # KXCI only: LPTlib selects the card by its id and passes model and speed with every measurement
+
+    @command
+    def set_cvu_card(self, cvu_card: int) -> None:
+        """Select the CVU card by its number (1 for CVU1) on which the following KXCI CVU commands act."""
+        self.require_kxci()
+        self._send_kxci(f":CVU:CHANNEL {int(cvu_card)}")
+
+    @command
+    def enable_user_mode(self) -> None:
+        """Switch the CVU to KXCI user mode, in which every command takes effect at once."""
+        self.require_kxci()
+        self._send_kxci(":CVU:MODE 0")
+
+    @command
+    def set_measurement_model(self, measurement_model: MeasurementModel) -> None:
+        """Set the measurement model; only RjX (resistance and reactance) is supported."""
+        self.require_kxci()
+        self._send_kxci(f":CVU:MODEL {OPERATING_MODES[measurement_model]}")
+
+    @command
+    def set_speed(self, speed: Speed) -> None:
+        """Set the measurement speed: Fast, Normal or Quiet."""
+        self.require_kxci()
+        self._send_kxci(f":CVU:SPEED {SPEEDS[speed]}")

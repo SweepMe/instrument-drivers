@@ -1,0 +1,90 @@
+# driver: LCRmeter-Keithley_4200-SCS
+# parameter: SweepMode = 'Voltage bias in V'
+# parameter: StepMode = 'None'
+# parameter: ValueRMS = 0.03
+# parameter: ValueBias = 0.0
+# parameter: Frequency = 100000.0
+# parameter: Integration = 'Normal'
+# parameter: Trigger = 'Internal'
+# parameter: TriggerDelay = '0.1'
+# parameter: Range = 'Auto'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: StepValue = ''
+# parameter: SweepEditor = None
+# parameter: ValueTypeBias = ''
+# parameter: ValueTypeRMS = ''
+# parameter: OperatingMode = ''
+# parameter: Average = ''
+# parameter: ALC = ''
+# parameter: ExternalBias = False
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = ''
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsType = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ModulusZ = True
+# parameter: PhaseDeg = True
+# parameter: PhaseRad = False
+# parameter: AngularFrequency = False
+# parameter: Cp = True
+# parameter: Rp = False
+# parameter: Gp = False
+# parameter: Lp = False
+# parameter: Cs = False
+# parameter: Rs = False
+# parameter: Gs = False
+# parameter: Ls = False
+# parameter: Port = 'TCPIP0::0.0.0.0::1225::SOCKET'
+# parameter: Device = 'LCRmeter-Keithley_4200-SCS'
+parameters	O	variables=['R', 'X', 'Frequency', 'Voltage bias']
+parameters	O	units=['Ohm', 'Ohm', 'Hz', 'V']
+port	P	EOL='\\r\\n'
+port	P	TCPIP_EOLread='\\x00'
+port	P	TCPIP_EOLwrite='\\x00'
+port	P	timeout=10.0
+initialize	W	:CVU:CHANNEL 1
+initialize	R	ACK
+initialize	W	:CVU:MODE 0
+initialize	R	ACK
+initialize	W	:CVU:RESET
+initialize	R	ACK
+configure	W	:CVU:MODEL 1
+configure	R	ACK
+configure	W	:CVU:SPEED 1
+configure	R	ACK
+configure	W	:CVU:FREQ 100000
+configure	R	ACK
+configure	W	:CVU:DCV 0
+configure	R	ACK
+configure	W	:CVU:ACV 0.03
+configure	R	ACK
+configure	W	:CVU:ACZ:RANGE 0
+configure	R	ACK
+p1.apply	W	:CVU:DCV -1
+p1.apply	R	ACK
+p1.measure	W	:CVU:MEASZ?
+p1.measure	R	1.234500E+03;-5.678900E+04
+p1.call	V	[1234.5, -56789, 100000, -1]
+p2.apply	W	:CVU:DCV 0
+p2.apply	R	ACK
+p2.measure	W	:CVU:MEASZ?
+p2.measure	R	1.234500E+03;-5.678900E+04
+p2.call	V	[1234.5, -56789, 100000, 0]
+p3.apply	W	:CVU:DCV 1
+p3.apply	R	ACK
+p3.measure	W	:CVU:MEASZ?
+p3.measure	R	1.234500E+03;-5.678900E+04
+p3.call	V	[1234.5, -56789, 100000, 1]
+unconfigure	W	:CVU:RESET
+unconfigure	R	ACK
+deinitialize	W	:CVU:RESET
+deinitialize	R	ACK
