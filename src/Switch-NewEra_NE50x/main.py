@@ -34,8 +34,9 @@
 from __future__ import annotations
 
 import contextlib
-from typing import Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
+from pysweepme.commands import CommandError, Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
 STX = "\x02"
@@ -82,6 +83,10 @@ PUMP_ERROR_LIST: dict[str, str] = {
     "?IGN": "command ignored because of simultaneous new phase start",
 }
 
+RateUnit = Literal["ul/h", "ul/min", "ml/h", "ml/min"]
+PumpDirection = Literal["Infuse", "Withdraw"]
+Millimeters = Annotated[float, Unit("mm")]
+
 
 class Device(EmptyDevice):
     """Driver for the New Era NE-50x OEM syringe pump using the basic RS-232 protocol."""
@@ -94,6 +99,11 @@ class Device(EmptyDevice):
         super().__init__()
 
         self.shortname = "NE-50x"
+
+        self.variables = ["Flow rate"]
+        self.units = ["ul/min"]
+        self.plottype = [True]
+        self.savetype = [True]
 
         self.port_manager = True
         self.port_types = ["COM"]
@@ -142,7 +152,7 @@ class Device(EmptyDevice):
         status = self.get_status()
         if status == "":
             msg = "No status returned. Check pump address, baud rate and cabling."
-            raise Exception(msg)
+            raise ConnectionError(msg)
 
     def configure(self) -> None:
         """Stop the pump and apply the static syringe settings."""
@@ -152,6 +162,14 @@ class Device(EmptyDevice):
             msg = f"Invalid syringe diameter '{self.syringe_diameter_text}'. Enter the inner diameter in mm."
             raise ValueError(msg) from None
 
+        if self.rate_unit not in PUMP_RATE_UNITS:
+            msg = f"Unknown rate unit '{self.rate_unit}'. Use one of {list(PUMP_RATE_UNITS)}."
+            raise ValueError(msg)
+
+        if self.direction not in PUMP_DIRECTIONS:
+            msg = f"Unknown direction '{self.direction}'. Use one of {list(PUMP_DIRECTIONS)}."
+            raise ValueError(msg)
+
         self.start_basic_mode()
         self.stop_pump()
         self.set_low_noise_mode(self.low_noise_mode)
@@ -160,6 +178,12 @@ class Device(EmptyDevice):
 
         # set zero flow rate to only define the unit
         self.set_flowrate(0.0, self.rate_unit)
+
+    def unconfigure(self) -> None:
+        """Stop the pump at the end of the branch."""
+        # the pump may not be reachable anymore if the run was stopped because of a communication error
+        with contextlib.suppress(Exception):
+            self.stop_pump()
 
     def apply(self) -> None:
         """Set the new flow rate from the sweep value and (re)start pumping."""
@@ -175,70 +199,76 @@ class Device(EmptyDevice):
         self.set_flowrate(value)
         self.run()
 
-    def unconfigure(self) -> None:
-        """Stop the pump at the end of the branch."""
-        # the pump may not be reachable anymore if the run was stopped because of a communication error
-        with contextlib.suppress(Exception):
-            self.stop_pump()
-
     def call(self) -> list[float]:
         """Return the flow rate the pump reports."""
         return [self.get_flowrate()]
 
-    # --- Wrapped device commands (ported from the contributed, tested SyringePump) ---------------
+    # --- Communication commands (ported from the contributed, tested SyringePump) ---------------------------------
 
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the model and firmware version the pump reports, e.g. 'NE500V3.934'."""
+        _, _, data = self._query(f"{self.address}VER")
+        return data
+
+    @command(returns=("status",), reads="state")
     def get_status(self) -> str:
-        """Query the pump and return the single-character status prompt."""
+        """Query the pump and return the single-character status prompt, e.g. 'S' for stopped."""
         _, status, _ = self._query(f"{self.address}ADR")
         return status
 
+    @command
     def run(self) -> None:
         """Start pumping."""
         self._write_command(f"{self.address}RUN")
 
+    @command
     def stop_pump(self) -> None:
         """Stop pumping."""
         self._write_command(f"{self.address}STP")
 
+    @command(returns=("flow_rate",), reads="setpoint")
     def get_flowrate(self) -> float:
-        """Query the pump and return the current flow rate in the set unit."""
+        """Return the flow rate setpoint in the set rate unit."""
         _, _, data = self._query(f"{self.address}RAT")
         try:
             return float(data[:-2])  # drop the unit suffix
         except ValueError:
             msg = f"Invalid flow rate response '{data}'. Check pump address, baud rate and cabling."
-            raise Exception(msg) from None
+            raise ValueError(msg) from None
 
-    def set_flowrate(self, rate: float, unit: str = "") -> None:
-        """Set the pumping rate in the given unit (one of PUMP_RATE_UNITS).
+    @command
+    def set_flowrate(self, flow_rate: float, rate_unit: RateUnit | None = None) -> None:
+        """Set the pumping rate, in the given rate unit or else in the unit set before.
 
-        Unit can only be changed if the pump is stopped.
+        The rate unit can only be changed while the pump is stopped.
         """
-        if unit:
-            if unit not in PUMP_RATE_UNITS:
-                msg = f"Unknown rate unit '{unit}'. Use one of {list(PUMP_RATE_UNITS)}."
-                raise Exception(msg)
-            unit = PUMP_RATE_UNITS[unit]
-        self._write_command(f"{self.address}RAT{self._format_float(rate)}{unit}")
+        unit = PUMP_RATE_UNITS[rate_unit] if rate_unit else ""
+        self._write_command(f"{self.address}RAT{self._format_float(flow_rate)}{unit}")
 
-    def set_syringe_diameter(self, diameter: float) -> None:
-        """Set the inner syringe diameter in mm (maximum 50 mm)."""
-        if diameter <= 0 or diameter > MAX_SYRINGE_DIAMETER_MM:
-            msg = f"Syringe diameter {diameter} mm out of range (0 < d <= 50)."
-            raise Exception(msg)
-        self._write_command(f"{self.address}DIA{self._format_float(diameter)}")
+    # check_driver: ignore DC012 - the Range is inclusive, a diameter of 0 mm is refused here
+    @command
+    def set_syringe_diameter(
+        self,
+        syringe_diameter: Annotated[Millimeters, Range(0.0, MAX_SYRINGE_DIAMETER_MM)],
+    ) -> None:
+        """Set the inner syringe diameter in mm (more than 0 mm, at most 50 mm)."""
+        if syringe_diameter <= 0:
+            msg = f"Syringe diameter {syringe_diameter} mm out of range (0 < d <= 50)."
+            raise ValueError(msg)
+        self._write_command(f"{self.address}DIA{self._format_float(syringe_diameter)}")
 
-    def set_low_noise_mode(self, low_noise: bool) -> None:
-        """Set low noise mode (True or False)."""
-        self._write_command(f"{self.address}LN{low_noise:d}")
+    @command
+    def set_low_noise_mode(self, low_noise_mode: bool) -> None:
+        """Switch the low motor noise mode on or off."""
+        self._write_command(f"{self.address}LN{low_noise_mode:d}")
 
-    def set_pump_direction(self, direction: str) -> None:
-        """Set the pumping direction ('Infuse' or 'Withdraw')."""
-        if direction not in PUMP_DIRECTIONS:
-            msg = f"Unknown direction '{direction}'. Use one of {list(PUMP_DIRECTIONS)}."
-            raise Exception(msg)
-        self._write_command(f"{self.address}DIR{PUMP_DIRECTIONS[direction]}")
+    @command
+    def set_pump_direction(self, pump_direction: PumpDirection) -> None:
+        """Set the pumping direction."""
+        self._write_command(f"{self.address}DIR{PUMP_DIRECTIONS[pump_direction]}")
 
+    @command
     def start_basic_mode(self) -> None:
         """Disable safe mode so the pump uses the basic protocol.
 
@@ -247,14 +277,14 @@ class Device(EmptyDevice):
         """
         self._write_command(f"{STX}\x08SAF0\x55\x43{ETX}")
 
-    # --- Low level framing -----------------------------------------------------------------------
+    # --- Low level framing ----------------------------------------------------------------------------------------
 
     @staticmethod
     def _format_float(value: float) -> str:
         """Format a float for the NE-50x (max 4 digits plus 1 decimal point, max 3 decimals)."""
         if not -NE500_VALUE_LIMIT < value < NE500_VALUE_LIMIT:
             msg = f"Value {value} is outside the NE-50x number format (max 4 digits)."
-            raise Exception(msg)
+            raise ValueError(msg)
 
         decimals = min(NE500_MAX_DECIMALS, NE500_MAX_DIGITS - len(str(int(abs(value)))))
         text = f"{value:.{decimals}f}"
@@ -266,7 +296,7 @@ class Device(EmptyDevice):
 
         if sum(c.isdigit() for c in text) > NE500_MAX_DIGITS:
             msg = f"Value {value} cannot be represented in the NE-50x number format (max 4 digits)."
-            raise Exception(msg)
+            raise ValueError(msg)
 
         return text
 
@@ -277,15 +307,15 @@ class Device(EmptyDevice):
     def _query(self, command: str) -> tuple[str, str, str]:
         """Send '<address><command>' and parse the STX/ETX framed response.
 
-        Returns the (pump address, status character, data) triple. Raises on a
-        missing frame or on a pump error token in the data field.
+        Returns the (pump address, status character, data) triple. Raises on a missing frame or on a pump error token
+        in the data field.
         """
         self.port.write(f"{command}")
         response = self.port.read()
 
         if not response or response[0] != STX:
             msg = "Invalid response (missing STX). Check address, baud rate and cabling."
-            raise Exception(msg)
+            raise ConnectionError(msg)
 
         core = response[1:]  # drop STX; ETX was consumed as the read terminator
 
@@ -295,7 +325,7 @@ class Device(EmptyDevice):
             for key in self._ERROR_TOKENS:
                 if token.startswith(key):
                     msg = f"NE-50x pump error {key}: {PUMP_ERROR_LIST[key]}"
-                    raise Exception(msg)
+                    raise CommandError(msg, code=key)
 
         pump_address = core[0:2]
         status = core[2:3]

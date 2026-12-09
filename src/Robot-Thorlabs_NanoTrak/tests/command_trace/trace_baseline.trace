@@ -1,0 +1,65 @@
+# driver: Robot-Thorlabs_NanoTrak
+# parameter: Channel = '1,2'
+# parameter: GoHomeStart = True
+# parameter: Mode = 'Latch after Tracking'
+# parameter: Tracking axis = 'Horizontal'
+# parameter: Tracking time in s = '0.2'
+# parameter: Circle diameter in NT = '1'
+# parameter: Home position = '5.0,5.0'
+# parameter:  = None
+# parameter: Feedback Source = '10V BNC'
+# parameter: Frequency in samples/rev = 100.0
+# parameter: Gain = 1
+# parameter: Control mode = 'Open Loop'
+# parameter: Horizontal phase compensation in ° = 0.0
+# parameter: Vertical phase compensation in ° = 0.0
+# parameter:   = None
+# parameter: Modular Rack = False
+# parameter: Debug while Tracking = False
+# parameter: Simulation = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: GoHomeEnd = False
+# parameter: Axes = None
+# parameter: Port = '22000001'
+# parameter: Device = 'Robot-Thorlabs_NanoTrak'
+load	C	AddReference('Thorlabs.MotionControl.DeviceManagerCLI')
+load	C	AddReference('Thorlabs.MotionControl.GenericNanoTrakCLI')
+parameters	O	variables=['Horizontal Position', 'Vertical Position', 'Reading']
+parameters	O	units=['m', 'm', '']
+connect	C	DeviceManagerCLI.DeviceManagerCLI.BuildDeviceList()
+connect	C	DeviceManagerCLI.DeviceManagerCLI.GetDeviceList()
+connect	C	AddReference('Thorlabs.MotionControl.Benchtop.NanoTrakCLI')
+connect	C	BenchtopNanoTrak.CreateBenchtopNanoTrak('22000001')
+connect	G	CreateBenchtopNanoTrak().IsConnected -> False
+connect	C	CreateBenchtopNanoTrak().Connect('22000001')
+connect	G	CreateBenchtopNanoTrak().IsConnected -> True
+initialize	C	CreateBenchtopNanoTrak().IsSettingsInitialized()
+initialize	C	CreateBenchtopNanoTrak().StartPolling(250)
+initialize	C	CreateBenchtopNanoTrak().EnableDevice()
+initialize	C	CreateBenchtopNanoTrak().SetMode(GenericNanoTrakCLI.NanoTrakStatusBase.OperatingModes.Latch)
+initialize	C	CreateBenchtopNanoTrak().SetTIARangeMode(GenericNanoTrakCLI.TIARangeModes.AutoRangeAtSelected, GenericNanoTrakCLI.TIAOddOrEven.All)
+configure	C	CreateBenchtopNanoTrak().GetNanoTrakConfiguration('22000001', DeviceManagerCLI.DeviceConfiguration.DeviceSettingsUseOptionType.UseConfiguredSettings)
+configure	C	CreateBenchtopNanoTrak().NanoTrakDeviceSettings.ControlMode.set_ControlMode(CreateBenchtopNanoTrak().NanoTrakDeviceSettings.ControlMode.NanoTrakControlModeTypes.OpenLoop)
+configure	C	CreateBenchtopNanoTrak().NanoTrakDeviceSettings.ControlMode.set_Chan1Enable(True)
+configure	C	CreateBenchtopNanoTrak().NanoTrakDeviceSettings.ControlMode.set_Chan2Enable(True)
+configure	C	CreateBenchtopNanoTrak().NanoTrakDeviceSettings.Tracking.set_CircleOscFrequency(100)
+configure	C	CreateBenchtopNanoTrak().NanoTrakDeviceSettings.Tracking.set_LoopGain(1)
+configure	C	CreateBenchtopNanoTrak().SetSettings(CreateBenchtopNanoTrak().NanoTrakDeviceSettings, False)
+configure	C	CreateBenchtopNanoTrak().SetFeedbackSource(GenericNanoTrakCLI.Settings.IOSettingsSettings.FeedbackSources.BNC_10V)
+configure	C	CreateBenchtopNanoTrak().SetCircleDiameter(1)
+configure	C	CreateBenchtopNanoTrak().SetMode(GenericNanoTrakCLI.NanoTrakStatusBase.OperatingModes.Latch)
+configure	C	CreateBenchtopNanoTrak().SetTIARangeMode(GenericNanoTrakCLI.TIARangeModes.AutoRangeAtSelected, GenericNanoTrakCLI.TIAOddOrEven.All)
+configure	C	GenericNanoTrakCLI.HVPosition(5, 5)
+configure	C	CreateBenchtopNanoTrak().SetCircleHomePosition(HVPosition())
+configure	C	CreateBenchtopNanoTrak().HomeCircle()
+p1.apply	C	CreateBenchtopNanoTrak().GetCirclePosition()
+p1.apply	C	CreateBenchtopNanoTrak().SetMode(GenericNanoTrakCLI.NanoTrakStatusBase.OperatingModes.HorizontalTracking)
+p1.reach	C	CreateBenchtopNanoTrak().SetMode(GenericNanoTrakCLI.NanoTrakStatusBase.OperatingModes.Latch)
+p1.reach	C	CreateBenchtopNanoTrak().SetTIARangeMode(GenericNanoTrakCLI.TIARangeModes.AutoRangeAtSelected, GenericNanoTrakCLI.TIAOddOrEven.All)
+p1.call	C	CreateBenchtopNanoTrak().GetCirclePosition()
+p1.call	C	CreateBenchtopNanoTrak().GetReading()
+p1.call	V	[5, 5, 0.25]
+disconnect	C	CreateBenchtopNanoTrak().StopPolling()
+disconnect	C	CreateBenchtopNanoTrak().Disconnect(True)

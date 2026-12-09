@@ -1,0 +1,50 @@
+# driver: Switch-Thorlabs_LTS
+# parameter: SweepMode = 'Absolute position in mm'
+# parameter: Velocity in mm/s = 10.0
+# parameter: Home at start = True
+# parameter: Home velocity in mm/s = 10.0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = '45000001'
+# parameter: Device = 'Switch-Thorlabs_LTS'
+load	C	AddReference('Thorlabs.MotionControl.DeviceManagerCLI')
+load	C	AddReference('Thorlabs.MotionControl.GenericMotorCLI')
+load	C	AddReference('Thorlabs.MotionControl.IntegratedStepperMotorsCLI')
+parameters	O	variables=['Position']
+parameters	O	units=['mm']
+connect	C	DeviceManagerCLI.DeviceManagerCLI.BuildDeviceList()
+connect	C	DeviceManagerCLI.DeviceManagerCLI.GetDeviceList()
+connect	C	LongTravelStage.CreateLongTravelStage('45000001')
+connect	G	CreateLongTravelStage().IsConnected -> False
+connect	C	CreateLongTravelStage().Connect('45000001')
+connect	G	CreateLongTravelStage().IsConnected -> True
+initialize	C	CreateLongTravelStage().IsSettingsInitialized()
+initialize	C	CreateLongTravelStage().StartPolling(250)
+initialize	C	CreateLongTravelStage().EnableDevice()
+initialize	C	CreateLongTravelStage().LoadMotorConfiguration('45000001')
+initialize	G	CreateLongTravelStage().AdvancedMotorLimits.LengthMinimum -> Decimal(0)
+initialize	G	CreateLongTravelStage().AdvancedMotorLimits.LengthMaximum -> Decimal(300)
+configure	C	CreateLongTravelStage().GetVelocityParams()
+configure	S	GetVelocityParams().MaxVelocity = Decimal(10)
+configure	C	CreateLongTravelStage().SetVelocityParams(GetVelocityParams())
+configure	C	CreateLongTravelStage().SetHomingVelocity(Decimal(10))
+configure	C	CreateLongTravelStage().Home(Action[UInt64](callback))
+p1.apply	G	CreateLongTravelStage().Position -> Decimal(0)
+p1.apply	C	CreateLongTravelStage().MoveTo(Decimal(10), Action[UInt64](callback))
+p1.call	G	CreateLongTravelStage().Position -> Decimal(10)
+p1.call	V	[10]
+p2.apply	G	CreateLongTravelStage().Position -> Decimal(10)
+p2.apply	C	CreateLongTravelStage().MoveTo(Decimal(20), Action[UInt64](callback))
+p2.call	G	CreateLongTravelStage().Position -> Decimal(20)
+p2.call	V	[20]
+poweroff	G	CreateLongTravelStage().IsConnected -> True
+poweroff	C	CreateLongTravelStage().StopImmediate()
+disconnect	G	CreateLongTravelStage().IsConnected -> True
+disconnect	C	CreateLongTravelStage().StopPolling()
+disconnect	C	CreateLongTravelStage().Disconnect(True)

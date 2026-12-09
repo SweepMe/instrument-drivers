@@ -1,0 +1,27 @@
+# driver: Switch-NI_DAQmx
+# parameter: SweepMode = 'Voltage in V'
+# parameter: AO Channel = 'ao1'
+# parameter: Minimum voltage = -5.0
+# parameter: Maximum voltage = 5.0
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'Dev1 (USB-6001, SN:12345)'
+# parameter: Device = 'Switch-NI_DAQmx'
+parameters	O	variables=['Voltage']
+parameters	O	units=['V']
+connect	C	System.local()
+connect	G	local().devices -> [namespace(name='Dev1', product_type='USB-6001', serial_number=12345)]
+configure	C	Task()
+configure	C	Task().ao_channels.add_ao_voltage_chan('Dev1/ao1', min_val=-5, max_val=5)
+p1.apply	C	Task().write(1.25)
+p1.call	V	[1.25]
+p2.apply	C	Task().write(-2.5)
+p2.call	V	[-2.5]
+unconfigure	C	Task().write(0)
+unconfigure	C	Task().close()

@@ -1,0 +1,14 @@
+# driver: Logger-Calliope_mini3
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Logger-Calliope_mini3'
+parameters	O	variables=['Light level', 'Sound level', 'Temperature', 'Acceleration x', 'Acceleration y', 'Acceleration z', 'Rotation pitch', 'Rotation roll', ... 13 items, sha256 2304681d19c4]
+parameters	O	units=['', '', '°C', 'mg', 'mg', 'mg', '°', '°', ... 13 items, sha256 45a0fb7c22b9]
+port	P	baudrate=115200
+port	P	timeout=1
+p1.measure	W	R
+p1.measure	R	120,48,23,-12,40,-1012,2,-1,15.5,-30.25,41,true,false
+p1.call	V	[120, 48, 23, -12, 40, -1012, 2, -1, 15.5, -30.25, 41, True, False]

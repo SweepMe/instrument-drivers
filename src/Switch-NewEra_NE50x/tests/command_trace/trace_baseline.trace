@@ -1,0 +1,53 @@
+# driver: Switch-NewEra_NE50x
+# parameter: SweepMode = 'Flow rate'
+# parameter: Pump address = '0'
+# parameter: Rate unit = 'ul/min'
+# parameter: Direction = 'Infuse'
+# parameter: Syringe diameter in mm = '8.585'
+# parameter: Low motor noise = True
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM3'
+# parameter: Device = 'Switch-NewEra_NE50x'
+parameters	O	variables=['Flow rate']
+parameters	O	units=['ul/min']
+port	P	EOLread='\\x03'
+port	P	EOLwrite='\\r'
+port	P	baudrate=19200
+port	P	timeout=0.5
+connect	W	0ADR
+connect	R	00S
+configure	W	SAF0UC
+configure	R	00S
+configure	W	0STP
+configure	R	00S
+configure	W	0LN1
+configure	R	00S
+configure	W	0DIA8.585
+configure	R	00S
+configure	W	0DIRINF
+configure	R	00S
+configure	W	0RAT0.000UM
+configure	R	00S
+p1.apply	W	0RAT2.500
+p1.apply	R	00S
+p1.apply	W	0RUN
+p1.apply	R	00S
+p1.call	W	0RAT
+p1.call	R	00I2.500UM
+p1.call	V	[2.5]
+p2.apply	W	0RAT10.00
+p2.apply	R	00S
+p2.apply	W	0RUN
+p2.apply	R	00S
+p2.call	W	0RAT
+p2.call	R	00I2.500UM
+p2.call	V	[2.5]
+unconfigure	W	0STP
+unconfigure	R	00S

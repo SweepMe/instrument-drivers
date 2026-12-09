@@ -1,0 +1,46 @@
+# driver: Switch-AMF_LSPone-Series
+# parameter: Volume in µl = 200
+# parameter: Flow rate in µl/min = 100.0
+# parameter:   = None
+# parameter: Valve = 2
+# parameter: Valve mode = 'Shortest Way'
+# parameter: Speed = 'Standard'
+# parameter: Syringe volume in µl = 5000
+# parameter: Plunger force = 'High force'
+# parameter: Microstep resolution = '0.01 mm'
+# parameter:    = None
+# parameter: Wait for pump finish = True
+# parameter: Empty on start = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'COM5'
+# parameter: Device = 'Switch-AMF_LSPone-Series'
+parameters	O	variables=['Valve position', 'Flow rate', 'Plunger current']
+parameters	O	units=['', 'µl/min', 'mA']
+connect	C	util.getProductList(silent_mode=True)
+connect	C	AMF(namespace(comPort='COM5'))
+initialize	C	AMF().getHomeStatus()
+configure	C	AMF().valveShortestPath(target=2)
+configure	C	AMF().setMicrostepResolution(0)
+configure	C	AMF().setSyringeSize(5000)
+configure	C	AMF().setPlungerForce(0)
+configure	C	AMF().setFlowRate(flowRate=100, speedMode=2, syringeVolume=5000, silentMode=True)
+signin	C	AMF().pumpPickupVolume(volume=200, block=False)
+p1.trigger_ready	C	AMF().getPumpStatus()
+p1.measure	C	AMF().getValvePosition()
+p1.measure	C	AMF().getFlowRate()
+p1.measure	C	AMF().getPlungerCurrent()
+p1.call	V	[2, 100, 30]
+p2.trigger_ready	C	AMF().getPumpStatus()
+p2.measure	C	AMF().getValvePosition()
+p2.measure	C	AMF().getFlowRate()
+p2.measure	C	AMF().getPlungerCurrent()
+p2.call	V	[2, 100, 30]
+unconfigure	C	AMF().hardStop()
+disconnect	C	AMF().disconnect()

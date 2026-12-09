@@ -27,60 +27,67 @@
 
 
 # SweepMe! driver
-# * Module: Calliope
-# * Instrument: mini 3
+# * Module: Logger
+# * Instrument: Calliope mini 3
 
+from __future__ import annotations
 
+from typing import Annotated, Any
+
+from pysweepme.commands import Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
-from pysweepme.ErrorMessage import debug, error
+
+Celsius = Annotated[float, Unit("°C")]
+Milligravity = Annotated[float, Unit("mg")]
+Degrees = Annotated[float, Unit("°")]
+Microtesla = Annotated[float, Unit("µT")]
+SensorValues = tuple[
+    float,
+    float,
+    Celsius,
+    Milligravity,
+    Milligravity,
+    Milligravity,
+    Degrees,
+    Degrees,
+    Microtesla,
+    Microtesla,
+    Microtesla,
+    bool,
+    bool,
+]
+
+NUMBER_OF_VALUES = 13
+"""Values in one answer of the Calliope script: eleven sensor readings and the two buttons."""
 
 
 class Device(EmptyDevice):
-    description = """<h3>Calliope mini 3</h3>
-<p><br />This SweepMe! driver can be used to readout the basic sensors of the Calliope mini 3. The Calliope mini is a mini computer/ micro controller that is used at schools for educational purposes. The board comes with several included sensors that can be read out without any further wiring.</p>
-<p><br /><br /><strong>Sensors:</strong></p>
-<ul>
-<li>Light level</li>
-<li>Sound level</li>
-<li>Acceleration (x,y,z)</li>
-<li>Magnetic field (x, y, z)</li>
-<li>Rotation (pitch, roll)</li>
-<li>Button A and B</li>
-</ul>
-<p>&nbsp;</p>
-<p><strong>Usage:</strong></p>
-<ul>
-<li>Before the first use, please download the Calliope script onto the device. Please use the following link&nbsp;<a href="https://makecode.calliope.cc/_E77YhDWRVcCk">https://makecode.calliope.cc/_E77YhDWRVcCk</a>&nbsp;to open the script in the online editor. There you can directly download the script to the Calliope mini. Alternatively, you can find&nbsp;.hex file shipped with this SweepMe! driver. This file can be also used to load it with the Calliope online editor and program the mini computer.</li>
-<li>In SweepMe!: Add the module "Logger" to your sequencer and select the Device "Logger-Calliope_mini3". To read out the Calliope device multiple times, put the Logger module into a Loop module. Use a Delay module to slow down the measurement. Typically, it is enough to read the sensor data every second or every 0.1 s (= 10 times per second).</li>
-</ul>
-<p>&nbsp;</p>
-<p><strong>Known issues:<br /></strong></p>
-<ul>
-<li>Please make sure that the Calliope online editor is closed or the Calliope mini is disconnected in the online editor. Otherwise, the serial communication is disturbed.</li>
-</ul>
-    """
+    """Driver for the Calliope mini 3, reading its built-in sensors through the SweepMe! Calliope script."""
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Define the returned variables and the port."""
         super().__init__()
 
         self.shortname = "Calliope mini 3"
-        self.variables = ["Light level",
-                          "Sound level",
-                          "Temperature",
-                          "Acceleration x",
-                          "Acceleration y",
-                          "Acceleration z",
-                          "Rotation pitch",
-                          "Rotation roll",
-                          "Magnetic force x",
-                          "Magnetic force y",
-                          "Magnetic force z",
-                          "Button A",
-                          "Button B",
-                          ]
-
+        self.variables = [
+            "Light level",
+            "Sound level",
+            "Temperature",
+            "Acceleration x",
+            "Acceleration y",
+            "Acceleration z",
+            "Rotation pitch",
+            "Rotation roll",
+            "Magnetic force x",
+            "Magnetic force y",
+            "Magnetic force z",
+            "Button A",
+            "Button B",
+        ]
         self.units = ["", "", "°C", "mg", "mg", "mg", "°", "°", "µT", "µT", "µT", "", ""]
-        
+        self.plottype = [True] * len(self.variables)
+        self.savetype = [True] * len(self.variables)
+
         self.port_manager = True
         self.port_types = ["COM"]
         self.port_properties = {
@@ -89,21 +96,53 @@ class Device(EmptyDevice):
             "EOL": "\n",
         }
 
-    def measure(self):
-        self.port.write("R")
+        self.sensor_values: list[Any] = [float("nan")] * len(self.variables)
 
-    def call(self):
+    def measure(self) -> None:
+        """Request and read the sensor values."""
+        self.sensor_values = list(self.get_sensor_values())
+
+    def call(self) -> list[Any]:
+        """Return the sensor values and the states of the buttons."""
+        return self.sensor_values
+
+    # --- Communication commands ---------------------------------------------------------------------------------
+
+    @command(
+        returns=(
+            "light_level",
+            "sound_level",
+            "temperature",
+            "acceleration_x",
+            "acceleration_y",
+            "acceleration_z",
+            "rotation_pitch",
+            "rotation_roll",
+            "magnetic_force_x",
+            "magnetic_force_y",
+            "magnetic_force_z",
+            "button_a",
+            "button_b",
+        ),
+    )
+    def get_sensor_values(self) -> SensorValues:
+        """Read all sensors and whether the buttons A and B are pressed."""
+        self.port.write("R")
         answer = self.port.read()
-        
         results = answer.split(",")
 
         try:
-            light, sound, t, acc_x, acc_y, acc_z, rot_p, rot_r, mag_x, mag_y, mag_z = map(float, results[0:-2])
+            values = [float(result) for result in results[0:-2]]
         except ValueError:
-            msg = ("Unable to interprete values. Please make sure Calliope Mini is disconnected in online editor.")
+            values = []
+        if len(results) != NUMBER_OF_VALUES or len(values) != NUMBER_OF_VALUES - 2:
+            msg = (
+                f"Cannot read the sensor values from the answer '{answer}'. Close the Calliope online editor or "
+                "disconnect the Calliope mini there, and check that the SweepMe! script runs on the Calliope mini."
+            )
             raise ValueError(msg)
-            
+
         button_a = results[-2] == "true"
         button_b = results[-1] == "true"
-                    
-        return light, sound, t, acc_x, acc_y, acc_z, rot_p, rot_r, mag_x, mag_y, mag_z, button_a, button_b
+        light, sound, temperature, acc_x, acc_y, acc_z, pitch, roll, mag_x, mag_y, mag_z = values
+        return light, sound, temperature, acc_x, acc_y, acc_z, pitch, roll, mag_x, mag_y, mag_z, button_a, button_b
