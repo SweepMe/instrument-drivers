@@ -5,7 +5,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2020-2026 SweepMe! GmbH (sweep-me.net)
+# Copyright (c) 2021-2026 SweepMe! GmbH (sweep-me.net)
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -33,17 +33,81 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
+from pysweepme.commands import Range, Selector, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# SCPI measurement functions of the instrument
+ScpiFunction = Literal["VOLT:DC", "VOLT:AC", "CURR:DC", "CURR:AC", "RES", "FRES", "FREQ", "PER", "TEMP", "DIOD", "CONT"]
+
+# The functions whose integration time can be set
+NplcFunction = Annotated[Literal["VOLT:DC", "VOLT:AC", "CURR:DC", "CURR:AC", "RES", "FRES", "TEMP"], Selector()]
+
+# The functions with auto range
+RangeFunction = Annotated[Literal["VOLT:DC", "VOLT:AC", "CURR:DC", "CURR:AC", "RES", "FRES"], Selector()]
+
+TemperatureUnit = Literal["C", "K", "F"]
+
+Nplc = Annotated[float, Range(0.01, 10.0)]
+
+# Mode as shown in the GUI -> SCPI function
+MODES: dict[str, ScpiFunction] = {
+    "Voltage DC": "VOLT:DC",
+    "Voltage AC": "VOLT:AC",
+    "Current DC": "CURR:DC",
+    "Current AC": "CURR:AC",
+    "Resistance": "RES",
+    "FResistance": "FRES",
+    "Frequency": "FREQ",
+    "Period": "PER",
+    "Temperature": "TEMP",
+    "Diode": "DIOD",
+    "Continuity": "CONT",
+}
+
+# Mode -> unit of the reading; the temperature unit is chosen by the user
+MODE_UNITS: dict[str, str] = {
+    "Voltage DC": "V",
+    "Voltage AC": "V",
+    "Current DC": "A",
+    "Current AC": "A",
+    "Resistance": "Ohm",
+    "FResistance": "Ohm",
+    "Frequency": "Hz",
+    "Period": "s",
+    "Diode": "V",
+    "Continuity": "Ohm",
+}
+
+# The integration time cannot be set for frequency, period, diode test, and continuity
+NPLC_MODES = ("Voltage DC", "Voltage AC", "Current DC", "Current AC", "Resistance", "FResistance", "Temperature")
+
+# Auto range is only available for voltage, current, and resistance
+AUTORANGE_MODES = ("Voltage DC", "Voltage AC", "Current DC", "Current AC", "Resistance", "FResistance")
+
+# NPLC label -> integration time in power line cycles
+NPLC_TYPES: dict[str, float] = {
+    "Fastest (0.01)": 0.01,
+    "Fast (0.1)": 0.1,
+    "Medium (1.0)": 1.0,
+    "Slow (10.0)": 10.0,
+}
+
+# Temperature unit as shown in the GUI -> SCPI unit
+TEMPERATURE_UNITS: dict[str, TemperatureUnit] = {
+    "°C": "C",
+    "K": "K",
+    "°F": "F",
+}
 
 
 class Device(EmptyDevice):
     """Driver for the Keithley 2000 digital multimeter."""
 
     def __init__(self) -> None:
-        """Initialize the driver class and the instrument parameters."""
-        EmptyDevice.__init__(self)
+        """Define the port; the variable depends on the mode and is set in apply_gui_parameters."""
+        super().__init__()
 
         self.shortname = "Keithley2000"
 
@@ -57,64 +121,14 @@ class Device(EmptyDevice):
             "baudrate": 9600,  # factory default
         }
 
-        # this dictionary connects modes to commands. The modes will be displayed to the user in the field 'Mode'
-        self.modes = {
-            "Voltage DC": "VOLT:DC",
-            "Voltage AC": "VOLT:AC",
-            "Current DC": "CURR:DC",
-            "Current AC": "CURR:AC",
-            "Resistance": "RES",
-            "FResistance": "FRES",
-            "Frequency": "FREQ",
-            "Period": "PER",
-            "Temperature": "TEMP",
-            "Diode": "DIOD",
-            "Continuity": "CONT",
-        }
-
-        # this dictionary sets the unit of each mode, the temperature unit is chosen by the user
-        self.mode_units = {
-            "Voltage DC": "V",
-            "Voltage AC": "V",
-            "Current DC": "A",
-            "Current AC": "A",
-            "Resistance": "Ohm",
-            "FResistance": "Ohm",
-            "Frequency": "Hz",
-            "Period": "s",
-            "Diode": "V",
-            "Continuity": "Ohm",
-        }
-
-        # the integration time cannot be set for frequency, period, diode test, and continuity
-        self.nplc_modes = [
-            "Voltage DC",
-            "Voltage AC",
-            "Current DC",
-            "Current AC",
-            "Resistance",
-            "FResistance",
-            "Temperature",
-        ]
-
-        # auto range is only available for voltage, current, and resistance
-        self.autorange_modes = ["Voltage DC", "Voltage AC", "Current DC", "Current AC", "Resistance", "FResistance"]
-
-        self.nplc_types = {
-            "Fastest (0.01)": 0.01,
-            "Fast (0.1)": 0.1,
-            "Medium (1.0)": 1.0,
-            "Slow (10.0)": 10.0,
-        }
-
-        self.temperature_units = ["°C", "K", "°F"]
-
-        # GUI parameters
+        # GUI parameters, as given; configure() checks and converts them
         self.port_string: str = ""
         self.mode: str = "Voltage DC"
-        self.nplc: float = 1.0
+        self.nplc_label: str = "Fastest (0.01)"
         self.display: str = "On"
         self.temperature_unit: str = "°C"
+
+        self.nplc: float = 0.01
 
         # measured value
         self.value_measured: float = float("nan")
@@ -124,11 +138,11 @@ class Device(EmptyDevice):
         mode = parameters.get("Mode", "Voltage DC")
 
         new_parameters: dict[str, Any] = {
-            "Mode": list(self.modes.keys()),
+            "Mode": list(MODES),
         }
 
-        if mode in self.nplc_modes:
-            new_parameters["NPLC"] = list(self.nplc_types.keys())
+        if mode in NPLC_MODES:
+            new_parameters["NPLC"] = list(NPLC_TYPES)
 
         new_parameters.update(
             {
@@ -138,7 +152,7 @@ class Device(EmptyDevice):
         )
 
         if mode == "Temperature":
-            new_parameters["Temperature unit"] = self.temperature_units
+            new_parameters["Temperature unit"] = list(TEMPERATURE_UNITS)
 
         return new_parameters
 
@@ -146,17 +160,16 @@ class Device(EmptyDevice):
         """Store the GUI parameters selected by the user and update the returned variables."""
         self.port_string = parameters.get("Port", "")
         self.mode = parameters.get("Mode", "Voltage DC")
-        if self.mode in self.nplc_modes:
-            self.nplc = self.nplc_types.get(parameters.get("NPLC", "Medium (1.0)"), 1.0)
+        self.nplc_label = parameters.get("NPLC", "Fastest (0.01)")
         self.display = parameters.get("Display", "On")
+        self.temperature_unit = parameters.get("Temperature unit", "°C")
 
         self.variables = [self.mode]
 
         if self.mode == "Temperature":
-            self.temperature_unit = parameters.get("Temperature unit", "°C")
             self.units = [self.temperature_unit]
         else:
-            self.units = [self.mode_units[self.mode]]
+            self.units = [MODE_UNITS.get(self.mode, "")]
 
         self.plottype = [True]
         self.savetype = [True]
@@ -177,7 +190,24 @@ class Device(EmptyDevice):
         self.set_beeper(True)
 
     def configure(self) -> None:
-        """Configure the measurement function and the trigger."""
+        """Check the GUI values, then configure the measurement function and the trigger."""
+        if self.mode not in MODES:
+            msg = f"Mode '{self.mode}' is not supported. Choose one of {', '.join(MODES)}."
+            raise ValueError(msg)
+
+        if self.mode in NPLC_MODES:
+            if self.nplc_label not in NPLC_TYPES:
+                msg = f"NPLC '{self.nplc_label}' is not supported. Choose one of {', '.join(NPLC_TYPES)}."
+                raise ValueError(msg)
+            self.nplc = NPLC_TYPES[self.nplc_label]
+
+        if self.mode == "Temperature" and self.temperature_unit not in TEMPERATURE_UNITS:
+            msg = (
+                f"Temperature unit '{self.temperature_unit}' is not supported. "
+                f"Choose one of {', '.join(TEMPERATURE_UNITS)}."
+            )
+            raise ValueError(msg)
+
         self.configure_mode()
 
         if self.display == "Off":
@@ -207,63 +237,79 @@ class Device(EmptyDevice):
         """Return the measured value."""
         return [self.value_measured]
 
-    def configure_mode(self) -> None:
-        """Set the measurement function including its temperature unit, integration time, and range."""
-        self.set_function(self.modes[self.mode])
+    # ------------------------------------------------------------------------------------------------------------------
+    # Communication commands
 
-        if self.mode == "Temperature":
-            self.set_temperature_unit(self.temperature_unit.replace("°", ""))
-
-        if self.mode in self.nplc_modes:
-            self.set_nplc(self.modes[self.mode], self.nplc)
-
-        if self.mode in self.autorange_modes:
-            self.set_autorange(self.modes[self.mode], True)
-
-        self.device_communication[self.port_string]["mode"] = self.mode
-
-    """ here, communication commands are wrapped into python convenience functions """
-
+    @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Return the identification string of the instrument."""
         return str(self.port.query("*IDN?"))
 
+    @command
     def reset(self) -> None:
-        """Reset the instrument to its default settings."""
+        """Reset the instrument to its default settings (*RST)."""
         self.port.write("*RST")
 
+    @command
     def clear_status(self) -> None:
-        """Clear the status registers and the error queue."""
+        """Clear the status registers and the error queue (*CLS)."""
         self.port.write("*CLS")
 
-    def set_beeper(self, state: bool) -> None:
+    @command
+    def set_beeper(self, beeper: bool) -> None:
         """Switch the beeper on or off."""
-        self.port.write(f"SYST:BEEP:STAT {'ON' if state else 'OFF'}")
+        self.port.write(f"SYST:BEEP:STAT {'ON' if beeper else 'OFF'}")
 
-    def set_display(self, state: bool) -> None:
+    @command
+    def set_display(self, display: bool) -> None:
         """Switch the front panel display on or off."""
-        self.port.write(f":DISP:ENAB {'ON' if state else 'OFF'}")
+        self.port.write(f":DISP:ENAB {'ON' if display else 'OFF'}")
 
-    def set_function(self, function: str) -> None:
-        """Set the measurement function, e.g. 'VOLT:DC'."""
+    @command
+    def set_function(self, function: ScpiFunction) -> None:
+        """Set the measurement function."""
         self.port.write(f':SENS:FUNC "{function}"')
 
-    def set_temperature_unit(self, unit: str) -> None:
-        """Set the temperature unit, i.e. 'C', 'K', or 'F'."""
-        self.port.write(f":UNIT:TEMP {unit}")
+    @command
+    def set_temperature_unit(self, temperature_unit: TemperatureUnit) -> None:
+        """Set the unit of the temperature readings: C, K, or F."""
+        self.port.write(f":UNIT:TEMP {temperature_unit}")
 
-    def set_nplc(self, function: str, nplc: float) -> None:
-        """Set the integration time in number of power line cycles for the given function."""
+    @command
+    def set_nplc(self, function: NplcFunction, nplc: Nplc) -> None:
+        """Set the integration time of a function in number of power line cycles."""
         self.port.write(f":SENS:{function}:NPLC {nplc}")
 
-    def set_autorange(self, function: str, state: bool) -> None:
-        """Switch auto range on or off for the given function."""
-        self.port.write(f":SENS:{function}:RANG:AUTO {'ON' if state else 'OFF'}")
+    @command
+    def set_autorange(self, function: RangeFunction, autorange: bool) -> None:
+        """Switch the auto range of a function on or off."""
+        self.port.write(f":SENS:{function}:RANG:AUTO {'ON' if autorange else 'OFF'}")
 
-    def set_continuous_initiation(self, state: bool) -> None:
-        """Switch continuous initiation of the trigger model on or off."""
-        self.port.write(f"INIT:CONT {'ON' if state else 'OFF'}")
+    @command
+    def set_continuous_initiation(self, continuous_initiation: bool) -> None:
+        """Switch the continuous initiation of the trigger model on or off; READ? needs it off."""
+        self.port.write(f"INIT:CONT {'ON' if continuous_initiation else 'OFF'}")
 
+    @command(returns=("reading",))
     def read_value(self) -> float:
-        """Trigger a single measurement and return the reading."""
+        """Trigger a single measurement and return the reading in the unit of the selected function."""
         return float(self.port.query("READ?"))
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Helpers
+
+    def configure_mode(self) -> None:
+        """Set the measurement function including its temperature unit, integration time, and range."""
+        function = MODES[self.mode]
+        self.set_function(function)
+
+        if self.mode == "Temperature":
+            self.set_temperature_unit(TEMPERATURE_UNITS[self.temperature_unit])
+
+        if self.mode in NPLC_MODES:
+            self.set_nplc(function, self.nplc)
+
+        if self.mode in AUTORANGE_MODES:
+            self.set_autorange(function, True)
+
+        self.device_communication[self.port_string]["mode"] = self.mode
