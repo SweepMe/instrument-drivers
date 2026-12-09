@@ -55,10 +55,22 @@ LIGHT_ON_AT_SEPARATION: dict[str, bool | None] = {"As is": None, "On": True, "Of
 
 END_POSITIONS: list[str] = ["None", "Home", "Center"]
 
+# Auto: move the SiPh positioners if the station has them, Off: never move them
+SIPH_MODES: list[str] = ["Auto", "Off"]
+
+# The SiPh positioners lifted to separation height before the chuck moves to the next die
+SIPH_POSITIONERS: tuple[str, ...] = ("West", "East")
+
+# Error codes (SENTIO Remote Commands REV2.1 and REV3.0) that say a station does not know a siph command or
+# positioner: 3 CommandHandlerNotFound, 4 InvalidCommand, 6 InvalidParameter, 13 NotSupported.
+# SENTIO has no command that tells whether the SiPh option is installed, so the first move finds it out.
+# A SiPh failure such as 301 SiPhMoveSeparationFail is not among them: the fiber may still be down.
+SIPH_NOT_AVAILABLE_CODES: tuple[int, ...] = (3, 4, 6, 13)
+
 # TCP port of the SENTIO remote interface if the Port field gives no port
 DEFAULT_SOCKET_PORT = 35555
 
-# SiPH positioner the command acts on, e.g. "West" or "East"
+# SiPh positioner the command acts on, e.g. "West" or "East"
 Positioner = Annotated[str, Selector()]
 
 
@@ -90,7 +102,11 @@ class Device(EmptyDevice):
         self.port_string: str = ""
         self.light_at_contact: str = "As is"
         self.light_at_separation: str = "As is"
+        self.siph_mode: str = "Auto"
         self.end_position: str = "None"
+
+        # per SiPh positioner: None = not tried yet in this run, True = moved, False = not available at this station
+        self.siph_available: dict[str, bool | None] = {}
 
         self.light_off_at_contact: bool | None = None
         self.light_on_at_separation: bool | None = None
@@ -109,6 +125,7 @@ class Device(EmptyDevice):
         return {
             "Light at contact": ["As is", "On", "Off"],
             "Light at separation": ["As is", "On", "Off"],
+            "SiPh positioners": list(SIPH_MODES),
             "": None,
             "End position": list(END_POSITIONS),
         }
@@ -119,6 +136,8 @@ class Device(EmptyDevice):
         self.port_string = parameters.get("Port", "")
         self.light_at_contact = parameters.get("Light at contact", "As is")
         self.light_at_separation = parameters.get("Light at separation", "As is")
+        # sequences saved before this field existed keep the former behavior
+        self.siph_mode = parameters.get("SiPh positioners", "Auto")
         self.end_position = parameters.get("End position", "None")
 
         # TCPIP and GPIB resources use the port manager, anything else is a socket address of SENTIO
@@ -179,9 +198,16 @@ class Device(EmptyDevice):
             raise ValueError(msg)
         self.light_on_at_separation = LIGHT_ON_AT_SEPARATION[self.light_at_separation]
 
+        if self.siph_mode not in SIPH_MODES:
+            msg = f"SiPh positioners '{self.siph_mode}' is unknown. Choose one of {SIPH_MODES}."
+            raise ValueError(msg)
+
         if self.end_position not in END_POSITIONS:
             msg = f"End position '{self.end_position}' is unknown. Choose one of {END_POSITIONS}."
             raise ValueError(msg)
+
+        # a station can be changed between runs, so the SiPh positioners are found again in each run
+        self.siph_available = dict.fromkeys(SIPH_POSITIONERS)
 
         self.move_chuck_separation()
 
@@ -215,8 +241,7 @@ class Device(EmptyDevice):
         subsite = self.sweepvalues.get("Subsite")
         self.subsite_index = None if subsite is None else int(subsite)
 
-        self.move_siph_separation("West")
-        self.move_siph_separation("East")
+        self._move_siph_separation()
         self.move_chuck_separation()
 
         # moving to new die and subsite
@@ -322,7 +347,7 @@ class Device(EmptyDevice):
 
     @command
     def move_siph_separation(self, positioner: Positioner) -> None:
-        """Move a SiPH positioner to its separation height."""
+        """Move a SiPh positioner to its separation height."""
         self._sentio().siph_move_separation(positioner)
 
     @command
@@ -336,6 +361,37 @@ class Device(EmptyDevice):
         self._sentio().light_on_at_separation(light_on_at_separation)
 
     # --- Helpers ---
+
+    def _move_siph_separation(self) -> None:
+        """Lift the SiPh positioners to separation height, if the station has them.
+
+        Stations without the Silicon Photonics option do not know the siph commands. Whether a positioner is
+        available is found out by its first move in a run: an answer saying that the command or positioner does not
+        exist marks it as not available, and it is skipped from then on. Any other error, or any error after a
+        positioner has moved once, is raised, as the chuck must not move while a fiber might still be down.
+        """
+        if self.siph_mode == "Off":
+            return
+
+        for positioner in SIPH_POSITIONERS:
+            available = self.siph_available.get(positioner)
+            if available is False:
+                continue
+            try:
+                self.move_siph_separation(positioner)
+            except sentio.SentioError as error:
+                if available is None and error.code in SIPH_NOT_AVAILABLE_CODES:
+                    self.siph_available[positioner] = False
+                    debug(f"MPI SENTIO: no SiPh positioner '{positioner}' at this station, moves skipped ({error})")
+                    continue
+                if available is None:
+                    msg = (
+                        f"{error} - the first move of SiPh positioner '{positioner}' failed. If this station has no "
+                        "SiPh positioners, set 'SiPh positioners' to 'Off'."
+                    )
+                    raise sentio.SentioError(error.code, msg) from error
+                raise
+            self.siph_available[positioner] = True
 
     def _sentio(self) -> sentio.MPISentioProber:
         """Return the SENTIO client created in connect()."""
