@@ -29,27 +29,25 @@
 # * Module: Switch
 # * Instrument: Keysight 8159xx
 
+"""SweepMe! driver for the Keysight 8159xx optical switch modules."""
+
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Annotated, Any
 
+from pysweepme.commands import Selector, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+# What the communication commands take: the slot of the module in the mainframe and the switch of a dual module
+Slot = Annotated[int, Selector()]
+Channel = Annotated[int, Selector()]
 
 
 class Device(EmptyDevice):
-    """Driver for the Keysight 8159xx."""
+    """Driver for the Keysight 8159xx.
 
-    description = """Driver for the Keysight 8159xx. Can be implemented in Agilent 816x Lightwave Measurement System.
-
-    Also supports The discontinued 81591A, 81591S, 81592A, 81592S, 81594A, 81594S, and 81595A, 81595S
-
-    Choose the slot where your module is installed in the device.
-    Select the channel of your module in case its a dual device.
-    Set the left and right port as colon separated string, e.g. "A:1" for port A and port 1. Use semicolon to set
-    multiple routes, e.g. "A:1;B:2" for port A and port 1 and port B and port 2.
-    If you want to set the route before the measurement starts (e.g. in configure), use the "Route" GUI parameter.
-    Using the "Route" sweep mode, the route will be set in "apply" according to the sweep value.
+    The user documentation is in doc/description.md.
     """
 
     def __init__(self) -> None:
@@ -70,6 +68,8 @@ class Device(EmptyDevice):
         self.port_types = ["GPIB", "COM", "TCPIP"]
 
         # Measurement parameters
+        self.gui_parameters: dict[str, Any] = {}
+        """Parameters as received from the graphical user interface, never converted in place."""
         self.channel: int = 1
         self.slot: int = 1
         self.sweep_mode: str = "None"
@@ -79,6 +79,7 @@ class Device(EmptyDevice):
 
     def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
         """Determine the new GUI parameters of the driver depending on the current parameters."""
+        del parameters
         return {
             "Channel": "1",
             "Slot": "1",
@@ -88,27 +89,28 @@ class Device(EmptyDevice):
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Apply the parameters received from the SweepMe GUI or the pysweepme instance to the driver instance."""
+        self.gui_parameters = parameters
         self.port_string = parameters.get("Port", "")
-        self.channel = parameters.get("Channel", "")
-        self.slot = parameters.get("Slot", "")
         self.sweep_mode = parameters.get("SweepMode", "None")
         self.route = parameters.get("Route", "")
 
     def configure(self) -> None:
         """Configure the device. This function is called every time the device is used in the sequencer."""
+        slot = self.gui_parameters.get("Slot", "")
         try:
-            self.slot = int(self.slot)
+            self.slot = int(slot)
         except ValueError as e:
-            msg = f"Slot must be an integer, got '{self.slot}'."
+            msg = f"Slot must be an integer, got '{slot}'."
             raise ValueError(msg) from e
 
+        channel = self.gui_parameters.get("Channel", "")
         try:
-            self.channel = int(self.channel)
+            self.channel = int(channel)
         except ValueError as e:
-            msg = f"Channel must be an integer, got '{self.channel}'."
+            msg = f"Channel must be an integer, got '{channel}'."
             raise ValueError(msg) from e
 
-        self.available_left_ports, self.available_right_ports = self.get_available_ports()
+        self.available_left_ports, self.available_right_ports = self.get_available_ports(self.slot, self.channel)
         # Apply initial route if set in GUI
         if self.route:
             self.apply_route_string(self.route)
@@ -120,13 +122,9 @@ class Device(EmptyDevice):
 
     def call(self) -> str:
         """Return the measurement results. Must return as many values as defined in self.variables."""
-        return self.get_route()
+        return self.get_route(self.slot, self.channel)
 
-    # Wrapper Functions
-
-    def get_identification(self) -> str:
-        """Return the identification string of the device."""
-        return self.port.query("*IDN?")
+    # Functions that are used by the semantic functions start here
 
     def apply_route_string(self, route_string: str) -> None:
         """Apply a route string to the device.
@@ -150,25 +148,35 @@ class Device(EmptyDevice):
                 msg = f"Right port '{right_port}' is not available. Available ports: {self.available_right_ports}"
                 raise ValueError(msg)
 
-            self.set_route(left_port, right_port)
+            # A route that is already set is not sent again
+            current_route = self.get_route(self.slot, self.channel).strip()
+            if current_route != f"{left_port},{right_port}":
+                self.set_route(self.slot, self.channel, left_port, right_port)
             self.wait_for_completion()
 
     def wait_for_completion(self) -> None:
         """Wait for the device to complete the current operation."""
         while not self.is_run_stopped():
-            status = self.port.query("*OPC?")
-            if status.strip() == "1":
+            if self.is_operation_complete():
                 break
 
             time.sleep(0.05)
 
-    def set_route(self, left_port: str, right_port: str) -> None:
-        """Set the route for the device.
+    # Communication commands start here
 
-        Args:
-            left_port (str): The left port, must be a single alphabetic character.
-            right_port (str): The right port, must be a single digit.
-        """
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return the identification string of the device."""
+        return self.port.query("*IDN?")
+
+    @command(returns=("operation_complete",), reads="state")
+    def is_operation_complete(self) -> bool:
+        """Return whether all pending operations are complete (*OPC?)."""
+        return self.port.query("*OPC?").strip() == "1"
+
+    @command
+    def set_route(self, slot: Slot, channel: Channel, left_port: str, right_port: str) -> None:
+        """Connect a left port (a letter, e.g. A) with a right port (a digit, e.g. 1)."""
         if len(left_port) != 1 or not left_port.isalpha():
             msg = f"Left port must be a single alphabetic character, got '{left_port}'."
             raise ValueError(msg)
@@ -177,20 +185,17 @@ class Device(EmptyDevice):
             msg = f"Right port must be a single digit, got '{right_port}'."
             raise ValueError(msg)
 
-        current_route = self.get_route().strip()
-        if current_route == f"{left_port},{right_port}":
-            return
+        self.port.write(f":ROUT{slot}:CHAN{channel} {left_port},{right_port}")
 
-        command = f":ROUT{self.slot}:CHAN{self.channel} {left_port},{right_port}"
-        self.port.write(command)
+    @command(returns=("route",), reads="setpoint")
+    def get_route(self, slot: Slot, channel: Channel) -> str:
+        """Get the current route as 'LeftPort,RightPort', e.g. 'A,1'."""
+        return self.port.query(f":ROUT{slot}:CHAN{channel}?")
 
-    def get_route(self) -> str:
-        """Get the current route of the device."""
-        return self.port.query(f":ROUT{self.slot}:CHAN{self.channel}?")
-
-    def get_available_ports(self) -> tuple[list[str], list[str]]:
-        """Returns the available ports for left and right for the device."""
-        response = self.port.query(f":ROUT{self.slot}:CHAN{self.channel}:CONF?")
+    @command(returns=("left_ports", "right_ports"), reads="state")
+    def get_available_ports(self, slot: Slot, channel: Channel) -> tuple[list[str], list[str]]:
+        """Return the available left ports and right ports of the module."""
+        response = self.port.query(f":ROUT{slot}:CHAN{channel}:CONF?")
         left_port_limits, right_port_limits = response.split(";")
 
         left_port_min, left_port_max = left_port_limits.split(",")
