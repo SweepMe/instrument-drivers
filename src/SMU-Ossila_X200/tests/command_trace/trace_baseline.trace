@@ -1,0 +1,75 @@
+# driver: SMU-Ossila_X200
+# parameter: SweepMode = 'Voltage in V'
+# parameter: Channel = 'SMU1'
+# parameter: Compliance = 0.001
+# parameter: Average = 4
+# parameter: Speed = '256'
+# parameter: Range = 'Auto'
+# parameter: ADC 2x Mode = False
+# parameter: High impedance mode = False
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: Configuration = ''
+# parameter: RouteOut = ''
+# parameter: RangeVoltage = ''
+# parameter: 4wire = False
+# parameter: SkipCompliance = False
+# parameter: PostProcessingResistance = False
+# parameter: PostProcessingConductance = False
+# parameter: PostProcessingPower = False
+# parameter: ShowPulse = False
+# parameter: CheckPulse = False
+# parameter: PulseCount = '1'
+# parameter: PulseOffLevel = '0'
+# parameter: PulseOnTime = '200e-6'
+# parameter: PulseOffTime = '200e-3'
+# parameter: PulsePeriod = '1e-3'
+# parameter: PulseDelay = '0.0'
+# parameter: PulseRiseTime = '100e-9'
+# parameter: PulseFallTime = '100e-9'
+# parameter: PulseImpedance = '200e-3'
+# parameter: PulseMeasStart = 50
+# parameter: PulseMeasTime = 30
+# parameter: ListSweepCheck = False
+# parameter: ListSweepType = 'Sweep'
+# parameter: ListSweepStart = ''
+# parameter: ListSweepEnd = ''
+# parameter: ListSweepStepPointsValue = ''
+# parameter: ListSweepHoldtime = ''
+# parameter: ListSweepDelaytime = ''
+# parameter: ListSweepStepPointsType = 'Step width'
+# parameter: ListSweepDual = False
+# parameter: ListSweepCustomValues = ''
+# parameter: Port = 'COM99'
+# parameter: Device = 'SMU-Ossila_X200'
+parameters	O	variables=['Voltage', 'Current']
+parameters	O	units=['V', 'A']
+configure	W	smu1 set filter 4
+configure	W	smu1 set osr 2
+configure	W	smu1 set range 1
+configure	W	smu1 get range
+configure	R	1
+configure	W	smu1 set limiti 0.001
+configure	W	smu1 set hiz 0
+poweron	W	smu1 set enabled 1
+p1.apply	W	smu1 set voltage 0.5
+p1.apply	W	smu1 get error
+p1.apply	R	false
+p1.call	W	smu1 measure 1
+p1.call	R	[0.5,0.01]
+p1.call	W	smu1 set range 2
+p1.call	W	smu1 get range
+p1.call	R	1
+p1.call	W	smu1 measure 1
+p1.call	R	[0.5,0.01]
+p1.call	V	[0.5, 0.01]
+p2.apply	W	smu1 set voltage 1.0
+p2.apply	W	smu1 get error
+p2.apply	R	false
+p2.call	W	smu1 measure 1
+p2.call	R	[0.5,0.01]
+p2.call	V	[0.5, 0.01]
+poweroff	W	smu1 set enabled 0
