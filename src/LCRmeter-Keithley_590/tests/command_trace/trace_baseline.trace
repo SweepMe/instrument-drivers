@@ -6,7 +6,7 @@
 # parameter: Frequency = '1e8'
 # parameter: MyCrazyParameter = True
 # parameter: Integration = '18 /s'
-# parameter: Range = 'Auto'
+# parameter: Range = '200pF'
 # parameter: Trigger = 'One-shot, talk'
 # parameter: Label = ''
 # parameter: Comment = ''
@@ -50,20 +50,22 @@ parameters	O	variables=['Capacitance', 'Conductance', 'Voltage bias']
 parameters	O	units=['F', 'S', 'V']
 initialize	W	RENX
 configure	W	F0X
-configure	W	R0X
-configure	W	Z1X
+configure	W	R3X
+configure	W	Z0X
 configure	W	TT0,0X
 configure	W	SS2X
 configure	W	G0X
-p1.apply	W	V,,,0.5,1X
+configure	W	W0X
+configure	W	V0.0,,,0.0,1X
+configure	W	N1X
+p1.apply	W	V0.5,,,0.5,1X
 p1.measure	W	T0,0X
 p1.measure	W	B0X
-p1.measure	R	NCPC+1.2345E-12,+2.3456E-09,+5.0000E-01
+p1.measure	R	NTPK+1.2345E-12,+2.3456E-09,+5.0000E-01
 p1.call	V	[1.2345e-12, 2.3456e-09, 0.5]
-p2.apply	W	V,,,-1.25,1X
+p2.apply	W	V-1.25,,,-1.25,1X
 p2.measure	W	T0,0X
 p2.measure	W	B0X
-p2.measure	R	NCPC+1.2345E-12,+2.3456E-09,+5.0000E-01
+p2.measure	R	NTPK+1.2345E-12,+2.3456E-09,+5.0000E-01
 p2.call	V	[1.2345e-12, 2.3456e-09, 0.5]
 unconfigure	W	N0X
-unconfigure	W	Z0X
