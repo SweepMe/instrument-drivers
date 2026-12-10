@@ -1,0 +1,35 @@
+# driver: Switch-Keysight_N773xA
+# parameter: SweepMode = 'Output port'
+# parameter: Slot = '1'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SweepValue = 'SweepEditor'
+# parameter: SweepEditor = None
+# parameter: SweepBox = None
+# parameter: Configuration = ''
+# parameter: Port = 'GPIB0::20::INSTR'
+# parameter: Device = 'Switch-Keysight_N773xA'
+parameters	O	variables=['Route']
+parameters	O	units=['']
+port	P	timeout=5
+initialize	W	*CLS
+configure	W	:ROUTe1:CONFig?
+configure	R	A,A;1,4
+p1.apply	W	:ROUTe1 A,2
+p1.apply	W	:SYSTem:ERRor?
+p1.apply	R	0,"No error"
+p1.apply	W	:ROUTe1?
+p1.apply	R	A,2
+p1.measure	W	:ROUTe1?
+p1.measure	R	A,2
+p1.call	V	['A,2']
+p2.apply	W	:ROUTe1 A,4
+p2.apply	W	:SYSTem:ERRor?
+p2.apply	R	0,"No error"
+p2.apply	W	:ROUTe1?
+p2.apply	R	A,4
+p2.measure	W	:ROUTe1?
+p2.measure	R	A,4
+p2.call	V	['A,4']
