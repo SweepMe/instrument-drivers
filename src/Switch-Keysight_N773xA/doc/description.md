@@ -78,3 +78,5 @@ Keysight 816x instruments and is ignored by the N77xx series, which addresses ea
 - The available right ports are read from the instrument with `:ROUTe[n]:CONFig?` when the driver is used in
   the sequencer, e.g. `A,A;1,4` for a 1x4 switch. A sweep value outside this range stops the run with an error.
 - The sweep value must be a whole number. A value such as `2.7` stops the run with an error.
+- On modules with two 1x2 switches, only switch 1 can be reached, because the driver does not send the
+  channel node `:CHANnel[m]`.
