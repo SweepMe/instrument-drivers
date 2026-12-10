@@ -32,6 +32,11 @@ every point the driver separates the chuck, steps to the die and subsite, and mo
   leaves the SENTIO setting unchanged.
 - **Light at separation**: `On` switches the light on when the chuck reaches separation height, `Off` does not,
   `As is` leaves the SENTIO setting unchanged.
+- **SiPh positioners**: `Auto` moves the SiPh positioners `West` and `East` to separation height before every die,
+  on stations that have them; `Off` never moves them. In `Auto` the first move of each positioner in a run finds
+  out whether the station has it: if SENTIO answers that the command or positioner is unknown, its moves are
+  skipped for the rest of the run. Any other error of the first move stops the run; set `Off` then if the station
+  has no SiPh positioners.
 - **End position**: where the chuck moves after the sequence, after it is separated: `None` (stays), `Home` or
   `Center`.
 
@@ -47,7 +52,6 @@ every point the driver separates the chuck, steps to the die and subsite, and mo
 ## Known limitations
 
 - Wafers are not handled: the wafer table stays empty and the driver does not load or unload wafers.
-- Before every die, the driver moves the SiPH positioners `West` and `East` to separation height.
 - The driver separates the chuck in `apply()` before each step, not in `signout()`.
 - The driver offers no `step_to_die`, `step_to_subsite`, `contact` or `separate` for the right-click menu and the
   buttons of the wafer map.
