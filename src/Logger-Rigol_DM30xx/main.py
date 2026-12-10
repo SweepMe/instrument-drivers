@@ -155,8 +155,8 @@ OVERLOAD = 9e15
 NUMBER = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
 
 # The fields of the *IDN? answer, in order (IEEE 488.2)
-IdentificationKey = Literal["manufacturer", "model", "serial", "firmware"]
-IDENTIFICATION_KEYS: tuple[IdentificationKey, ...] = ("manufacturer", "model", "serial", "firmware")
+IdentificationKey = Literal["manufacturer", "model", "serial_number", "firmware_version"]
+IDENTIFICATION_KEYS: tuple[IdentificationKey, ...] = ("manufacturer", "model", "serial_number", "firmware_version")
 
 
 def _is_on(answer: str) -> bool:

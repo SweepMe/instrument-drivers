@@ -58,8 +58,8 @@ single trigger, reading hold), the beeper, the command set, the error queue and 
 where the instrument has a query.
 
 `get_identification` returns the answer to `*IDN?`; `get_device_info` returns the same split into manufacturer, model,
-serial number and firmware version (keys `manufacturer`, `model`, `serial`, `firmware`). The DM3058 reports no
-calibration date.
+serial number and firmware version (keys `manufacturer`, `model`, `serial_number`, `firmware_version`). The DM3058
+reports no calibration record, so `calibration` is left out.
 
 ---
 
