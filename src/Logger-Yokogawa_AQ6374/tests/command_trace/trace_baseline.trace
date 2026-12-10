@@ -1,0 +1,48 @@
+# driver: Logger-Yokogawa_AQ6374
+# parameter: Active trace = 'TRA'
+# parameter: Start wavelength in nm = '1545.0'
+# parameter: Stop wavelength in nm = '1565.0'
+# parameter: Resolution in nm = '0.1'
+# parameter: Sensitivity = 'HIGH1'
+# parameter: Analysis = 'SMSR'
+# parameter: Label = ''
+# parameter: Comment = ''
+# parameter: Parameters = None
+# parameter: Channel = ''
+# parameter: SMSR mode = 'SMSR3'
+# parameter: Port = 'GPIB0::1::INSTR'
+# parameter: Device = 'Logger-Yokogawa_AQ6374'
+parameters	O	variables=['Wavelength', 'Intensity', 'Marker wavelength', 'Marker level', 'Peak wavelength', 'Peak level', '2nd peak wavelength L', '2nd peak level L', ... 14 items, sha256 c30b695613a6]
+parameters	O	units=['m', 'dBm', 'm', 'dBm', 'm', 'dBm', 'm', 'dB', ... 14 items, sha256 fbe108654f10]
+port	P	timeout=20
+initialize	W	*RST
+initialize	W	CFORM1
+initialize	W	*CLS
+initialize	W	:FORMat:DATA ASCii
+configure	W	:TRACe:ACTive TRA
+configure	W	:SENSe:WAVelength:STARt 1545.0NM
+configure	W	:SENSe:WAVelength:STOP 1565.0NM
+configure	W	:SENSe:BANDwidth:RESolution 0.1NM
+configure	W	:SENSe:SENSe HIGH1
+configure	W	:SENSe:SWEep:POINts:AUTO ON
+configure	W	:INITiate:SMODe 1
+configure	W	:CALCulate:MARKer:AUTO ON
+configure	W	:CALCulate:CATegory SMSR
+configure	W	:CALCulate:PARameter:CATegory:SMSR:MODE SMSR3
+p1.measure	W	*CLS
+p1.measure	W	:INITiate
+p1.request_result	W	:STATus:OPERation:EVENt?
+p1.request_result	R	1
+p1.request_result	W	:TRACe:X? TRA
+p1.request_result	R	+1.54500000E-006,+1.55500000E-006,+1.56500000E-006
+p1.request_result	W	:TRACe:Y? TRA
+p1.request_result	R	-60.000,-10.000,-60.000
+p1.request_result	W	:CALCulate:MARKer:MAXimum
+p1.request_result	W	:CALCulate:MARKer:X? 0
+p1.request_result	R	+1.55500000E-006
+p1.request_result	W	:CALCulate:MARKer:Y? 0
+p1.request_result	R	-10.000
+p1.request_result	W	:CALCulate
+p1.request_result	W	:CALCulate:DATA?
+p1.request_result	R	+1.55500000E-006,-10.000,+1.55300000E-006,-45.000,-2.00000000E-009,35.000,+1.55700000E-006,-47.000,+2.00000000E-009,37.000
+p1.call	V	[array(shape=(3,), [1.545e-06, 1.555e-06, 1.565e-06]), array(shape=(3,), [-60, -10, -60]), 1.555e-06, -10, 1.555e-06, -10, 1.553e-06, -45, -2e-09, 35, 1.557e-06, -47, 2e-09, 37]
