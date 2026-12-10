@@ -44,58 +44,48 @@ BiasVoltage = Annotated[Volts, Range(-20.0, 20.0)]
 Averaging = Annotated[int, Range(1, 1350)]
 
 FrequencyLabel = Literal["100kHz", "1MHz"]
-MeasurementRange = Literal[
-    "Auto",
-    "2pF/2uS",
-    "20pF/20uS",
-    "200pF/200uS",
-    "2nF",
-    "R1 x 10",
-    "R2 x 10",
-    "R3 x 10",
-    "R4 x 10",
-    "Auto off",
-    "20pF/200uS",
-    "200pF/2mS",
-    "2nF/20mS",
-]
+MeasurementRange = Literal["Auto", "2pF", "20pF", "200pF", "2nF", "20nF"]
 ReadingRate = Literal["1000 /s", "75 /s", "18 /s", "10 /s", "1 /s"]
+BiasWaveform = Literal["DC", "Single staircase", "Dual staircase", "Pulse", "External 200V", "External 20V"]
 TriggerMode = Literal["One-shot, talk"]
 
-# Options of the GUI field Range; only the keys are used. Only "Auto" and, at 100 kHz, "2nF" are also keys of the range
-# tables below, so every other option stops the run in configure (see doc/description.md, Known limitations).
-RANGE_OPTIONS: dict[str, str] = {
-    "Auto": "R0",
-    "2pF": "2pF",  # only for 100kHz
-    "20pF": "20pF",
-    "200pF": "200pF",
-    "2nF": "2nF",
-    "20nF": "20nF",
-}
+# Options of the GUI field Range, named after the capacitance range
+RANGE_OPTIONS: tuple[str, ...] = ("Auto", "2pF", "20pF", "200pF", "2nF", "20nF")
 
-# Range label -> range command, per measurement frequency
+# Range label -> range command, per measurement frequency (manual 4.9.3). The conductance range follows the
+# capacitance range: at 100 kHz 2pF/2uS to 2nF/2mS, at 1 MHz 20pF/200uS to 2nF/20mS. 20nF at 100 kHz is the 2nF range
+# with the X10 attenuator (R8), which needs the Model 5904 input adapter. At 1 MHz R1 and R2 are both the 20pF range,
+# and neither 2pF nor the X10 ranges exist.
 RANGES: dict[str, dict[str, str]] = {
     "100kHz": {
         "Auto": "R0",
-        "2pF/2uS": "R1",
-        "20pF/20uS": "R2",
-        "200pF/200uS": "R3",
+        "2pF": "R1",
+        "20pF": "R2",
+        "200pF": "R3",
         "2nF": "R4",
-        "R1 x 10": "R5",
-        "R2 x 10": "R6",
-        "R3 x 10": "R7",
-        "R4 x 10": "R8",
-        "Auto off": "R9",
+        "20nF": "R8",
     },
     "1MHz": {
         "Auto": "R0",
-        "20pF/200uS": "R1",
-        # "20pF/200uS": "R2",  # doubled?
-        "200pF/2mS": "R3",
-        "2nF/20mS": "R4",
-        "Auto off": "R9",
+        "20pF": "R2",
+        "200pF": "R3",
+        "2nF": "R4",
     },
 }
+
+# Bias waveform label -> waveform number of the W command (manual 4.9.7)
+BIAS_WAVEFORMS: dict[str, int] = {
+    "DC": 0,
+    "Single staircase": 1,
+    "Dual staircase": 2,
+    "Pulse": 3,
+    "External 200V": 4,
+    "External 20V": 5,
+}
+
+# The option of the GUI field ValueTypeBias, and the SweepMode that sweeps the bias voltage
+BIAS_TYPE_VOLTAGE = "Voltage bias in V:"
+SWEEPMODE_VOLTAGE = "Voltage bias in V"
 
 # Trigger label -> trigger command. Only the first mode is tested and used; the others are kept for reference:
 # "Sweep, talk": "T0,1", "One-shot, GET": "T1,0", "Sweep, GET": "T1,1", "One-shot, X": "T2,0", "Sweep, X": "T2,1",
@@ -136,7 +126,7 @@ class Device(EmptyDevice):
 
         # GUI parameters, as given; configure() converts and checks them
         self.sweepmode: str = "None"
-        self.bias_type: str = "Voltage bias in V:"
+        self.bias_type: str = BIAS_TYPE_VOLTAGE
         self.bias_value_input: Any = 0.0
         self.frequency_input: Any = 1e8
         self.measure_range: str = "Auto"
@@ -160,8 +150,8 @@ class Device(EmptyDevice):
         """Return the GUI fields with their defaults."""
         return {
             "Address": "15",
-            "SweepMode": ["None", "Voltage bias in V"],
-            "ValueTypeBias": ["Voltage bias in V:"],
+            "SweepMode": ["None", SWEEPMODE_VOLTAGE],
+            "ValueTypeBias": [BIAS_TYPE_VOLTAGE],
             "ValueBias": 0.0,
             "Frequency": 1e8,
             "MyCrazyParameter": True,
@@ -176,7 +166,7 @@ class Device(EmptyDevice):
         self.port_string = parameters.get("Port", "")
 
         self.sweepmode = parameters.get("SweepMode", "None")
-        self.bias_type = parameters.get("ValueTypeBias", "Voltage bias in V:")
+        self.bias_type = parameters.get("ValueTypeBias", BIAS_TYPE_VOLTAGE)
         self.bias_value_input = parameters.get("ValueBias", 0.0)
         self.frequency_input = parameters.get("Frequency", 1e8)
         self.reading_rate = parameters.get("Integration", "1000 /s")
@@ -224,7 +214,8 @@ class Device(EmptyDevice):
             raise ValueError(msg)
         self.set_range(self.measure_range)
 
-        self.set_zero_on(True)
+        # Zero correction would store the first reading, taken with the device connected, as baseline and subtract it
+        self.set_zero_on(False)
         self.set_trigger_mode_and_source(self.trigger)
         self.set_reading_rate(self.reading_rate)
 
@@ -232,19 +223,19 @@ class Device(EmptyDevice):
         # Data is always stored and transmitted in parallel form. Conversion is only done when buffer data is displayed.
         self.set_data_format()
 
-        # The option of ValueTypeBias ends with a colon, so this condition is never met (see doc/description.md)
-        if self.bias_type == "Voltage bias in V":
-            self.set_bias_on(True)
+        # Waveform and voltage first, so the bias output never shows a waveform or voltage left from an earlier run
+        if self.sweepmode == SWEEPMODE_VOLTAGE or self.bias_type == BIAS_TYPE_VOLTAGE:
+            self.set_bias_waveform("DC")
             self.set_voltage(self.bias_value, averaging=self.average)
+            self.set_bias_on(True)
 
     def unconfigure(self) -> None:
-        """Switch the bias and the zero correction off."""
+        """Switch the bias off."""
         self.set_bias_on(False)
-        self.set_zero_on(False)
 
     def apply(self) -> None:
         """Set the bias voltage when it is swept."""
-        if self.sweepmode == "Voltage bias in V":
+        if self.sweepmode == SWEEPMODE_VOLTAGE:
             self.set_voltage(float(self.value), averaging=self.average)
 
     def measure(self) -> None:
@@ -275,7 +266,7 @@ class Device(EmptyDevice):
 
     @command
     def set_range(self, measurement_range: MeasurementRange) -> None:
-        """Set the measurement range; the ranges available depend on the frequency set last."""
+        """Set the capacitance range; the ranges available depend on the frequency set last."""
         ranges = RANGES[self._frequency_set]
         if measurement_range not in ranges:
             msg = (
@@ -311,11 +302,18 @@ class Device(EmptyDevice):
 
     @command
     def set_voltage(self, voltage: BiasVoltage, averaging: Averaging = 1) -> None:
-        """Set the DC bias voltage (V,,,<voltage>,<averaging>); the smallest step is 5 mV.
+        """Set the DC bias voltage as first and default bias (V<voltage>,,,<voltage>,<averaging>).
 
-        The commas skip the start, stop and step values of a sweep waveform.
+        The DC waveform uses the first bias voltage; the empty fields keep the last bias and step voltage of a sweep
+        waveform. The voltage is sent in 1 mV steps, the instrument sets it in 5 mV steps.
         """
-        self.port.write(f"V,,,{voltage},{averaging}X")
+        voltage = round(voltage, 3)
+        self.port.write(f"V{voltage},,,{voltage},{averaging}X")
+
+    @command
+    def set_bias_waveform(self, waveform: BiasWaveform) -> None:
+        """Select the bias waveform (W<n>); its start, stop and step times stay as they are."""
+        self.port.write(f"W{BIAS_WAVEFORMS[waveform]}X")
 
     @command
     def set_bias_on(self, bias_on: bool = True) -> None:
@@ -342,6 +340,7 @@ class Device(EmptyDevice):
         """Read capacitance, conductance and DC bias voltage from the A/D converter (B0)."""
         # The answer has the format NTPK 1.23E+0, 4.56E+0, 7.89E+0; the first 4 characters are the prefix.
         answer = self.port.query("B0X").split(",")
+        self._check_prefix(answer[0][:4])
         return float(answer[0][4:]), float(answer[1]), float(answer[2])
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -360,6 +359,19 @@ class Device(EmptyDevice):
         if self.average > 1350 and self.reading_rate == "1000 /s":  # noqa: PLR2004
             msg = f"Average {self.average} is too high. Maximum is 1350 for reading rate of 1000/s."
             raise ValueError(msg)
+
+    @staticmethod
+    def _check_prefix(prefix: str) -> None:
+        """Check the data prefix of a reading (manual figure 4-6), e.g. NTPK: normal, triple, parallel, 100 kHz."""
+        if prefix[1:2] != "T":
+            msg = f"Keithley 590: reading with prefix '{prefix}' does not hold capacitance, conductance and voltage."
+            raise ValueError(msg)
+        if prefix[0] == "Z":
+            debug("Keithley 590: the reading is zeroed, a baseline is subtracted.")
+        if prefix[2:3] != "P":
+            debug(f"Keithley 590: the reading with prefix '{prefix}' uses the series model, not the parallel model.")
+        if prefix[3:4] == "D":
+            debug("Keithley 590: the test signal is disconnected, the reading is not valid.")
 
     def _set_waveform(self) -> None:
         """Set the waveform for voltage sweeps. Currently not used; the values are fixed."""
