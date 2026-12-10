@@ -54,6 +54,9 @@ WAFER_ON_CHUCK_STATUS = 3
 # the largest distance in µm between the requested and the reached subsite position
 SUBSITE_POSITION_TOLERANCE = 5
 
+# the status byte "Abnormal end of commands", with which a movement can end instead of its normal status byte
+ABNORMAL_END_STATUS = 99
+
 
 class Device(EmptyDevice):
     """Driver for the Accretech UF series wafer probers, controlled via GPIB."""
@@ -194,6 +197,9 @@ class Device(EmptyDevice):
     def unconfigure(self) -> None:
         """Separate the chuck and, unless 'Current wafer' is used, terminate the lot process."""
         self.separate()
+
+        # After the run, the chuck can be moved by hand, so step_to_subsite must find the die start position again
+        self.current_die_position = (None, None)
 
         if self.sweep_value_wafer != "Current wafer":
             if self.exception_step_during_apply != "":
@@ -353,6 +359,9 @@ class Device(EmptyDevice):
     @command(composite=True)
     def load_wafer(self, wafer: str) -> None:
         """Load the given wafer 'C<cassette>W<slot>' onto the chuck, unloading a wafer that is on the chuck."""
+        # The start position of a die on the previous wafer does not hold for the new one
+        self.current_die_position = (None, None)
+
         self.print_info()
 
         self.print_status()
@@ -379,6 +388,9 @@ class Device(EmptyDevice):
     @command(composite=True)
     def unload_wafer(self) -> None:
         """Unload the wafer on the chuck and terminate the lot process."""
+        # Without a wafer, there is no die start position
+        self.current_die_position = (None, None)
+
         self.print_info()
 
         self.print_status()
@@ -389,6 +401,62 @@ class Device(EmptyDevice):
             self.preload_wafer_from_slot(9, 99)
         else:
             self.message_box("There is no wafer on the chuck that can be unloaded.", blocking=False)
+
+    @command(composite=True)
+    def step_to_die(self, die: str) -> None:
+        """Separate the chuck, move to the die 'x,y' and remember the start position of the die.
+
+        The WaferProber module calls it for 'Step to die' of the die table and the wafer map, and apply() when the die
+        changes.
+        """
+        try:
+            die_x, die_y = (int(index) for index in die.split(","))
+        except ValueError:
+            msg = f"Die '{die}' is not given as 'x,y' with the integer x and y index of the die."
+            raise ValueError(msg) from None
+
+        # We always separate if not already the case
+        if self.is_chuck_contacted():
+            self.separate()
+
+        # Forget the start position of the previous die first, so a failed move cannot leave it behind
+        self.current_die_position = (None, None)
+
+        self.move_to_die(die_x, die_y)
+
+        # we reset the last subsite position as the position always starts at (0,0) after going to the die
+        self.last_sub = (0, 0)
+        self.last_position = (None, None)
+
+        self.last_die = die.split(",")
+        self.last_die_str = die
+
+        # once we approach a die, we save the current absolute position at the start position of the die
+        # This position is then used to navigate to the correct subsite
+        self.current_die_position = self.get_position()
+
+    @command(composite=True)
+    def step_to_subsite(self, subsite: str) -> None:
+        """Separate the chuck and move to the subsite 'A<x>,<y>', given relative to the start position of the die.
+
+        The WaferProber module calls it for 'Step to subsite' of the subsite table, and apply() when the subsite
+        changes. If the start position of the die is not known, e.g. outside a run or with 'Current die', the chuck
+        steps to the current die first.
+        """
+        new_sub = self.parse_subsite(subsite)
+
+        # We always separate if not already the case
+        if self.is_chuck_contacted():
+            self.separate()
+
+        if self.current_die_position == (None, None):
+            current_die = self.get_current_die()
+            if not current_die:
+                msg = f"There is no wafer on the chuck, so the prober cannot step to subsite '{subsite}'."
+                raise ValueError(msg)
+            self.step_to_die(current_die)
+
+        self.move_to_subsite(subsite, new_sub)
 
     # --- Communication commands ---
     # Each command wraps one method of the AccretechProber of libs/accretech_uf.py, which sends one GPIB command and,
@@ -520,12 +588,16 @@ class Device(EmptyDevice):
     @command
     def move_to_die(self, die_x: int, die_y: int) -> None:
         """Move to the die with the given x and y index (JY..X..)."""
-        self.prober.move_specified_die(die_x, die_y)
+        status_byte = self.prober.move_specified_die(die_x, die_y)
+        if status_byte == ABNORMAL_END_STATUS:
+            self.prober.raise_error(status_byte)
 
     @command(kind="run")
     def move_relative(self, x_distance: int, y_distance: int) -> None:
         """Move the chuck relative to the current position, in µm or 0.1 mil depending on the system settings (A)."""
-        self.prober.move_position(x_distance, y_distance)
+        status_byte = self.prober.move_position(x_distance, y_distance)
+        if status_byte == ABNORMAL_END_STATUS:
+            self.prober.raise_error(status_byte)
 
     @command
     def contact(self) -> None:
@@ -637,6 +709,7 @@ class Device(EmptyDevice):
         # the last one of the previous wafer
         self.last_die = None
         self.last_die_str = ""
+        self.current_die_position = (None, None)
 
     def change_die(self, die_str: str) -> None:
         """Move to the die 'x,y' if it changed and remember its start position."""
@@ -645,66 +718,66 @@ class Device(EmptyDevice):
         if die == self.last_die:
             return
 
-        # We always separate if not already the case
-        if self.is_chuck_contacted():
-            self.separate()
-
         # In any case, the die must have changed, and we need to move to it
-        self.move_to_die(int(die[0]), int(die[1]))  # die at index x,y
-
-        # once we approach a die, we save the current absolute position at the start position of the die
-        # This position is then used to navigate to the correct position
-        self.current_die_position = self.get_position()
-
-        self.last_die = die
-        self.last_die_str = die_str
-
-        # we reset the last subsite position as the position always starts at (0,0) after
-        # going to the die
-        self.last_sub = (0, 0)
-        self.last_position = (None, None)
+        self.step_to_die(die_str)
 
     def change_subsite(self, subsite_str: str) -> None:
         """Separate the chuck and move to the subsite if it is given as 'A<x>,<y>'."""
-        # We always separate if not already the case
-        if self.is_chuck_contacted():
+        if subsite_str.startswith("A"):
+            self.step_to_subsite(subsite_str)
+
+        # Any other subsite only names the measurement; the chuck stays at its position, but separated
+        elif self.is_chuck_contacted():
             self.separate()
 
-        if subsite_str.startswith("A"):
-            self.move_to_subsite(subsite_str)
+    @staticmethod
+    def parse_subsite(subsite: str) -> tuple[int, int]:
+        """Return x and y of a subsite 'A<x>,<y>', or raise a ValueError for any other text."""
+        coordinates = subsite[1:].split(",") if subsite.startswith("A") else []
+        try:
+            sub_x, sub_y = (int(coordinate) for coordinate in coordinates)
+        except ValueError:
+            msg = f"Subsite '{subsite}' is not given as 'A<x>,<y>', the position relative to the start of the die."
+            raise ValueError(msg) from None
+        return sub_x, sub_y
 
-    def move_to_subsite(self, subsite_str: str) -> None:
+    def move_to_subsite(self, subsite_str: str, new_sub: tuple[int, int]) -> None:
         """Move to the subsite 'A<x>,<y>' given relative to the start position of the die and check the position."""
         # The subsite position is defined with respect to the start position of the die.
         # xy_move is the relative move from the current position to the next subsite position.
-        new_sub = tuple(map(int, subsite_str.replace("A", "").split(",")))
-
         xy_move = np.array(new_sub) - np.array(self.last_sub)
 
-        self.move_relative(int(xy_move[0]), int(xy_move[1]))
+        try:
+            self.move_relative(int(xy_move[0]), int(xy_move[1]))
+
+            position = self.get_position()
+
+            # we subtract the position from the origin to invert the sign of the rel_sub
+            # this way the difference can directly be compared with new_sub
+            # Please note that A command (new_sub) has opposite coordinate system than
+            # R command (rel_sub)
+            # A command is a relative move towards while R command returns a global
+            rel_sub = tuple(np.array(self.current_die_position) - np.array(position))
+
+            # Check whether new position is not more than 5 µm away in each coordinate direction from the requested
+            # move
+            if (
+                abs(new_sub[0] - rel_sub[0]) > SUBSITE_POSITION_TOLERANCE
+                or abs(new_sub[1] - rel_sub[1]) > SUBSITE_POSITION_TOLERANCE
+            ):
+                msg = (
+                    f"Relative subsite position after move {rel_sub} is not in "
+                    f"agreement with requested subsite position {new_sub}."
+                )
+                raise RuntimeError(msg)
+
+        except Exception:
+            # The reached position is not confirmed, so the next subsite step finds the start of the die again
+            self.current_die_position = (None, None)
+            raise
 
         self.last_sub_str = subsite_str
         self.last_sub = new_sub
-
-        position = self.get_position()
-
-        # we subtract the position from the origin to invert the sign of the rel_sub
-        # this way the difference can directly be compared with new_sub
-        # Please note that A command (new_sub) has opposite coordinate system than
-        # R command (rel_sub)
-        # A command is a relative move towards while R command returns a global
-        rel_sub = tuple(np.array(self.current_die_position) - np.array(position))
-
-        # Check whether new position is not more than 5 µm away in each coordinate direction from the requested move
-        if (
-            abs(new_sub[0] - rel_sub[0]) > SUBSITE_POSITION_TOLERANCE
-            or abs(new_sub[1] - rel_sub[1]) > SUBSITE_POSITION_TOLERANCE
-        ):
-            msg = (
-                f"Relative subsite position after move {rel_sub} is not in "
-                f"agreement with requested subsite position {new_sub}."
-            )
-            raise RuntimeError(msg)
 
     def print_info(self) -> None:
         """Write the prober ID, type and system version to the debug log."""
