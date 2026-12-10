@@ -1048,8 +1048,13 @@ def get_identification(self) -> str:
 @command(returns=("device_info",), reads="state")
 def get_device_info(self) -> DeviceInfo:
     """Return manufacturer, model, serial number and firmware, split from the identification."""
-    manufacturer, model, serial, firmware = self._query_identification().split(",")
-    return {"manufacturer": manufacturer, "model": model, "serial": serial, "firmware": firmware}
+    manufacturer, model, serial_number, firmware_version = self._query_identification().split(",")
+    return {
+        "manufacturer": manufacturer,
+        "model": model,
+        "serial_number": serial_number,
+        "firmware_version": firmware_version,
+    }
 
 def _query_identification(self) -> str:
     """The answer to *IDN?, which both commands read."""
@@ -1066,15 +1071,17 @@ def _query_identification(self) -> str:
   |---|---|
   | `manufacturer` | the manufacturer as the instrument reports it |
   | `model` | the model alone, without a hardware revision or options |
-  | `serial` | the serial number |
-  | `firmware` | the firmware version |
-  | `calibration_date`, `calibration_due` | last and next calibration, ISO 8601 (`2026-03-31`) |
+  | `serial_number` | the serial number |
+  | `firmware_version` | the firmware version |
+  | `calibration` | the instrument's calibration record: `date`, `due` (ISO 8601, `2026-03-31`), `count`, `note` |
   | `extra` | everything else, strings under snake_case names, e.g. `{"hardware_version": "v1.3"}` |
 
-- A key the instrument does not report is left out: never `None`, `""`, `"0"` or a guess. An `*IDN?` field of `0` or an
-  empty field means "not reported".
+- A key the instrument does not report is left out: never `None`, `""`, `"0"` or a guess; a host that needs every key
+  fills the missing ones. An `*IDN?` field of `0` or an empty field means "not reported". `calibration` is left out as
+  a whole when the instrument reports none of it.
 - Every value is a string, stripped and otherwise as reported: no change of case or spelling, a numeric serial number
   becomes `"123"` with its leading zeros. Comparing spellings of different instruments is left to whoever searches.
+  The one number is `calibration["count"]`.
 - The driver splits what the instrument combines and decides which answer is the serial number: a model field
   `MS01 v1.3` gives `model` `MS01` and `extra` `hardware_version` `v1.3`; where `*IDN?` carries a generic model or no
   serial number, the driver asks the instrument's own queries for them (`SYST:VERS?`, a board query, the USB
@@ -1083,6 +1090,9 @@ def _query_identification(self) -> str:
   stays a plain command. Where it asks several of the instrument's queries, it calls their commands and is a composite
   (section 7.11): `@command(returns=("device_info",), reads="state", composite=True)`.
 - Dates are converted to ISO 8601 by the driver. A date it cannot read unambiguously goes into `extra` as reported.
+- `calibration` holds only what the instrument itself stores: `count` (an `int`) rises with every change of the
+  calibration constants (`CAL:COUN?`), `note` is a stored text, often the certificate number (`CAL:STR?`). A date
+  known only from a certificate is not the driver's to add.
 - The raw identification is not repeated in the dict; a host that wants it calls `get_identification()`.
 - Both only read: no command that changes the instrument's state, no reset, no clearing of the error queue. A host
   calls them outside the measurement, after `connect()` and `initialize()`, so they must not rely on `configure()`.
