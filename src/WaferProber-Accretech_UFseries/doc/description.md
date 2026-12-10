@@ -58,6 +58,7 @@ The WaferProber module provides all fields. The driver reads:
 - The absolute position is read with the `R` command, which was designed for 200 mm wafers and might not work with
   300 mm wafers.
 - After a subsite move, the reached position must agree with the requested one within 5 µm, else the run stops.
+- A die or subsite move that the prober ends with "Abnormal end of commands" (status byte 99) raises an error.
 - If changing a wafer, die or subsite fails, the wafer stays on the chuck at the end of the run.
 - If the prober reports an error (status byte 76) that is not a GPIB communication error, a dialog asks whether to
   continue after the problem was handled at the prober.
