@@ -45,5 +45,9 @@ tool without hardware.
 ### Communication commands:
 
 `set_frequency`/`get_frequency`, `set_bias`/`get_bias`, `set_bias_mode`/`get_bias_mode`, `set_average`/`get_average`,
-`set_noise_level`/`get_noise_level`, `get_resistance_and_reactance` and `measure_frequency_sweep`. They work without
-`configure`, so Instrument Control and pysweepme scripts can call them directly.
+`set_noise_level`/`get_noise_level`, `get_resistance_and_reactance`, `measure_frequency_sweep` and `get_device_info`.
+They work without `configure`, so Instrument Control and pysweepme scripts can call them directly.
+
+`get_device_info` returns fixed, made-up values that show every key a driver can report: `manufacturer`
+("Simulation"), `model`, `serial_number`, `firmware_version`, `calibration` (`date`, `due`, `count`, `note`) and one
+`extra` entry. They are marked as simulated, so they cannot be mistaken for a real instrument.
