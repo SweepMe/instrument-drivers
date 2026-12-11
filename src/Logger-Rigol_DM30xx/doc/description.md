@@ -57,10 +57,6 @@ functions (relative offset, statistics, dB, dBm, pass/fail limits), the trigger 
 single trigger, reading hold), the beeper, the command set, the error queue and the self test. Each has its read-back
 where the instrument has a query.
 
-`get_identification` returns the answer to `*IDN?`; `get_device_info` returns the same split into manufacturer, model,
-serial number and firmware version (keys `manufacturer`, `model`, `serial`, `firmware`). The DM3058 reports no
-calibration date.
-
 ---
 
 ### Known limitations:

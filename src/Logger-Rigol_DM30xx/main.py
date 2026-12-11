@@ -35,13 +35,10 @@ from __future__ import annotations
 
 import math
 import re
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import Annotated, Any, Literal
 
 from pysweepme.commands import Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
-
-if TYPE_CHECKING:
-    from pysweepme.device_info import DeviceInfo
 
 # The commands follow the RIGOL command set of the DM3058/DM3058E Programming Guide (Nov. 2021); page numbers in the
 # comments refer to its PDF pages.
@@ -153,10 +150,6 @@ AUTO_RANGE = "Auto"
 # What a reading of an overloaded input is (9.000000E+15 on the bench, an open resistance input; not in the manual)
 OVERLOAD = 9e15
 NUMBER = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
-
-# The fields of the *IDN? answer, in order (IEEE 488.2)
-IdentificationKey = Literal["manufacturer", "model", "serial", "firmware"]
-IDENTIFICATION_KEYS: tuple[IdentificationKey, ...] = ("manufacturer", "model", "serial", "firmware")
 
 
 def _is_on(answer: str) -> bool:
@@ -653,25 +646,7 @@ class Device(EmptyDevice):
     @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Return the identification (*IDN?): manufacturer, model, serial number and firmware version."""
-        return self._query_identification()
-
-    @command(returns=("device_info",), reads="state")
-    def get_device_info(self) -> DeviceInfo:
-        """Return manufacturer, model, serial number and firmware version, split from the identification (*IDN?).
-
-        The DM3058 answers *IDN? with exactly these four fields, e.g. "Rigol Technologies,DM3058,<serial>,
-        01.01.00.02.03.01" (checked on the instrument). It reports no calibration date and has no *OPT?.
-        """
-        fields = [field.strip() for field in self._query_identification().split(",")]
-        if len(fields) != len(IDENTIFICATION_KEYS):
-            # Not the four fields of IEEE 488.2: which part is which cannot be told reliably
-            return {}
-        info: DeviceInfo = {}
-        for key, value in zip(IDENTIFICATION_KEYS, fields, strict=True):
-            # IEEE 488.2: a field the instrument does not report is "0"
-            if value and value != "0":
-                info[key] = value
-        return info
+        return self.port.query("*IDN?").strip()
 
     @command(warnings="Resets every setting of the instrument to its default.")
     def reset(self) -> None:
@@ -719,10 +694,6 @@ class Device(EmptyDevice):
         self.port.write(":SYSTem:BEEPer")
 
     # --- Helpers ----------------------------------------------------------------------------------------------------
-
-    def _query_identification(self) -> str:
-        """The answer to *IDN?: get_identification returns it, get_device_info splits it, both as one plain command."""
-        return self.port.query("*IDN?").strip()
 
     def _query_float(self, query: str) -> float:
         """Send a query and read its answer as a number; a unit after it is dropped (the interval answers 400ms)."""
