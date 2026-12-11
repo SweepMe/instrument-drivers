@@ -250,21 +250,21 @@ class Device(EmptyDevice):
             np.asarray(self.simulate_reactance(frequencies), dtype=float).tolist(),
         )
 
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return a made-up identification in the four fields of *IDN?: manufacturer, model, serial number, firmware.
+
+        The values say "Simulation", so a session file written with this driver cannot be mistaken for one of a real
+        instrument. pysweepme's default get_device_info() splits them into their keys.
+        """
+        return "Simulation,LCRmeter Simulation,SIM-0000,0.0.0-simulated"
+
     @command(returns=("device_info",), reads="state")
     def get_device_info(self) -> DeviceInfo:
-        """Return made-up identity, firmware and calibration values that show every key of the device info.
-
-        No real instrument stands behind them: the values are fixed and say "simulated", so a session file written
-        with this driver cannot be mistaken for one of a real instrument.
-        """
-        return {
-            "manufacturer": "Simulation",
-            "model": "LCRmeter Simulation",
-            "serial_number": "SIM-0000",
-            "firmware_version": "0.0.0-simulated",
-            "calibration": {"date": "2026-01-01", "due": "2027-01-01", "count": 1, "note": "simulated calibration"},
-            "extra": {"simulated_circuit": "50 Ohm, 4 nH and 4 nF in series"},
-        }
+        """Return what the identification holds plus the made-up calibration record, which it does not hold."""
+        info = super().get_device_info()
+        info["calibration"] = {"date": "2026-01-01", "due": "2027-01-01", "count": 1, "note": "simulated calibration"}
+        return info
 
     # --- Helpers: the simulated device under test ---
 
