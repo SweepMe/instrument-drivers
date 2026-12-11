@@ -261,9 +261,10 @@ class Device(EmptyDevice):
 
     @command(returns=("device_info",), reads="state")
     def get_device_info(self) -> DeviceInfo:
-        """Return what the identification holds plus the made-up calibration record, which it does not hold."""
+        """Return what the identification holds plus a made-up calibration record and the simulated circuit."""
         info = super().get_device_info()
         info["calibration"] = {"date": "2026-01-01", "due": "2027-01-01", "count": 1, "note": "simulated calibration"}
+        info["extra"] = {"simulated_circuit": "50 Ohm, 4 nH and 4 nF in series"}
         return info
 
     # --- Helpers: the simulated device under test ---

@@ -51,6 +51,7 @@ scripts can call them directly.
 
 `get_identification` returns a made-up answer in the form of `*IDN?`:
 `Simulation,LCRmeter Simulation,SIM-0000,0.0.0-simulated`. `get_device_info` returns it split into `manufacturer`,
-`model`, `serial_number` and `firmware_version`, the raw answer as `identification`, and a made-up `calibration`
-record (`date`, `due`, `count`, `note`). The values are marked as simulated, so they cannot be mistaken for a real
-instrument. `get_device_info` needs pysweepme 1.6.1.7 or newer; the driver itself also loads with older versions.
+`model`, `serial_number` and `firmware_version`, the raw answer as `identification`, a made-up `calibration` record
+(`date`, `due`, `count`, `note`) and the simulated circuit in `extra`. The values are marked as simulated, so they
+cannot be mistaken for a real instrument. `get_device_info` needs pysweepme 1.6.1.7 or newer; the driver itself also
+loads with older versions.
