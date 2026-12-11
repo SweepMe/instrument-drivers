@@ -24,7 +24,7 @@ The driver can be used in three ways:
 No further libraries are needed; the client of the LPTlib server comes with the driver.
 
 All parameters work with both ways. Only the returned frequency and DC bias differ, see "Measurement Output". List
-sweeps need KXCI.
+sweeps and connection compensation need KXCI.
 
 ---
 
@@ -58,6 +58,21 @@ sweeps need KXCI.
 - If the card returns no frequencies, DC bias values or time stamps, the set values or NaN are returned instead and a
   warning is shown in the Debug widget.
 
+#### Connection compensation via KXCI
+
+Open, short and load compensation remove the offset and gain errors of cables, matrix and needles, e.g. parasitic
+capacitances. It has two parts:
+
+1. **Record the compensation data** on the 4200-SCS, in KITE or Clarius under Tools > CVU Connection Compensation:
+   open with the needles lifted, short with the needles shorted, load with a reference resistor. Record it again
+   whenever the connection setup changes, e.g. other needles or another needle distance. The data stays on the
+   instrument and is used by every test.
+2. **Switch the correction on** in this driver: choose **Compensation** and the same **Cable length** as when
+   recording. The driver sends `:CVU:LENGTH` and `:CVU:CORRECT` in configure, after the measurement speed.
+
+With Compensation `None` nothing is sent; the reset of the CVU at run start and when leaving the branch switches the
+corrections off.
+
 ---
 
 ### Parameters:
@@ -77,6 +92,10 @@ sweeps need KXCI.
 - **Range**: `Auto` only.
 - **List sweep** (KXCI only, with the sweep value **List sweep**): type `Sweep` (start value, end value, and step width,
   linear or logarithmic points) or `Custom` (comma-separated values), **dual sweep**, and **Delay time in s**.
+- **Compensation** (KXCI only): `None`, `Open`, `Short`, `Open + Short` or `Open + Short + Load`. The corrections
+  switched on; the data must be recorded before, see "Connection compensation via KXCI".
+- **Cable length** (shown with a compensation): `1.5 m`, `3.0 m` or `0 m`, the same as when the compensation data was
+  recorded. `3.0 m` is also the setting for a switching matrix.
 
 ---
 
@@ -102,3 +121,5 @@ card.
 - Via KXCI, a 4210-CVU coerces a frequency between its discrete frequencies to the nearest one, while the returned
   frequency of a single point measurement is the set value.
 - List sweeps sweep the DC bias only and need KXCI.
+- Connection compensation needs KXCI; the LPTlib server does not support it yet. The custom cable length and the CVIV
+  cable settings of the 4200A-SCS are not offered.

@@ -17,6 +17,7 @@
 # parameter: ListSweepDual = False
 # parameter: ListSweepCustomValues = ''
 # parameter: ListSweepDelaytime = '0.05'
+# parameter: Compensation = 'Open + Short'
 # parameter: Label = ''
 # parameter: Comment = ''
 # parameter: Parameters = None
@@ -43,6 +44,7 @@
 # parameter: Rs = False
 # parameter: Gs = False
 # parameter: Ls = False
+# parameter: Cable length = '3.0 m'
 # parameter: Port = 'TCPIP0::0.0.0.0::1225::SOCKET'
 # parameter: Device = 'LCRmeter-Keithley_4200-SCS'
 parameters	O	variables=['R', 'X', 'Frequency', 'Voltage bias', 'Time stamp']
@@ -62,6 +64,10 @@ configure	R	ACK
 configure	W	:CVU:MODEL 1
 configure	R	ACK
 configure	W	:CVU:SPEED 1
+configure	R	ACK
+configure	W	:CVU:LENGTH 3
+configure	R	ACK
+configure	W	:CVU:CORRECT 1,1,0
 configure	R	ACK
 configure	W	:CVU:STANDBY 1
 configure	R	ACK

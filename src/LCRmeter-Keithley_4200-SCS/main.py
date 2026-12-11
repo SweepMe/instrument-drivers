@@ -60,6 +60,7 @@ MeasurementModel = Literal["RjX"]
 CommandMode = Literal["User", "System"]
 ListDcBias = Annotated[float, Unit("V"), Label("DC bias"), Range(-30.0, 30.0)]  # :CVU:SWEEP:LISTDCV
 SweepDelay = Annotated[float, Unit("s"), Range(0.0, 999.0)]  # :CVU:DELAY:SWEEP
+CableLength = Annotated[float, Unit("m"), Label("Cable length")]  # :CVU:LENGTH, 0, 1.5 or 3.0
 
 # GUI label -> LPTlib measure range; only auto range is supported so far
 MEASURE_RANGES: dict[str, MeasureRange] = {"Auto": "Auto"}
@@ -75,6 +76,19 @@ SWEEP_MODES = ["None", "Frequency in Hz", "Voltage bias in V"]
 
 # KXCI CVU modes: user mode measures single points, system mode runs the list sweep on the card
 COMMAND_MODES: dict[str, int] = {"User": 0, "System": 1}
+
+# Connection compensation, KXCI only. GUI label -> (open, short, load) of :CVU:CORRECT. The three corrections add up,
+# so the drop-down offers the usual combinations; the data itself is recorded in KITE / Clarius (Tools > CVU Connection
+# Compensation) for the cable length selected here
+COMPENSATIONS: dict[str, tuple[int, int, int]] = {
+    "None": (0, 0, 0),
+    "Open": (1, 0, 0),
+    "Short": (0, 1, 0),
+    "Open + Short": (1, 1, 0),
+    "Open + Short + Load": (1, 1, 1),
+}
+# GUI label -> argument of :CVU:LENGTH; these three exist on the 4200-SCS (KITE) and the 4200A-SCS (Clarius)
+CABLE_LENGTHS: dict[str, float] = {"1.5 m": 1.5, "3.0 m": 3.0, "0 m": 0.0}
 
 LPTLIB_DLL = Path(r"C:\s4200\sys\bin\lptlib.dll")
 LPTLIB_SERVER_PORT = 8888
@@ -191,15 +205,19 @@ class Device(EmptyDevice):
         self.list_sweep_values: list[float] = []
         self.list_sweep_delay: float = 0.0
 
+        # Connection compensation, KXCI only
+        self.compensation: str = "None"
+        self.cable_length: str = "1.5 m"
+
     @staticmethod
     def find_ports() -> list[str]:
         """Offer the LPTlib server on this computer if the LPTlib DLL exists, otherwise a template for its address."""
         # The DLL also exists on a PC with Clarius installed
         return ["LPTlib via localhost"] if LPTLIB_DLL.exists() else ["LPTlib via xxx.xxx.xxx.xxx"]
 
-    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002
-        """Return the GUI fields with their defaults."""
-        return {
+    def update_gui_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
+        """Return the GUI fields with their defaults; the cable length only with a compensation."""
+        fields = {
             "SweepMode": SWEEP_MODES,
             "StepMode": SWEEP_MODES,
             "ValueRMS": 0.02,
@@ -219,7 +237,12 @@ class Device(EmptyDevice):
             "ListSweepDual": False,
             "ListSweepCustomValues": "",
             "ListSweepDelaytime": "0.0",
+            # Free fields in the Parameters box of the module
+            "Compensation": list(COMPENSATIONS),
         }
+        if parameters.get("Compensation", "None") != "None":
+            fields["Cable length"] = list(CABLE_LENGTHS)
+        return fields
 
     def apply_gui_parameters(self, parameters: dict[str, Any]) -> None:
         """Store the selections of the GUI; they are converted and checked in configure()."""
@@ -232,6 +255,8 @@ class Device(EmptyDevice):
         self.stepmode = parameters.get("StepMode", "None")
         self.trigger_type = parameters.get("Trigger", "Internal")  # only the internal trigger so far
         self.measure_range = parameters.get("Range", "Auto")
+        self.compensation = parameters.get("Compensation", "None")
+        self.cable_length = parameters.get("Cable length", "1.5 m")
 
         # "SweepValue" is missing when the driver is used with pysweepme
         self.use_list_sweep = parameters.get("SweepValue", "") == "List sweep"
@@ -315,6 +340,8 @@ class Device(EmptyDevice):
         if self.use_list_sweep:
             self.handle_list_sweep_parameter(parameters)
 
+        self.check_compensation_parameters()
+
         if self.command_set == "KXCI":
             # In system mode, the card keeps this and the following settings for the list sweep and applies them when
             # the sweep starts in measure(). KXCI keeps model and speed as settings of the card, LPTlib passes them
@@ -322,6 +349,11 @@ class Device(EmptyDevice):
             self.set_command_mode("System" if self.use_list_sweep else "User")
             self.set_measurement_model("RjX")
             self.set_speed(speed)
+            if self.compensation != "None":
+                # Without a compensation nothing is sent: the reset in initialize() and unconfigure() switches the
+                # corrections off, and :CVU:CORRECT 0,0,0 alone would not (KXCI manual, :CVU:CORRECT)
+                self.set_cable_length(CABLE_LENGTHS[self.cable_length])
+                self.set_compensation(*COMPENSATIONS[self.compensation])
             if self.use_list_sweep:
                 self.set_standby(True)  # the DC bias is switched off at the end of every list sweep
                 self.set_sweep_delay(self.list_sweep_delay)
@@ -447,6 +479,25 @@ class Device(EmptyDevice):
         self.list_sweep_delay = float(delay.strip(","))
         if not 0.0 <= self.list_sweep_delay <= KXCI_MAX_SWEEP_DELAY:
             msg = f"The delay time of a list sweep must be between 0 and {KXCI_MAX_SWEEP_DELAY} s."
+            raise ValueError(msg)
+
+    def check_compensation_parameters(self) -> None:
+        """Check the selections for the connection compensation, which needs KXCI."""
+        if self.compensation not in COMPENSATIONS:
+            msg = f"Compensation '{self.compensation}' is not supported. Choose one of {', '.join(COMPENSATIONS)}."
+            raise ValueError(msg)
+        if self.compensation == "None":
+            return
+
+        if self.command_set != "KXCI":
+            # The LPTlib server offers no setcvu() yet, through which LPTlib switches the corrections
+            msg = (
+                "Connection compensation needs KXCI (GPIB or LAN port); the LPTlib server does not support it yet. "
+                "Set Compensation to 'None' or connect via KXCI."
+            )
+            raise ValueError(msg)
+        if self.cable_length not in CABLE_LENGTHS:
+            msg = f"Cable length '{self.cable_length}' is not supported. Choose one of {', '.join(CABLE_LENGTHS)}."
             raise ValueError(msg)
 
     def _create_list_sweep_values(self, parameters: dict[str, Any]) -> list[float]:
@@ -696,6 +747,22 @@ class Device(EmptyDevice):
         """Set the measurement speed: Fast, Normal or Quiet."""
         self.require_kxci()
         self._send_kxci(f":CVU:SPEED {SPEEDS[speed]}")
+
+    @command
+    def set_cable_length(self, cable_length: CableLength) -> None:
+        """Set the cable length of the connection compensation: 0, 1.5 or 3.0 m, as when the data was recorded."""
+        self.require_kxci()
+        if cable_length not in CABLE_LENGTHS.values():
+            msg = f"Cable length {cable_length} m is not supported. Choose one of {', '.join(CABLE_LENGTHS)}."
+            raise ValueError(msg)
+        self._send_kxci(f":CVU:LENGTH {format_kxci_number(cable_length)}")
+
+    @command
+    def set_compensation(self, open_correction: bool, short_correction: bool, load_correction: bool) -> None:
+        """Switch the open, short and load correction on or off; to switch one off, reset the CVU first."""
+        self.require_kxci()
+        flags = ",".join(str(int(flag)) for flag in (open_correction, short_correction, load_correction))
+        self._send_kxci(f":CVU:CORRECT {flags}")
 
     # KXCI system mode, used for list sweeps
 

@@ -1,4 +1,4 @@
-"""Command trace of LCRmeter-Keithley_4200-SCS: a list sweep of the DC bias via KXCI over LAN.
+"""Command trace of LCRmeter-Keithley_4200-SCS: a DC bias list sweep via KXCI over LAN, with compensation.
 
 The list sweep runs in KXCI system mode and also sends all settings of a single point measurement. The command trace
 harness (tests/command_trace in the repository) runs the driver against a fake instrument that answers with the
@@ -39,6 +39,9 @@ CASE = Case(
         "ListSweepStepPointsValue": 1.0,
         "ListSweepDual": False,
         "ListSweepDelaytime": "0.05",
+        # Connection compensation: :CVU:LENGTH and :CVU:CORRECT after the speed
+        "Compensation": "Open + Short",
+        "Cable length": "3.0 m",
     },
     # Over LAN, KXCI answers every command; commands without data with ACK
     default="ACK",
