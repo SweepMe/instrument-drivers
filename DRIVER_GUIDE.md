@@ -1032,6 +1032,76 @@ parameters with their `ValueSpec` of type, choices, unit, label, range and selec
 editors from it; a declared driver is described exactly, an undeclared one from its public methods and their names.
 A driver never needs to call it, but a script can, to see what SweepMe! sees.
 
+### 7.14 The instrument's identity: `get_identification` and `get_device_info`
+
+A host stores which instrument took a measurement by calling `get_device_info()` after `connect()`. Most drivers need
+nothing for it beyond a `get_identification` that returns the instrument's identification as text:
+
+```python
+@command(returns=("identification",), reads="state")
+def get_identification(self) -> str:
+    """Return the identification (*IDN?): manufacturer, model, serial number and firmware version."""
+    return self.port.query("*IDN?").strip()
+```
+
+`EmptyDevice.get_device_info()` (pysweepme 1.6.1.7) calls the driver's `get_identification()` without arguments and
+splits the answer with `pysweepme.device_info.parse_identification()`: the stripped answer becomes `identification`,
+and an answer of the four comma-separated fields of IEEE 488.2 also gives `manufacturer`, `model`, `serial_number` and
+`firmware_version`; a field of `0` or an empty field is left out. So every driver with such a `get_identification`
+reports its instrument, released drivers included. The default never queries the instrument itself, and it gives `{}`
+when the driver has no `get_identification`, when it needs arguments, raises or returns no `str`.
+
+- `get_identification` returns the instrument's raw answer, only stripped, and only reads. An instrument without
+  `*IDN?` returns what identifies it instead (a version query, the vendor library's device name); the default then
+  stores it as `identification` alone.
+- Override `get_device_info` only to report what the identification does not hold: a serial number or model from a
+  separate query (where `*IDN?` carries a generic model or no serial number), the calibration record the instrument
+  stores, or what goes into `extra`. Start from `super().get_device_info()`, or call `parse_identification()`
+  yourself, and add the keys. An override that calls other commands of the driver is a composite (section 7.11), as
+  here; one that only adds fixed values to `super().get_device_info()` is a plain command (see
+  `LCRmeter-Simulation_Driver`):
+
+```python
+if TYPE_CHECKING:
+    from pysweepme.device_info import DeviceInfo
+
+@command(returns=("device_info",), reads="state", composite=True)
+def get_device_info(self) -> DeviceInfo:
+    """Return what the identification holds plus the calibration record."""
+    info = super().get_device_info()
+    info["calibration"] = {"date": self.get_calibration_date(), "count": self.get_calibration_count()}
+    return info
+```
+
+- The keys are those of `pysweepme.device_info.DeviceInfo`: the keys of SweepMe!'s session format, and `extra`:
+
+  | Key | Content |
+  |---|---|
+  | `manufacturer` | the manufacturer as the instrument reports it |
+  | `model` | the model as the instrument reports it |
+  | `identification` | the answer of `get_identification()`, stripped |
+  | `serial_number` | the serial number |
+  | `firmware_version` | the firmware version |
+  | `calibration` | the instrument's calibration record: `date`, `due` (ISO 8601, `2026-03-31`), `count`, `note` |
+  | `extra` | everything else, strings under snake_case names, e.g. `{"hardware_version": "v1.3"}` |
+
+- A key the instrument does not report is left out: never `None`, `""`, `"0"` or a guess; the host fills the missing
+  ones. `calibration` is left out as a whole when the instrument reports none of it.
+- Every value is a string, stripped and otherwise as reported: no change of case or spelling, a serial number keeps
+  its leading zeros. The one number is `calibration["count"]` (an `int`), which rises with every change of the
+  calibration constants (`CAL:COUN?`); `note` is a stored text, often the certificate number (`CAL:STR?`).
+- Dates are converted to ISO 8601 by the driver; a date it cannot read unambiguously goes into `extra` as reported.
+  `calibration` holds only what the instrument itself stores, never a date known only from a certificate.
+- Everything else the instrument reports goes into `extra`, e.g. a hardware revision (a model field `MS01 v1.3` gives
+  `model` `MS01` and `extra` `{"hardware_version": "v1.3"}`). A host decides what it stores of `extra`; SweepMe!'s
+  session format has no place for it yet.
+- Both only read: no command that changes the instrument's state, no reset, no clearing of the error queue. They must
+  not rely on `configure()`.
+- Import `DeviceInfo` only under `if TYPE_CHECKING:`, so the driver still loads on a pysweepme without
+  `pysweepme.device_info` (1.6.1.6 and older); an override that calls `super().get_device_info()` needs 1.6.1.7.
+- Declare an override with `@command` as above. In a driver without `@command`, an override of `get_device_info` is
+  not listed as a command, because `EmptyDevice` defines the name.
+
 ---
 
 ## 8. Messages, errors, folders and configuration
@@ -1214,6 +1284,8 @@ instrument.
 - a status code is never returned: not done raises `CommandError(..., code=...)`; done with a remark writes `debug()`
 - harmful combinations are refused in the command; `warnings=` only for side effects the name and docstring do not
   make expected; a composite does not copy the warnings of what it calls
+- `get_identification` where the instrument can answer, only reading; `get_device_info` overridden only for what the
+  identification does not hold (section 7.14)
 - `tools/check_driver.py src/<DriverFolder>` reports nothing (section 13)
 
 ---

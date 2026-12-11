@@ -26,11 +26,14 @@
 from __future__ import annotations
 
 from random import random
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import numpy as np
 from pysweepme.commands import Range, Unit, command
 from pysweepme.EmptyDeviceClass import EmptyDevice
+
+if TYPE_CHECKING:
+    from pysweepme.device_info import DeviceInfo
 
 Hertz = Annotated[float, Unit("Hz")]
 Ohms = Annotated[float, Unit("Ohm")]
@@ -246,6 +249,23 @@ class Device(EmptyDevice):
             np.asarray(self.simulate_resistance(frequencies), dtype=float).tolist(),
             np.asarray(self.simulate_reactance(frequencies), dtype=float).tolist(),
         )
+
+    @command(returns=("identification",), reads="state")
+    def get_identification(self) -> str:
+        """Return a made-up identification in the four fields of *IDN?: manufacturer, model, serial number, firmware.
+
+        The values say "Simulation", so a session file written with this driver cannot be mistaken for one of a real
+        instrument. pysweepme's default get_device_info() splits them into their keys.
+        """
+        return "Simulation,LCRmeter Simulation,SIM-0000,0.0.0-simulated"
+
+    @command(returns=("device_info",), reads="state")
+    def get_device_info(self) -> DeviceInfo:
+        """Return what the identification holds plus a made-up calibration record and the simulated circuit."""
+        info = super().get_device_info()
+        info["calibration"] = {"date": "2026-01-01", "due": "2027-01-01", "count": 1, "note": "simulated calibration"}
+        info["extra"] = {"simulated_circuit": "50 Ohm, 4 nH and 4 nF in series"}
+        return info
 
     # --- Helpers: the simulated device under test ---
 
