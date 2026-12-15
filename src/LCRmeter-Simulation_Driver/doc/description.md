@@ -46,12 +46,12 @@ tool without hardware.
 
 `set_frequency`/`get_frequency`, `set_bias`/`get_bias`, `set_bias_mode`/`get_bias_mode`, `set_average`/`get_average`,
 `set_noise_level`/`get_noise_level`, `get_resistance_and_reactance`, `measure_frequency_sweep`,
-`get_identification` and `get_device_info`. They work without `configure`, so Instrument Control and pysweepme
+`get_identification` and `get_instrument_info`. They work without `configure`, so Instrument Control and pysweepme
 scripts can call them directly.
 
 `get_identification` returns a made-up answer in the form of `*IDN?`:
-`Simulation,LCRmeter Simulation,SIM-0000,0.0.0-simulated`. `get_device_info` returns it split into `manufacturer`,
-`model`, `serial_number` and `firmware_version`, the raw answer as `identification`, a made-up `calibration` record
-(`date`, `due`, `count`, `note`) and the simulated circuit in `extra`. The values are marked as simulated, so they
-cannot be mistaken for a real instrument. `get_device_info` needs pysweepme 1.6.1.7 or newer; the driver itself also
-loads with older versions.
+`Simulation,LCRmeter Simulation,SIM-0000,0.0.0-simulated`. `get_instrument_info` returns it parsed into
+`manufacturer` (set as the fixed text `Simulation`), `model`, `serial_number` and `firmware_version`, the raw answer
+as `identification`, a made-up `hardware_version` and `calibration` record (`date`, `due`, `count`, `note`), and the
+simulated circuit in `other`. The values are marked as simulated, so they cannot be mistaken for a real instrument.
+`get_instrument_info` needs pysweepme 1.6.1.8 or newer; the driver itself also loads with older versions.
