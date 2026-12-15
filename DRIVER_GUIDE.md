@@ -1032,6 +1032,94 @@ parameters with their `ValueSpec` of type, choices, unit, label, range and selec
 editors from it; a declared driver is described exactly, an undeclared one from its public methods and their names.
 A driver never needs to call it, but a script can, to see what SweepMe! sees.
 
+### 7.14 The instrument's identity: `get_identification` and `get_instrument_info`
+
+A host stores which instrument took a measurement by calling `get_instrument_info()` after `connect()`. It returns a
+dict that always has every key; a value the instrument does not report is `None`:
+
+```python
+{
+    "manufacturer": None,
+    "model": None,
+    "identification": None,  # the raw answer of the instrument, e.g. to *IDN?
+    "serial_number": None,
+    "firmware_version": None,
+    "hardware_version": None,
+    "calibration": {"date": None, "due": None, "count": None, "note": None},
+    "other": {},  # everything else, not standardized
+}
+```
+
+`EmptyDevice.get_instrument_info()` (pysweepme 1.6.1.8) returns this template with the stripped answer of the
+driver's `get_identification()` as `identification`, and splits nothing. So a released driver with a
+`get_identification` reports at least its identification without a change. The default never queries the instrument
+itself; `identification` stays `None` when the driver has no `get_identification`, or one that needs arguments, raises
+or returns no `str`.
+
+```python
+@command(returns=("identification",), reads="state")
+def get_identification(self) -> str:
+    """Return the identification (*IDN?): manufacturer, model, serial number and firmware version."""
+    return self.port.query("*IDN?").strip()
+```
+
+- `get_identification` returns the instrument's raw answer, only stripped, and only reads. An instrument without
+  `*IDN?` returns what identifies it instead (a version query, the vendor library's device name).
+- A driver that you write or update overrides `get_instrument_info` to fill the other keys. An SCPI driver, whose
+  instrument answers `*IDN?` in the four comma-separated fields of IEEE 488.2, starts from
+  `self.parse_scpi_identification(self.get_identification())`. The parser only parses the text, without instrument
+  I/O: it returns the template with `identification` and the fields as `manufacturer`, `model`, `serial_number` and
+  `firmware_version` (a field of `0` or an empty field stays `None`; text of another form gives `identification`
+  alone). Any other driver starts from `super().get_instrument_info()`, the template with `identification`, and fills
+  the values itself. Then set or overwrite what the instrument reports.
+- Set `manufacturer` yourself as a fixed text, also when the parser filled it, so it is spelled the same for every
+  instrument and firmware the driver supports.
+- An override that calls other commands of the driver, such as `get_identification`, is a composite (section 7.11):
+
+```python
+if TYPE_CHECKING:
+    from pysweepme.instrument_info import InstrumentInfo
+
+@command(returns=("instrument_info",), reads="state", composite=True)
+def get_instrument_info(self) -> InstrumentInfo:
+    """Return the parsed identification with a fixed manufacturer, plus the calibration record."""
+    info = self.parse_scpi_identification(self.get_identification())
+    info["manufacturer"] = "Rigol"
+    info["calibration"]["date"] = self.get_calibration_date()
+    info["calibration"]["count"] = self.get_calibration_count()
+    return info
+```
+
+- The keys, those of `pysweepme.instrument_info.InstrumentInfo`:
+
+  | Key | Content |
+  |---|---|
+  | `manufacturer` | the manufacturer, a fixed text of the driver |
+  | `model` | the model as the instrument reports it |
+  | `identification` | the answer of `get_identification()`, stripped |
+  | `serial_number` | the serial number |
+  | `firmware_version` | the firmware version |
+  | `hardware_version` | the hardware version or revision |
+  | `calibration` | the instrument's calibration record: `date`, `due` (ISO 8601, `2026-03-31`), `count`, `note` |
+  | `other` | everything else, strings under snake_case names, e.g. `{"fpga_version": "2.1"}` |
+
+- Every key is always there: a value the instrument does not report is `None`, never `""`, `"0"` or a guess. Keep the
+  dict the template gives and set its values; do not delete keys or replace `calibration` by a dict with fewer keys.
+- Every value is a string, stripped and otherwise as reported: no change of case or spelling, a serial number keeps
+  its leading zeros. The one number is `calibration["count"]` (an `int`), which rises with every change of the
+  calibration constants (`CAL:COUN?`); `note` is a stored text, often the certificate number (`CAL:STR?`).
+- Dates are converted to ISO 8601 by the driver; a date it cannot read unambiguously goes into `other` as reported.
+  `calibration` holds only what the instrument itself stores, never a date known only from a certificate.
+- Everything else the instrument reports goes into `other` (an FPGA version, installed options). It is not
+  standardized; a host decides what it stores of it.
+- Both only read: no command that changes the instrument's state, no reset, no clearing of the error queue. They must
+  not rely on `configure()`.
+- Import `InstrumentInfo` only under `if TYPE_CHECKING:`, so the driver still loads on a pysweepme without
+  `pysweepme.instrument_info`; an override that calls `parse_scpi_identification()` or
+  `super().get_instrument_info()` needs pysweepme 1.6.1.8.
+- Declare an override with `@command` as above. In a driver without `@command`, an override of `get_instrument_info`
+  is not listed as a command, because `EmptyDevice` defines the name.
+
 ---
 
 ## 8. Messages, errors, folders and configuration
@@ -1214,6 +1302,8 @@ instrument.
 - a status code is never returned: not done raises `CommandError(..., code=...)`; done with a remark writes `debug()`
 - harmful combinations are refused in the command; `warnings=` only for side effects the name and docstring do not
   make expected; a composite does not copy the warnings of what it calls
+- `get_identification` where the instrument can answer, only reading; `get_instrument_info` overridden with a fixed
+  `manufacturer`, every key kept, `None` for what is not reported (section 7.14)
 - `tools/check_driver.py src/<DriverFolder>` reports nothing (section 13)
 
 ---
